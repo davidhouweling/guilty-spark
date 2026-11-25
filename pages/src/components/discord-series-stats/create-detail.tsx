@@ -71,6 +71,13 @@ export function createDiscordSeriesDetailStats(): (props: DiscordSeriesDetailSta
       () => archiveOverlayUrlStore.getSnapshot(),
     );
     const archiveOverlayUrl = archiveOverlayUrlPresenter.present(archiveOverlayUrlSnapshot);
+    useEffect(() => {
+      document.body.setAttribute("data-view-mode", viewMode);
+      return (): void => {
+        document.body.removeAttribute("data-view-mode");
+      };
+    }, [viewMode]);
+
     const statsDetailController = useMemo(() => new StatsDetailController(), []);
     const presenter = useMemo(
       () => new SeriesDetailStatsViewModelPresenter(statsDetailController),
