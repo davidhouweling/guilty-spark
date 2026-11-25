@@ -17,6 +17,7 @@ export interface ArchiveSeriesOverlayViewModel {
   readonly iconUrl: string | null;
   readonly showScore: boolean;
   readonly showTeamDetails: boolean;
+  readonly showPreview: boolean;
   readonly seriesScore: string;
   readonly teamColors: readonly TeamColor[];
   readonly teamLeft: ArchiveOverlayTeamModel | null;
@@ -36,4 +37,5 @@ export type ArchiveOverlayPanelModel = SeriesStatsViewModel & { readonly showSer
 
 export interface ArchiveSeriesOverlayProps extends ArchiveSeriesOverlayViewModel {
   readonly onAnalyticsTabSelected: (module: AnalyticsModule, matchId?: string) => void;
+  readonly onExitPreview: () => void;
 }

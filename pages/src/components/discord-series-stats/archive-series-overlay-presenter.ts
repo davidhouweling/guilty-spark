@@ -212,6 +212,7 @@ export class ArchiveSeriesOverlayPresenter {
       iconUrl: settings.global.display.showServerIcon ? (data.context?.guildIconUrl ?? null) : null,
       showScore: settings.global.display.showScore && data.aggregation.status === "resolved",
       showTeamDetails,
+      showPreview: settings.global.viewPreview,
       seriesScore: seriesModel.seriesScore,
       teamColors,
       useStableTeamCardKeys: stableTeamSlotsAvailable,

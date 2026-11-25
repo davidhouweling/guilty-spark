@@ -1,10 +1,13 @@
 import { useMemo } from "react";
 import type { ReactElement } from "react";
+import type { AnalyticsModule } from "@guilty-spark/shared/contracts/stats/match-analytics";
+import { Button } from "../button/button";
 import { createStreamerOverlaySection } from "../streamer-overlay/create";
 import { TopSection } from "../streamer-overlay/top-section";
 import { TeamDetailsContent } from "../streamer-overlay/team-details-content";
 import { SeriesStatsView } from "../series-stats/series-stats";
 import type { ArchiveOverlayTeamModel, ArchiveSeriesOverlayProps } from "./types";
+import styles from "./archive-overlay.module.css";
 
 function renderTeamDetails(team: ArchiveOverlayTeamModel | null): ReactElement | null {
   return team == null ? null : (
@@ -37,6 +40,8 @@ export function ArchiveSeriesOverlay({
   seriesPanel,
   panelsByTabIndex,
   onAnalyticsTabSelected,
+  showPreview,
+  onExitPreview,
 }: ArchiveSeriesOverlayProps): ReactElement {
   const StreamerOverlaySection = useMemo(() => createStreamerOverlaySection(), []);
   const topSection = (
@@ -67,6 +72,13 @@ export function ArchiveSeriesOverlay({
       />
     );
   };
+  const settingsUi = showPreview ? (
+    <div className={styles.previewControls}>
+      <Button onClick={onExitPreview} variant="primary">
+        Exit preview
+      </Button>
+    </div>
+  ) : null;
 
   return (
     <div data-testid="archive-streamer-overlay">
@@ -78,10 +90,10 @@ export function ArchiveSeriesOverlay({
         showTabs={showTabs}
         showTicker={showTicker}
         matchesLength={matchesLength}
-        showPreview={false}
+        showPreview={showPreview}
         previewMode="observer"
         fontSizeStyles={fontSizeStyles}
-        settingsUi={null}
+        settingsUi={settingsUi}
         hasPanelContent={hasPanelContent}
         renderPanelContent={renderPanelContent}
       />
