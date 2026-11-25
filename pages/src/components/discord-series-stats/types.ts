@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import type { AnalyticsModule } from "@guilty-spark/shared/contracts/stats/match-analytics";
 import type { TickerMatchGroup } from "../information-ticker/information-ticker";
 import type { OverlayTab } from "../streamer-overlay/types";
@@ -37,5 +37,5 @@ export type ArchiveOverlayPanelModel = SeriesStatsViewModel & { readonly showSer
 
 export interface ArchiveSeriesOverlayProps extends ArchiveSeriesOverlayViewModel {
   readonly onAnalyticsTabSelected: (module: AnalyticsModule, matchId?: string) => void;
-  readonly onExitPreview: () => void;
+  readonly settingsUi: ReactNode;
 }
