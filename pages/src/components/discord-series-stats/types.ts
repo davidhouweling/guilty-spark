@@ -4,6 +4,7 @@ import type { TickerMatchGroup } from "../information-ticker/information-ticker"
 import type { OverlayTab } from "../streamer-overlay/types";
 import type { SeriesStatsViewModel } from "../series-stats/types";
 import type { TeamColor } from "../team-colors/team-colors";
+import type { DisplaySettings, FontSizeSettings, TickerSettings } from "../live-tracker/settings/types";
 
 export interface ArchiveOverlayTeamModel {
   readonly name: string;
@@ -51,4 +52,10 @@ export interface ArchiveOverlayUrlViewModel {
 
 export interface ArchiveOverlayUrlButtonProps extends ArchiveOverlayUrlViewModel {
   readonly onCopy: () => void;
+}
+
+export interface ArchiveGlobalSettingsUpdates {
+  readonly display?: Partial<DisplaySettings>;
+  readonly ticker?: Partial<TickerSettings>;
+  readonly fontSizes?: Partial<FontSizeSettings>;
 }
