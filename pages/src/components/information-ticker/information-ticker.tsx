@@ -120,7 +120,11 @@ const InformationTickerComponent = function InformationTicker({
             {currentRow.type === "player" && (currentRow.discordName != null || currentRow.gamertag != null) ? (
               <PlayerName
                 discordName={currentRow.discordName ?? null}
-                gamertag={currentRow.gamertag ?? null}
+                gamertag={
+                  currentRow.discordName == null
+                    ? (currentRow.name ?? currentRow.gamertag ?? null)
+                    : (currentRow.gamertag ?? null)
+                }
                 showIcons={false}
               />
             ) : currentRow.name != null ? (
