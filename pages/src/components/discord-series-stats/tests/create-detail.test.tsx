@@ -435,6 +435,39 @@ describe("DiscordSeriesDetailStats", () => {
     expect(onViewModeSelect).toHaveBeenLastCalledWith("wide");
   });
 
+  it("copies an OBS URL from archive settings and shows confirmation", async () => {
+    const DiscordSeriesStats = createDiscordSeriesDetailStats();
+    const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+
+    try {
+      render(
+        <DiscordSeriesStats
+          data={aFakeSeriesDetailResponseWith()}
+          analyticsByMatchId={new Map()}
+          viewMode="wide"
+          streamerSettings={DEFAULT_ALL_SETTINGS}
+          seriesSettings={DEFAULT_SERIES_SETTINGS}
+          observerColors={DEFAULT_COLOR_SETTINGS.observerView}
+          onObserverColorsChange={vi.fn()}
+          onSeriesSettingsChange={vi.fn()}
+          onViewPreviewChange={vi.fn()}
+          onViewModeSelect={vi.fn()}
+          onAnalyticsTabSelected={vi.fn()}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "Open series settings" }));
+      fireEvent.click(screen.getByRole("button", { name: "Copy URL for OBS" }));
+      const copiedButton = await screen.findByRole("button", { name: "Copied!" });
+
+      expect(writeText).toHaveBeenCalledWith(expect.stringContaining("viewPreview=false"));
+      expect(copiedButton).toBeDisabled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("keeps settings and focus available across streamer transitions without a preview background", () => {
     const DiscordSeriesStats = createDiscordSeriesDetailStats();
     const onViewModeSelect = vi.fn<(mode: "standard" | "wide" | "streamer") => void>();

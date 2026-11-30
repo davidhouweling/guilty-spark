@@ -12,6 +12,7 @@ import type {
   SeriesStreamerSettings,
 } from "../../live-tracker/settings/types";
 import type { ViewMode } from "../../view-mode/view-mode-selector";
+import type { ArchiveOverlayUrlViewModel } from "../types";
 import { ArchiveOverlayUrlButton } from "../archive-overlay-url-button";
 import styles from "../../live-tracker/settings/settings-dialog.module.css";
 import teamStyles from "../../live-tracker/settings/series-team-section.module.css";
@@ -24,7 +25,9 @@ interface ArchiveSettingsDialogProps {
   readonly colorLabels: { readonly first: string; readonly second: string } | null;
   readonly defaultTitle: string | null;
   readonly defaultSubtitle: string | null;
+  readonly archiveOverlayUrl: ArchiveOverlayUrlViewModel;
   readonly onClose: () => void;
+  readonly onCopyArchiveOverlayUrl: () => void;
   readonly onSeriesSettingsChange: (updates: Partial<SeriesStreamerSettings>) => void;
   readonly onObserverColorsChange: (updates: Partial<ObserverViewColorSettings>) => void;
   readonly onViewPreviewChange: (enabled: boolean) => void;
@@ -39,7 +42,9 @@ export function ArchiveSettingsDialog({
   colorLabels,
   defaultTitle,
   defaultSubtitle,
+  archiveOverlayUrl,
   onClose,
+  onCopyArchiveOverlayUrl,
   onSeriesSettingsChange,
   onObserverColorsChange,
   onViewPreviewChange,
@@ -116,7 +121,7 @@ export function ArchiveSettingsDialog({
               Share Settings
             </Heading>
             <p>Copy URL with all current settings for OBS Browser Source</p>
-            <ArchiveOverlayUrlButton settings={streamerSettings} stableTeamSlotsAvailable={colorLabels != null} />
+            <ArchiveOverlayUrlButton {...archiveOverlayUrl} onCopy={onCopyArchiveOverlayUrl} />
           </section>
           <section className={styles.section}>
             <Heading tagName="h3" styleAs="h6" spacing={3}>

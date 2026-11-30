@@ -39,3 +39,16 @@ export interface ArchiveSeriesOverlayProps extends ArchiveSeriesOverlayViewModel
   readonly onAnalyticsTabSelected: (module: AnalyticsModule, matchId?: string) => void;
   readonly settingsUi: ReactNode;
 }
+
+export interface ArchiveOverlayUrlSnapshot {
+  readonly copied: boolean;
+}
+
+export interface ArchiveOverlayUrlViewModel {
+  readonly label: string;
+  readonly disabled: boolean;
+}
+
+export interface ArchiveOverlayUrlButtonProps extends ArchiveOverlayUrlViewModel {
+  readonly onCopy: () => void;
+}
