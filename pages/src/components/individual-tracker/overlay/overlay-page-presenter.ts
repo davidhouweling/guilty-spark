@@ -134,12 +134,21 @@ export class OverlayPagePresenter {
         this.seriesIds.delete(seriesId);
       }
     }
+    const previousOwners = new Map(this.seriesIdByMatchId);
     this.seriesIdByMatchId.clear();
     for (const item of series) {
       this.seriesIds.add(item.series.id);
       for (const match of item.series.matches) {
         this.seriesIdByMatchId.set(match.matchId, item.series.id);
       }
+    }
+    for (const matchId of new Set([...previousOwners.keys(), ...this.seriesIdByMatchId.keys()])) {
+      if (previousOwners.get(matchId) !== this.seriesIdByMatchId.get(matchId)) {
+        this.loads.delete(matchId);
+        this.config.store.setMatchStatsState(matchId, { status: "loading" });
+      }
+    }
+    for (const item of series) {
       this.seriesDetailController.load({
         seriesId: item.series.id,
         matchIds: item.series.matches.map((match) => match.matchId),
@@ -437,7 +446,12 @@ export class OverlayPagePresenter {
     }
 
     const snapshot = this.config.store.getSnapshot();
-    if (snapshot.selectedMatchId != null && this.seriesIdByMatchId.get(snapshot.selectedMatchId) === seriesId) {
+    if (
+      snapshot.selectedMatchId != null &&
+      this.seriesIdByMatchId.get(snapshot.selectedMatchId) === seriesId &&
+      (state.analyticsByMatchId.get(snapshot.selectedMatchId)?.scoreProgression?.status ??
+        ComponentLoaderStatus.PENDING) === ComponentLoaderStatus.PENDING
+    ) {
       this.seriesDetailController.loadAnalytics(seriesId, "scoreProgression", snapshot.selectedMatchId);
     }
   }

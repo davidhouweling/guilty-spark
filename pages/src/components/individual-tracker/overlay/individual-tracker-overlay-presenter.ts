@@ -735,7 +735,7 @@ export class IndividualTrackerOverlayPresenter {
           teamId: team.teamId,
           name: player.name,
           discordName: null,
-          gamertag: player.name,
+          gamertag: player.gamertag,
           stats: this.filterTickerStats(player.values, filterOptions),
           medals: this.filterTickerMedals(player.medals, filterOptions.medalRarityFilter),
           hasUnavailableMedals: player.hasUnknownRarity,

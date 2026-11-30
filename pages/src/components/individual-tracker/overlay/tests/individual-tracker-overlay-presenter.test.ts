@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { StreamerViewSettings } from "@guilty-spark/shared/individual-tracker/streamer-view-settings";
-import { aFakeSeriesDetailResponseWith } from "@guilty-spark/shared/contracts/stats/fakes/detail.fake";
+import {
+  aFakeSeriesDetailResponseWith,
+  aFakeSeriesPlayerWith,
+  aFakeSeriesTeamWith,
+} from "@guilty-spark/shared/contracts/stats/fakes/detail.fake";
 import { ComponentLoaderStatus } from "../../../component-loader/component-loader";
 import { aFakeMatchStatsWith, aFakeMedalMetadata } from "../../../../controllers/stats/fakes/data";
 import { gameModeIconSrc } from "../../game-mode-icon";
@@ -1185,6 +1189,35 @@ describe("individual-tracker-overlay-presenter", () => {
       type: "player",
       name: "Spartan One",
     });
+  });
+
+  it("filters a partial-series participant by gamertag while retaining the games-played suffix", () => {
+    const activeSeries = aSeriesWith({ id: "series-active", isActive: true });
+    const response = aFakeSeriesDetailResponseWith({
+      seriesId: activeSeries.id,
+      aggregation: {
+        status: "resolved",
+        gamesPlayed: 3,
+        completedGameCount: 3,
+        teams: [aFakeSeriesTeamWith()],
+        players: [aFakeSeriesPlayerWith({ teamStats: [{ seriesTeamId: 0, gamesPlayed: 1, stats: [], medals: [] }] })],
+      },
+    });
+    const model = presenter.present({
+      renderModel: aRenderModelWith({
+        gamertag: "Spartan One",
+        hasActiveSeries: true,
+        timeline: [{ type: "series", series: activeSeries }],
+      }),
+      streamerSettings: { styleFlags: { inSeriesMyStatsOnly: true } },
+      matchStatsByMatchId: new Map(),
+      seriesDetailsById: new Map([[activeSeries.id, aLoadedSeriesDetailsWith(activeSeries.id, response)]]),
+      selectedMatchId: null,
+    });
+
+    expect(model.tickerMatchGroups[0]?.rows).toMatchObject([
+      { type: "player", name: "Spartan One (1/3 games)", gamertag: "Spartan One" },
+    ]);
   });
 
   it("omits unavailable aggregation from series ticker totals", () => {

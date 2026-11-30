@@ -478,6 +478,96 @@ describe("OverlayPagePresenter", () => {
       );
     });
 
+    it.each(["rejected", "missing"] as const)(
+      "stops automatic retries for %s series analytics and permits a selection retry",
+      async (failure) => {
+        const store = new OverlayPageStore();
+        const haloClient = aFakeHaloClientWith();
+        const analytics = aFakeMatchAnalyticsServiceWith();
+        const getAnalytics = vi.spyOn(analytics, "getBatchMatchAnalytics");
+        if (failure === "rejected") {
+          getAnalytics.mockRejectedValue(new Error("analytics down"));
+        } else {
+          getAnalytics.mockResolvedValue({ "match-1": null });
+        }
+        const presenter = new OverlayPagePresenter({
+          store,
+          haloClient,
+          medalMetadataResolver: new HaloMedalMetadataResolver(haloClient),
+          matchAnalyticsService: analytics,
+          seriesMatchesService: aFakeSeriesMatchesServiceWith(),
+        });
+        const timeline: readonly ViewerTimelineItem[] = [
+          { type: "series", series: aSeriesTabWith({ matches: [aMatchTabWith()] }) },
+        ];
+        presenter.preloadTimelineMatchStats(timeline);
+        presenter.selectMatch("match-1", timeline);
+        await waitFor(() => {
+          expect(presenter.present(store.getSnapshot()).matchStatsPanelState).toMatchObject({
+            status: "loaded",
+            scoreProgressionStatus: ComponentLoaderStatus.ERROR,
+          });
+        });
+        expect(getAnalytics).toHaveBeenCalledTimes(1);
+        presenter.selectMatch("match-1", timeline);
+        await waitFor(() => { expect(getAnalytics).toHaveBeenCalledTimes(2); });
+        presenter.dispose();
+      },
+    );
+
+    it.each([false, true])(
+      "reloads selected standalone analytics after leaving a series (series retained: %s)",
+      async (retainSeries) => {
+        const store = new OverlayPageStore();
+        const haloClient = aFakeHaloClientWith();
+        const analytics = aFakeMatchAnalyticsServiceWith();
+        let resolveOld: ((value: Record<string, null>) => void) | undefined;
+        const getAnalytics = vi.spyOn(analytics, "getBatchMatchAnalytics").mockImplementationOnce(
+          async () =>
+            new Promise((resolve) => {
+              resolveOld = resolve;
+            }),
+        );
+        const seriesMatchesService = aFakeSeriesMatchesServiceWith();
+        const getMatchDetails = vi.spyOn(seriesMatchesService, "getMatchDetails");
+        const presenter = new OverlayPagePresenter({
+          store,
+          haloClient,
+          medalMetadataResolver: new HaloMedalMetadataResolver(haloClient),
+          matchAnalyticsService: analytics,
+          seriesMatchesService,
+        });
+        const match = aMatchTabWith();
+        const remaining = aMatchTabWith({ matchId: "match-2" });
+        const series = aSeriesTabWith({ matches: [match, remaining] });
+        const timeline: readonly ViewerTimelineItem[] = [{ type: "series", series }];
+        presenter.preloadTimelineMatchStats(timeline);
+        presenter.selectMatch(match.matchId, timeline);
+        await waitFor(() => { expect(getAnalytics).toHaveBeenCalledTimes(1); });
+
+        const nextTimeline: ViewerTimelineItem[] = [{ type: "match", match }];
+        if (retainSeries) {
+          nextTimeline.push({ type: "series", series: aSeriesTabWith({ matches: [remaining] }) });
+        }
+        presenter.preloadTimelineMatchStats(nextTimeline);
+        await waitFor(() => {
+          expect(presenter.present(store.getSnapshot()).matchStatsPanelState).toMatchObject({
+            status: "loaded",
+            scoreProgressionStatus: ComponentLoaderStatus.LOADED,
+          });
+        });
+        expect(getMatchDetails).toHaveBeenCalledWith(["match-1"], undefined);
+        expect(getAnalytics).toHaveBeenCalledTimes(2);
+        resolveOld?.({ "match-1": null });
+        await Promise.resolve();
+        expect(presenter.present(store.getSnapshot()).matchStatsPanelState).toMatchObject({
+          status: "loaded",
+          scoreProgressionStatus: ComponentLoaderStatus.LOADED,
+        });
+        presenter.dispose();
+      },
+    );
+
     it("keeps standalone tables and ticker data available when analytics fails", async () => {
       const store = new OverlayPageStore();
       const haloClient = aFakeHaloClientWith();
