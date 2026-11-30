@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import type { TeamColor } from "../../team-colors/team-colors";
 import type { TickerMatchGroup } from "../information-ticker";
 import { InformationTicker } from "../information-ticker";
@@ -45,6 +45,21 @@ describe("InformationTicker rotation", () => {
     cleanup();
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it("renders a partial-series display name while keeping the plain gamertag on the row", () => {
+    const group = aSingleRowGroup();
+    group.rows[0] = {
+      ...group.rows[0],
+      name: "TrackedPlayer (1/3 games)",
+      discordName: null,
+      gamertag: "TrackedPlayer",
+    };
+
+    render(<InformationTicker currentMatchGroup={group} teamColors={teamColors} onScrollComplete={vi.fn()} />);
+
+    expect(screen.getByText("TrackedPlayer (1/3 games)")).toBeInTheDocument();
+    expect(group.rows[0].gamertag).toBe("TrackedPlayer");
   });
 
   it("keeps completing cycles for a single-row group when the parent advance is a no-op", () => {

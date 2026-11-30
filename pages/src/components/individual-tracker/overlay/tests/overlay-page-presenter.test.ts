@@ -510,7 +510,9 @@ describe("OverlayPagePresenter", () => {
         });
         expect(getAnalytics).toHaveBeenCalledTimes(1);
         presenter.selectMatch("match-1", timeline);
-        await waitFor(() => { expect(getAnalytics).toHaveBeenCalledTimes(2); });
+        await waitFor(() => {
+          expect(getAnalytics).toHaveBeenCalledTimes(2);
+        });
         presenter.dispose();
       },
     );
@@ -543,7 +545,9 @@ describe("OverlayPagePresenter", () => {
         const timeline: readonly ViewerTimelineItem[] = [{ type: "series", series }];
         presenter.preloadTimelineMatchStats(timeline);
         presenter.selectMatch(match.matchId, timeline);
-        await waitFor(() => { expect(getAnalytics).toHaveBeenCalledTimes(1); });
+        await waitFor(() => {
+          expect(getAnalytics).toHaveBeenCalledTimes(1);
+        });
 
         const nextTimeline: ViewerTimelineItem[] = [{ type: "match", match }];
         if (retainSeries) {
