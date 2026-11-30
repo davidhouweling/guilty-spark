@@ -172,6 +172,7 @@ describe("DiscordSeriesDetailStats", () => {
           observerColors={DEFAULT_COLOR_SETTINGS.observerView}
           onObserverColorsChange={vi.fn()}
           onSeriesSettingsChange={vi.fn()}
+          onViewPreviewChange={vi.fn()}
           onViewModeSelect={vi.fn()}
           onAnalyticsTabSelected={vi.fn()}
         />,
