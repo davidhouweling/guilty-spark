@@ -120,10 +120,13 @@ describe("DiscordSeriesDetailStats", () => {
   it("uses stable team identities for rendered ticker colors despite reversed aggregation order", () => {
     renderArchiveTicker();
     const ticker = Preconditions.checkExists(screen.getByText("Series Stats").closest('[style*="--row-color"]'));
+    expect(ticker).toHaveTextContent("Eagle");
+    expect(ticker).toHaveStyle("--row-color: #8AFFBE");
+    fireEvent.click(screen.getByRole("button", { name: "Next ticker row" }));
     expect(ticker).toHaveTextContent("Cobra");
     expect(ticker).toHaveStyle("--row-color: #49B8FE");
     fireEvent.click(screen.getByRole("button", { name: "Next ticker row" }));
-    expect(ticker).toHaveTextContent("Eagle");
+    expect(ticker).toHaveTextContent("Full Player");
     expect(ticker).toHaveStyle("--row-color: #8AFFBE");
     fireEvent.click(screen.getByRole("button", { name: "Next ticker row" }));
     expect(ticker).toHaveTextContent("Substitute");
@@ -135,14 +138,15 @@ describe("DiscordSeriesDetailStats", () => {
     const next = screen.getByRole("button", { name: "Next ticker row" });
     fireEvent.click(next);
     fireEvent.click(next);
+    expect(screen.getByText("Full Player")).toBeInTheDocument();
+    expect(screen.queryByText("Full Player (2/2 games)")).not.toBeInTheDocument();
+    fireEvent.click(next);
     expect(screen.getByText("Substitute (1/2 games)")).toBeInTheDocument();
     fireEvent.click(next);
     expect(screen.getByText("Bot (1/2 games)")).toBeInTheDocument();
     expect(screen.queryByText("Hidden bot name")).not.toBeInTheDocument();
     fireEvent.click(next);
     expect(screen.getByText("*Unknown* (1/2 games)")).toBeInTheDocument();
-    fireEvent.click(next);
-    expect(screen.getByText("Full Player")).toBeInTheDocument();
   });
 
   it("keeps exactly two stable team cards through duplicate and distinct labels", () => {
