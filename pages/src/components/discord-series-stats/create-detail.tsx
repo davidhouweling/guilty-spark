@@ -91,7 +91,7 @@ export function createDiscordSeriesDetailStats(): (props: DiscordSeriesDetailSta
     );
 
     if (archiveOverlayModel != null) {
-      return <ArchiveSeriesOverlay model={archiveOverlayModel} onAnalyticsTabSelected={onAnalyticsTabSelected} />;
+      return <ArchiveSeriesOverlay {...archiveOverlayModel} onAnalyticsTabSelected={onAnalyticsTabSelected} />;
     }
 
     return (

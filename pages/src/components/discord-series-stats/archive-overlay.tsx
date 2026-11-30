@@ -1,16 +1,10 @@
 import { useMemo } from "react";
 import type { ReactElement } from "react";
-import type { AnalyticsModule } from "@guilty-spark/shared/contracts/stats/match-analytics";
 import { createStreamerOverlaySection } from "../streamer-overlay/create";
 import { TopSection } from "../streamer-overlay/top-section";
 import { TeamDetailsContent } from "../streamer-overlay/team-details-content";
 import { SeriesStatsView } from "../series-stats/series-stats";
-import type { ArchiveOverlayTeamModel, ArchiveSeriesOverlayViewModel } from "./archive-series-overlay-presenter";
-
-interface ArchiveOverlayProps {
-  readonly model: ArchiveSeriesOverlayViewModel;
-  readonly onAnalyticsTabSelected: (module: AnalyticsModule, matchId?: string) => void;
-}
+import type { ArchiveOverlayTeamModel, ArchiveSeriesOverlayProps } from "./types";
 
 function renderTeamDetails(team: ArchiveOverlayTeamModel | null): ReactElement | null {
   return team == null ? null : (
@@ -23,24 +17,44 @@ function renderTeamDetails(team: ArchiveOverlayTeamModel | null): ReactElement |
   );
 }
 
-export function ArchiveSeriesOverlay({ model, onAnalyticsTabSelected }: ArchiveOverlayProps): ReactElement {
+export function ArchiveSeriesOverlay({
+  title,
+  subtitle,
+  iconUrl,
+  showScore,
+  showTeamDetails,
+  seriesScore,
+  teamColors,
+  teamLeft,
+  teamRight,
+  tabs,
+  tickerMatchGroups,
+  showTabs,
+  showTicker,
+  matchesLength,
+  fontSizeStyles,
+  useStableTeamCardKeys,
+  seriesPanel,
+  panelsByTabIndex,
+  onAnalyticsTabSelected,
+}: ArchiveSeriesOverlayProps): ReactElement {
   const StreamerOverlaySection = useMemo(() => createStreamerOverlaySection(), []);
   const topSection = (
     <TopSection
-      title={model.title}
-      subtitle={model.subtitle}
-      iconUrl={model.iconUrl}
-      showScore={model.showScore}
-      showTeamDetails={model.showTeamDetails}
-      seriesScore={model.seriesScore}
-      teamColors={[...model.teamColors]}
-      teamLeft={renderTeamDetails(model.teamLeft)}
-      teamRight={renderTeamDetails(model.teamRight)}
+      title={title}
+      subtitle={subtitle}
+      iconUrl={iconUrl}
+      showScore={showScore}
+      showTeamDetails={showTeamDetails}
+      seriesScore={seriesScore}
+      teamColors={[...teamColors]}
+      teamLeft={renderTeamDetails(teamLeft)}
+      teamRight={renderTeamDetails(teamRight)}
     />
   );
   const hasPanelContent = useMemo(() => (): boolean => true, []);
   const renderPanelContent = (tabIndex: number): ReactElement => {
-    const panel = model.panelsByTabIndex.get(tabIndex) ?? model.seriesPanel;
+    const panel = panelsByTabIndex.get(tabIndex) ?? seriesPanel;
     return (
       <SeriesStatsView
         {...panel}
@@ -48,6 +62,7 @@ export function ArchiveSeriesOverlay({ model, onAnalyticsTabSelected }: ArchiveO
         showSeriesOverview={panel.showSeriesOverview}
         noGutter={true}
         wide={true}
+        useStableTeamCardKeys={useStableTeamCardKeys}
         onAnalyticsTabSelected={onAnalyticsTabSelected}
       />
     );
@@ -57,15 +72,15 @@ export function ArchiveSeriesOverlay({ model, onAnalyticsTabSelected }: ArchiveO
     <div data-testid="archive-streamer-overlay">
       <StreamerOverlaySection
         topSection={topSection}
-        teamColors={[...model.teamColors]}
-        tabs={model.tabs}
-        tickerMatchGroups={model.tickerMatchGroups}
-        showTabs={model.showTabs}
-        showTicker={model.showTicker}
-        matchesLength={model.matchesLength}
+        teamColors={[...teamColors]}
+        tabs={tabs}
+        tickerMatchGroups={tickerMatchGroups}
+        showTabs={showTabs}
+        showTicker={showTicker}
+        matchesLength={matchesLength}
         showPreview={false}
         previewMode="observer"
-        fontSizeStyles={model.fontSizeStyles}
+        fontSizeStyles={fontSizeStyles}
         settingsUi={null}
         hasPanelContent={hasPanelContent}
         renderPanelContent={renderPanelContent}

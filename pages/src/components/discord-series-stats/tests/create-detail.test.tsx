@@ -149,6 +149,76 @@ describe("DiscordSeriesDetailStats", () => {
     expect(screen.getByText("*Unknown* (1/2 games)")).toBeInTheDocument();
   });
 
+  it("uses stable team keys for duplicate names in the archived series panel", () => {
+    const DiscordSeriesStats = createDiscordSeriesDetailStats();
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      render(
+        <DiscordSeriesStats
+          data={aFakeSeriesDetailWithTeamSwap()}
+          analyticsByMatchId={new Map()}
+          viewMode="streamer"
+          streamerSettings={{
+            ...DEFAULT_ALL_SETTINGS,
+            global: { ...DEFAULT_ALL_SETTINGS.global, viewMode: "streamer" },
+          }}
+          seriesSettings={{
+            ...DEFAULT_SERIES_SETTINGS,
+            eagleTeamNameOverride: "Same",
+            cobraTeamNameOverride: "Same",
+          }}
+          observerColors={DEFAULT_COLOR_SETTINGS.observerView}
+          onObserverColorsChange={vi.fn()}
+          onSeriesSettingsChange={vi.fn()}
+          onViewModeSelect={vi.fn()}
+          onAnalyticsTabSelected={vi.fn()}
+        />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: /Series/ }));
+      expect(screen.getAllByRole("heading", { name: "Same" })).toHaveLength(2);
+      expect(consoleError).not.toHaveBeenCalled();
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
+  it("selects the most recent timestamped games and falls back to request order", () => {
+    const controller = new StatsDetailController();
+    const modelPresenter = new SeriesDetailStatsViewModelPresenter(controller);
+    const overlayPresenter = new ArchiveSeriesOverlayPresenter(controller);
+    const settings = {
+      ...DEFAULT_ALL_SETTINGS,
+      global: {
+        ...DEFAULT_ALL_SETTINGS.global,
+        ticker: { ...DEFAULT_ALL_SETTINGS.global.ticker, maxPreviousGamesToShow: 1 },
+      },
+    };
+    const newestFirstData = aFakeSeriesDetailWithTeamSwap();
+    const newestFirstModel = modelPresenter.present(newestFirstData);
+    const newestFirstOverlay = overlayPresenter.present(newestFirstData, newestFirstModel, settings, [], true);
+
+    expect(newestFirstOverlay.tabs.filter((tab) => tab.type === "match").map((tab) => tab.matchId)).toEqual([
+      "match-two",
+    ]);
+
+    const unavailableData = aFakeSeriesDetailResponseWith({
+      matches: {
+        matchIds: ["first-requested", "last-requested"],
+        results: [
+          { status: "unavailable", matchId: "first-requested", reason: "not-found" },
+          { status: "unavailable", matchId: "last-requested", reason: "not-found" },
+        ],
+      },
+      aggregation: { status: "unavailable", reason: "incomplete-matches" },
+    });
+    const unavailableModel = modelPresenter.present(unavailableData);
+    const unavailableOverlay = overlayPresenter.present(unavailableData, unavailableModel, settings, [], true);
+
+    expect(unavailableOverlay.tabs.filter((tab) => tab.type === "match").map((tab) => tab.matchId)).toEqual([
+      "last-requested",
+    ]);
+  });
+
   it("keeps exactly two stable team cards through duplicate and distinct labels", () => {
     const DiscordSeriesStats = createDiscordSeriesDetailStats();
     const props = {

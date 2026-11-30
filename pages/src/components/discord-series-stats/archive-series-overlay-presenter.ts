@@ -14,36 +14,10 @@ import type { OverlayTab } from "../streamer-overlay/types";
 import type { SeriesStatsViewModel, SeriesTeamCard } from "../series-stats/types";
 import type { TeamColor } from "../team-colors/team-colors";
 import { projectSeriesTicker } from "../../controllers/stats/series-ticker-projection";
+import type { ArchiveOverlayPanelModel, ArchiveOverlayTeamModel, ArchiveSeriesOverlayViewModel } from "./types";
 
 const SLAYER_STATS = new Set<string>(ALL_SLAYER_STATS);
 type TickerStats = TickerMatchGroup["rows"][number]["stats"];
-export interface ArchiveOverlayTeamModel {
-  readonly name: string;
-  readonly players: readonly { readonly id: string; readonly displayName: string }[];
-  readonly disableTeamPlayerNames: boolean;
-}
-
-export interface ArchiveSeriesOverlayViewModel {
-  readonly title: string | null;
-  readonly subtitle: string | null;
-  readonly iconUrl: string | null;
-  readonly showScore: boolean;
-  readonly showTeamDetails: boolean;
-  readonly seriesScore: string;
-  readonly teamColors: readonly TeamColor[];
-  readonly teamLeft: ArchiveOverlayTeamModel | null;
-  readonly teamRight: ArchiveOverlayTeamModel | null;
-  readonly tabs: readonly OverlayTab[];
-  readonly tickerMatchGroups: readonly TickerMatchGroup[];
-  readonly showTabs: boolean;
-  readonly showTicker: boolean;
-  readonly matchesLength: number;
-  readonly fontSizeStyles: CSSProperties;
-  readonly seriesPanel: ArchiveOverlayPanelModel;
-  readonly panelsByTabIndex: ReadonlyMap<number, ArchiveOverlayPanelModel>;
-}
-
-export type ArchiveOverlayPanelModel = SeriesStatsViewModel & { readonly showSeriesOverview: boolean };
 
 function getVisibleStats(stats: TickerStats, settings: AllStreamerSettings): TickerStats {
   const { selectedSlayerStats, showObjectiveStats } = settings.global.ticker;
@@ -109,9 +83,37 @@ function getTickerGroups(
     : [];
 }
 
+function getRecentMatchIndices(model: SeriesStatsViewModel, maxPreviousGamesToShow: number): Set<number> {
+  const endTimeByMatchId = new Map<string, string>();
+  for (const detail of model.matchDetails) {
+    endTimeByMatchId.set(detail.matchId, detail.endTime);
+  }
+  const timestampedMatches = model.matchSummaries.flatMap((match, index) => {
+    const timestamp = Date.parse(endTimeByMatchId.get(match.matchId) ?? "");
+    return Number.isFinite(timestamp) ? [{ index, timestamp }] : [];
+  });
+  const latestMatches = timestampedMatches
+    .sort((left, right) => right.timestamp - left.timestamp || left.index - right.index)
+    .slice(0, maxPreviousGamesToShow);
+  const selectedIndices = new Set(latestMatches.map(({ index }) => index));
+  const remainingSlots = maxPreviousGamesToShow - selectedIndices.size;
+  if (remainingSlots === 0) {
+    return selectedIndices;
+  }
+  const unavailableIndices = model.matchSummaries.flatMap((match, index) =>
+    Number.isFinite(Date.parse(endTimeByMatchId.get(match.matchId) ?? "")) ? [] : [index],
+  );
+  for (const index of unavailableIndices.slice(-remainingSlots)) {
+    selectedIndices.add(index);
+  }
+  return selectedIndices;
+}
+
 function getTabs(seriesId: string, model: SeriesStatsViewModel, maxPreviousGamesToShow: number): OverlayTab[] {
-  const matches = model.matchSummaries.slice(-maxPreviousGamesToShow);
-  const firstMatchIndex = model.matchSummaries.length - matches.length;
+  const selectedIndices = getRecentMatchIndices(model, maxPreviousGamesToShow);
+  const matches = model.matchSummaries
+    .map((match, index) => ({ match, index }))
+    .filter(({ index }) => selectedIndices.has(index));
   return [
     {
       type: "series",
@@ -122,9 +124,9 @@ function getTabs(seriesId: string, model: SeriesStatsViewModel, maxPreviousGames
       teamColor: undefined,
       icons: [],
     },
-    ...matches.map((match, index): OverlayTab => ({
+    ...matches.map(({ match, index }): OverlayTab => ({
       type: "match",
-      index: firstMatchIndex + index,
+      index,
       matchId: match.matchId,
       label: match.gameMap,
       score: match.gameScore,
@@ -212,6 +214,7 @@ export class ArchiveSeriesOverlayPresenter {
       showTeamDetails,
       seriesScore: seriesModel.seriesScore,
       teamColors,
+      useStableTeamCardKeys: stableTeamSlotsAvailable,
       teamLeft: showTeamDetails ? getTeamModel(seriesModel.teams[0], 0, settings) : null,
       teamRight: showTeamDetails ? getTeamModel(seriesModel.teams[1], 1, settings) : null,
       tabs,
