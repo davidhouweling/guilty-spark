@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import type { AnalyticsModule } from "@guilty-spark/shared/contracts/stats/match-analytics";
 import type { TickerMatchGroup } from "../information-ticker/information-ticker";
 import type { OverlayTab } from "../streamer-overlay/types";
@@ -17,6 +17,7 @@ export interface ArchiveSeriesOverlayViewModel {
   readonly iconUrl: string | null;
   readonly showScore: boolean;
   readonly showTeamDetails: boolean;
+  readonly showPreview: boolean;
   readonly seriesScore: string;
   readonly teamColors: readonly TeamColor[];
   readonly teamLeft: ArchiveOverlayTeamModel | null;
@@ -36,4 +37,18 @@ export type ArchiveOverlayPanelModel = SeriesStatsViewModel & { readonly showSer
 
 export interface ArchiveSeriesOverlayProps extends ArchiveSeriesOverlayViewModel {
   readonly onAnalyticsTabSelected: (module: AnalyticsModule, matchId?: string) => void;
+  readonly settingsUi: ReactNode;
+}
+
+export interface ArchiveOverlayUrlSnapshot {
+  readonly copied: boolean;
+}
+
+export interface ArchiveOverlayUrlViewModel {
+  readonly label: string;
+  readonly disabled: boolean;
+}
+
+export interface ArchiveOverlayUrlButtonProps extends ArchiveOverlayUrlViewModel {
+  readonly onCopy: () => void;
 }

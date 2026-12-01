@@ -5,7 +5,6 @@ import { TopSection } from "../streamer-overlay/top-section";
 import { TeamDetailsContent } from "../streamer-overlay/team-details-content";
 import { SeriesStatsView } from "../series-stats/series-stats";
 import type { ArchiveOverlayTeamModel, ArchiveSeriesOverlayProps } from "./types";
-
 function renderTeamDetails(team: ArchiveOverlayTeamModel | null): ReactElement | null {
   return team == null ? null : (
     <TeamDetailsContent
@@ -37,6 +36,8 @@ export function ArchiveSeriesOverlay({
   seriesPanel,
   panelsByTabIndex,
   onAnalyticsTabSelected,
+  showPreview,
+  settingsUi,
 }: ArchiveSeriesOverlayProps): ReactElement {
   const StreamerOverlaySection = useMemo(() => createStreamerOverlaySection(), []);
   const topSection = (
@@ -67,7 +68,6 @@ export function ArchiveSeriesOverlay({
       />
     );
   };
-
   return (
     <div data-testid="archive-streamer-overlay">
       <StreamerOverlaySection
@@ -78,10 +78,10 @@ export function ArchiveSeriesOverlay({
         showTabs={showTabs}
         showTicker={showTicker}
         matchesLength={matchesLength}
-        showPreview={false}
+        showPreview={showPreview}
         previewMode="observer"
         fontSizeStyles={fontSizeStyles}
-        settingsUi={null}
+        settingsUi={settingsUi}
         hasPanelContent={hasPanelContent}
         renderPanelContent={renderPanelContent}
       />
