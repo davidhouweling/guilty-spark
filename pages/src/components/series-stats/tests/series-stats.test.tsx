@@ -109,6 +109,20 @@ describe("SeriesStatsView analytics selection", () => {
     expect(onAnalyticsTabSelected).toHaveBeenCalledTimes(3);
   });
 
+  it.each([1, 3])("omits the series overview for %i teams while retaining match details", (teamCount) => {
+    const presenter = new SeriesDetailStatsViewModelPresenter(new StatsDetailController());
+    const viewModel = presenter.present(aFakeSeriesDetailResponseWith());
+    const teams = [...viewModel.teams, { seriesTeamId: 2, name: "Third", players: [], teamColorHex: "#FFFFFF" }].slice(
+      0,
+      teamCount,
+    );
+
+    render(<SeriesStatsView {...viewModel} teams={teams} />);
+
+    expect(screen.queryByRole("heading", { name: "Series overview" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Match 1: Slayer: Live Fire" })).toBeInTheDocument();
+  });
+
   it("omits the series overview for a free-for-all match", () => {
     const detail = aFakeMatchDetailWith({
       mode: { ...aFakeMatchDetailWith().mode, name: "Free for All" },
