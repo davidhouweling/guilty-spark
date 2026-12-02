@@ -320,7 +320,7 @@ export class LiveTrackerEmbed extends BaseTableEmbed {
         : [];
 
     if (actions.length > 0) {
-      const webUrl = `${this.services.pagesUrl}/tracker?server=${guildId}&queue=${queueNumber.toString()}`;
+      const webUrl = `${this.services.pagesUrl}/stats/discord/${guildId}/${queueNumber.toString()}`;
 
       actions.push({
         type: ComponentType.ActionRow,

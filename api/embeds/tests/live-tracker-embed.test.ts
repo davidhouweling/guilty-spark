@@ -43,7 +43,7 @@ describe("LiveTrackerEmbed", () => {
 
   const baseEmbedData: LiveTrackerEmbedData = {
     userId: "user123",
-    guildId: "guild123",
+    guildId: "123456789012345678",
     channelId: "channel123",
     queueNumber: 42,
     status: "active",
@@ -344,7 +344,7 @@ describe("LiveTrackerEmbed", () => {
               label: "View live stats",
               style: ButtonStyle.Link,
               emoji: { name: "📈" },
-              url: `https://test.example.com/tracker?server=guild123&queue=42`,
+              url: `https://test.example.com/stats/discord/123456789012345678/42`,
             },
           ],
         });
@@ -377,7 +377,7 @@ describe("LiveTrackerEmbed", () => {
               label: "View live stats",
               style: ButtonStyle.Link,
               emoji: { name: "📈" },
-              url: `https://test.example.com/tracker?server=guild123&queue=42`,
+              url: `https://test.example.com/stats/discord/123456789012345678/42`,
             },
           ],
         });
