@@ -42,7 +42,8 @@ For the latest UI flows and capability details, use the website as the source of
 - `/leaderboard/:guildId/:queueId` public queue-scoped leaderboard
 - `/stats/player/:gamertag` public player stats and relationship views
 - `/stats/compare?gamertag=...` public comparison for one to eight players using repeated `gamertag` parameters
-- `/tracker` live series view
+- `/stats/discord/:guildId/:queueNumber` live and archived series view
+- `/tracker` legacy live series view
 - `/individual-tracker` tracker management and overlay setup
 - `/individual-tracker/:trackerId` public tracker viewer
 - `/u/:gamertag` player follow view
