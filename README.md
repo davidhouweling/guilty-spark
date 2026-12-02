@@ -1,7 +1,7 @@
 # Guilty Spark
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Node.js Version](https://img.shields.io/badge/node.js-%3E%3D24.11.0-brightgreen)](https://nodejs.org/)
+[![Node.js Version](https://img.shields.io/badge/node.js-%3E%3D26.13.0-brightgreen)](https://nodejs.org/)
 [![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers-orange)](https://workers.cloudflare.com/)
 
 Halo Infinite operations platform for Discord automation, NeatQueue workflows, and stream-ready web tracker overlays.
@@ -55,7 +55,7 @@ These experiences evolve frequently. Refer to [guilty-spark.app](https://guilty-
 
 ### Prerequisites
 
-- Node.js 24.11.0 or newer
+- Node.js 26.13.0 or newer
 - Cloudflare account (Workers + D1)
 - Discord application and bot token
 
