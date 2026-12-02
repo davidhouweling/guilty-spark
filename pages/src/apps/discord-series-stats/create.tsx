@@ -12,6 +12,7 @@ import type { MatchAnalyticsService } from "../../services/stats/match-analytics
 import type { ViewMode } from "../../components/view-mode/view-mode-selector";
 import { useStreamerSettings } from "../../components/live-tracker/settings/use-streamer-settings";
 import type { ObserverViewColorSettings, SeriesStreamerSettings } from "../../components/live-tracker/settings/types";
+import type { ArchiveGlobalSettingsUpdates } from "../../components/discord-series-stats/types";
 import { DiscordSeriesStatsPresenter } from "./discord-series-stats-presenter";
 import { DiscordSeriesStatsStore } from "./discord-series-stats-store";
 import { installServices } from "./services";
@@ -85,6 +86,18 @@ function DiscordSeriesStatsData({
   );
 
   const model = useMemo(() => DiscordSeriesStatsPresenter.present(snapshot), [snapshot]);
+  const streamerSettings = useMemo(
+    () => ({
+      ...snapshot.urlSettings,
+      global: {
+        ...snapshot.urlSettings.global,
+        viewMode: snapshot.viewMode,
+        colors: { ...snapshot.urlSettings.global.colors, observerView: snapshot.observerColors },
+      },
+      series: snapshot.seriesSettings,
+    }),
+    [snapshot.observerColors, snapshot.seriesSettings, snapshot.urlSettings, snapshot.viewMode],
+  );
   const onAnalyticsTabSelected = useCallback(
     (module: AnalyticsModule, matchId?: string): void => {
       presenter.loadAnalytics(module, matchId);
@@ -94,6 +107,18 @@ function DiscordSeriesStatsData({
   const onViewModeSelect = useCallback(
     (mode: ViewMode): void => {
       presenter.setViewMode(mode);
+    },
+    [presenter],
+  );
+  const onViewPreviewChange = useCallback(
+    (enabled: boolean): void => {
+      presenter.setViewPreview(enabled);
+    },
+    [presenter],
+  );
+  const onGlobalSettingsChange = useCallback(
+    (updates: ArchiveGlobalSettingsUpdates): void => {
+      presenter.setGlobalSettings(updates);
     },
     [presenter],
   );
@@ -127,10 +152,13 @@ function DiscordSeriesStatsData({
             data={model.data}
             analyticsByMatchId={snapshot.analyticsByMatchId}
             viewMode={snapshot.viewMode}
+            streamerSettings={streamerSettings}
             seriesSettings={snapshot.seriesSettings}
             observerColors={snapshot.observerColors}
             onObserverColorsChange={onObserverColorsChange}
             onSeriesSettingsChange={onSeriesSettingsChange}
+            onGlobalSettingsChange={onGlobalSettingsChange}
+            onViewPreviewChange={onViewPreviewChange}
             onViewModeSelect={onViewModeSelect}
             onAnalyticsTabSelected={onAnalyticsTabSelected}
           />

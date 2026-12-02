@@ -1,11 +1,13 @@
 import "@testing-library/jest-dom/vitest";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { Preconditions } from "@guilty-spark/shared/base/preconditions";
 import { DiscordSeriesStatsApp } from "../create";
 import containerStyles from "../../../components/container/container.module.css";
+import overlayStyles from "../../../components/streamer-overlay/streamer-overlay.module.css";
+import { useStreamerSettings } from "../../../components/live-tracker/settings/use-streamer-settings";
 import { aFakeSeriesDetailWithTeamSwap } from "../../../components/series-stats/fakes/series-detail-team-swap.fake";
 import {
   aFakeDiscordSeriesStatsAppServicesWith,
@@ -37,12 +39,34 @@ vi.mock("../../../components/icons/medal-icon", () => ({
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   mockInstallServices.mockReset();
   localStorage.clear();
   window.history.replaceState({}, "", "/");
 });
 
 describe("DiscordSeriesStatsApp", () => {
+  it("shows a player on each team in the default fake series", async () => {
+    mockInstallServices.mockResolvedValue(aFakeDiscordSeriesStatsAppServicesWith());
+    render(
+      <DiscordSeriesStatsApp apiHost="https://api.example.test" guildId="123456789012345678" queueNumber="7777" />,
+    );
+
+    const eagleTeam = Preconditions.checkExists(
+      (await screen.findByRole("heading", { name: "Eagle" })).closest("section"),
+      "Eagle team card",
+    );
+    const cobraTeam = Preconditions.checkExists(
+      screen.getByRole("heading", { name: "Cobra" }).closest("section"),
+      "Cobra team card",
+    );
+
+    expect(within(eagleTeam).getByText("Spartan One")).toBeInTheDocument();
+    expect(within(eagleTeam).queryByText("Spartan Two")).not.toBeInTheDocument();
+    expect(within(cobraTeam).getByText("Spartan Two")).toBeInTheDocument();
+    expect(within(cobraTeam).queryByText("Spartan One")).not.toBeInTheDocument();
+  });
+
   it("opens settings from the cog and closes with the close button, Escape and backdrop", async () => {
     mockInstallServices.mockResolvedValue(aFakeDiscordSeriesStatsAppServicesWith());
     render(
@@ -59,7 +83,8 @@ describe("DiscordSeriesStatsApp", () => {
     expect(screen.getByLabelText("Subtitle")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Team Colors" })).toBeInTheDocument();
     expect(within(dialog).getByRole("heading", { name: "Team Names" })).toBeInTheDocument();
-    expect(screen.queryByText(/Streamer Overlay|Share Settings/)).not.toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Streamer Overlay" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Copy URL for OBS" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("heading", { name: "Series title" }));
     expect(dialog).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Close Series Settings" }));
@@ -86,6 +111,65 @@ describe("DiscordSeriesStatsApp", () => {
     );
   }
 
+  it("persists only edited settings while retaining unrelated URL overrides", async () => {
+    localStorage.setItem(
+      "live-tracker-streamer-settings-global",
+      JSON.stringify({
+        display: { showTitle: true, showDiscordNames: true, showScore: true },
+        ticker: { showTicker: true, showObjectiveStats: false },
+        fontSizes: { score: 80, ticker: 90 },
+        colors: { observerView: { eagleColor: "jade", cobraColor: "sky" } },
+      }),
+    );
+    window.history.replaceState(
+      { marker: "kept" },
+      "",
+      "/?showTitle=false&showDiscordNames=false&showTicker=false&showObjectiveStats=true&fontSize_score=130&fontSize_ticker=140&eagleColor=carrot&campaign=summer#match-one",
+    );
+    installSwappedSeries();
+    const app = (
+      <DiscordSeriesStatsApp apiHost="https://api.example.test" guildId="123456789012345678" queueNumber="7777" />
+    );
+    const { unmount } = render(app);
+    await screen.findByRole("heading", { name: "Eagle" });
+    fireEvent.click(screen.getByRole("button", { name: "Open series settings" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Show Score" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Show Objective Statistics/ }));
+    fireEvent.change(screen.getByRole("slider", { name: "Score font size" }), { target: { value: "120" } });
+
+    const saved = JSON.parse(localStorage.getItem("live-tracker-streamer-settings-global") ?? "{}");
+    expect(saved).toMatchObject({
+      display: { showTitle: true, showDiscordNames: true, showScore: false },
+      ticker: { showTicker: true, showObjectiveStats: false },
+      fontSizes: { score: 120, ticker: 90 },
+      colors: { observerView: { eagleColor: "jade", cobraColor: "sky" } },
+    });
+    const url = new URL(window.location.href);
+    expect(url.searchParams.get("showTitle")).toBe("false");
+    expect(url.searchParams.get("showDiscordNames")).toBe("false");
+    expect(url.searchParams.get("showTicker")).toBe("false");
+    expect(url.searchParams.get("showScore")).toBe("false");
+    expect(url.searchParams.get("showObjectiveStats")).toBe("false");
+    expect(url.searchParams.get("fontSize_score")).toBe("120");
+    expect(url.searchParams.get("fontSize_ticker")).toBe("140");
+    expect(url.searchParams.get("eagleColor")).toBe("carrot");
+    expect(url.searchParams.get("campaign")).toBe("summer");
+    expect(url.hash).toBe("#match-one");
+    expect(window.history.state).toEqual({ marker: "kept" });
+
+    unmount();
+    const stored = renderHook(() => useStreamerSettings()).result.current.settings.global;
+    expect(stored.display).toMatchObject({ showTitle: true, showDiscordNames: true, showScore: false });
+    expect(stored.ticker.showTicker).toBe(true);
+    expect(stored.fontSizes.ticker).toBe(90);
+    render(app);
+    await screen.findByRole("heading", { name: "Eagle" });
+    fireEvent.click(screen.getByRole("button", { name: "Open series settings" }));
+    expect(screen.getByRole("checkbox", { name: "Show Title / Server Name" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Show Score" })).not.toBeChecked();
+    expect(screen.getByRole("slider", { name: "Info Ticker font size" })).toHaveValue("140");
+  });
+
   it("uses default observer colors across swapped match sides", async () => {
     installSwappedSeries();
     render(
@@ -104,6 +188,34 @@ describe("DiscordSeriesStatsApp", () => {
     expect(rowColors).toEqual(["#3B9DFF", "#3B9DFF"]);
     expect(screen.getByRole("heading", { name: "Eagle" }).closest("section")).toHaveStyle("--team-color: #FE3939");
     expect(screen.getByRole("heading", { name: "Cobra" }).closest("section")).toHaveStyle("--team-color: #3B9DFF");
+  });
+
+  it("renders a transparent archived overlay from the serialized streamer view mode", async () => {
+    window.history.replaceState(
+      { marker: "kept" },
+      "",
+      "/stats/discord/123456789012345678/7777?viewMode=streamer&viewPreview=false&title=Hidden+Title&showTitle=false&campaign=summer#match-one",
+    );
+    installSwappedSeries();
+    const app = (
+      <DiscordSeriesStatsApp apiHost="https://api.example.test" guildId="123456789012345678" queueNumber="7777" />
+    );
+    const { unmount } = render(app);
+
+    expect(await screen.findByTestId("archive-streamer-overlay")).toBeInTheDocument();
+    expect(screen.queryByText("Hidden Title")).not.toBeInTheDocument();
+    expect(document.body).toHaveAttribute("data-view-mode", "streamer");
+    expect(screen.getByRole("button", { name: /Series/ })).toBeInTheDocument();
+    expect(new URL(window.location.href).searchParams.get("campaign")).toBe("summer");
+    expect(window.location.hash).toBe("#match-one");
+    expect(window.history.state).toEqual({ marker: "kept" });
+    unmount();
+    expect(document.body).not.toHaveAttribute("data-view-mode");
+    render(app);
+    fireEvent.click(await screen.findByRole("button", { name: "Open overlay settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Wide View" }));
+    expect(await screen.findByRole("heading", { name: "Matches" })).toBeInTheDocument();
+    expect(new URL(window.location.href).searchParams.get("viewMode")).toBe("wide");
   });
 
   it("uses URL observer overrides before stored preferences and preserves player settings when editing", async () => {
@@ -380,7 +492,7 @@ describe("DiscordSeriesStatsApp", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open series settings" }));
     const dialog = screen.getByRole("dialog", { name: "Series Settings" });
     expect(screen.getByRole("button", { name: "Narrow View" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.queryByRole("button", { name: /Streamer View/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Streamer Overlay" })).toBeInTheDocument();
     const wideButton = screen.getByRole("button", { name: "Wide View" });
     wideButton.focus();
     fireEvent.click(wideButton);
@@ -394,10 +506,65 @@ describe("DiscordSeriesStatsApp", () => {
     expect(localStorage.getItem("live-tracker-streamer-settings-global")).toBe(legacySettings);
   });
 
+  it("switches the archive page into streamer mode without changing the route or other URL state", async () => {
+    window.history.replaceState(
+      { marker: "kept" },
+      "",
+      "/stats/discord/123456789012345678/7777?campaign=summer#match-one",
+    );
+    mockInstallServices.mockResolvedValue(aFakeDiscordSeriesStatsAppServicesWith());
+
+    render(
+      <DiscordSeriesStatsApp apiHost="https://api.example.test" guildId="123456789012345678" queueNumber="7777" />,
+    );
+
+    await screen.findByRole("heading", { name: "Matches" });
+    expect(document.body).toHaveAttribute("data-view-mode", "wide");
+    fireEvent.click(screen.getByRole("button", { name: "Open series settings" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Preview overlay background/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Streamer Overlay" }));
+
+    expect(await screen.findByTestId("archive-streamer-overlay")).toBeInTheDocument();
+    expect(screen.getByTestId("archive-streamer-overlay").firstElementChild).toHaveClass(overlayStyles.previewObserver);
+    expect(localStorage.getItem("live-tracker-streamer-settings-global")).toContain('"viewPreview":true');
+    expect(document.body).toHaveAttribute("data-view-mode", "streamer");
+    expect(new URL(window.location.href).pathname).toBe("/stats/discord/123456789012345678/7777");
+    expect(new URL(window.location.href).searchParams.get("viewMode")).toBe("streamer");
+    expect(new URL(window.location.href).searchParams.get("campaign")).toBe("summer");
+    expect(window.location.hash).toBe("#match-one");
+    expect(window.history.state).toEqual({ marker: "kept" });
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "Open overlay settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Wide View" }));
+    expect(screen.queryByTestId("archive-streamer-overlay")).not.toBeInTheDocument();
+    expect(document.body).toHaveAttribute("data-view-mode", "wide");
+    expect(new URL(window.location.href).searchParams.get("viewMode")).toBe("wide");
+  });
+
+  it("copies the OBS URL from the settings dialog with preview disabled", async () => {
+    const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    window.history.replaceState({}, "", "/stats/discord/123456789012345678/7777?campaign=summer#match-one");
+    mockInstallServices.mockResolvedValue(aFakeDiscordSeriesStatsAppServicesWith());
+    render(
+      <DiscordSeriesStatsApp apiHost="https://api.example.test" guildId="123456789012345678" queueNumber="7777" />,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Open series settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Copy URL for OBS" }));
+    const copied = new URL(Preconditions.checkExists(writeText.mock.calls[0]?.[0], "Expected copied URL"));
+    expect(copied.pathname).toBe("/stats/discord/123456789012345678/7777");
+    expect(copied.searchParams.get("campaign")).toBe("summer");
+    expect(copied.searchParams.get("viewMode")).toBe("streamer");
+    expect(copied.searchParams.get("viewPreview")).toBe("false");
+    expect(copied.hash).toBe("#match-one");
+    expect(await screen.findByRole("button", { name: "Copied!" })).toBeDisabled();
+  });
+
   it("keeps the existing wide default and does not restore or rewrite legacy stored view modes", async () => {
     const legacySettings = JSON.stringify({ viewMode: "standard", colors: { mode: "player" } });
     localStorage.setItem("live-tracker-streamer-settings-global", legacySettings);
-    window.history.replaceState({}, "", "/stats/discord/123456789012345678/7777?viewMode=streamer");
+    window.history.replaceState({}, "", "/stats/discord/123456789012345678/7777");
     mockInstallServices.mockResolvedValue(aFakeDiscordSeriesStatsAppServicesWith());
 
     render(
@@ -408,7 +575,7 @@ describe("DiscordSeriesStatsApp", () => {
     expect(matchesHeading.closest(`.${containerStyles.container}`)).toHaveClass(containerStyles.wide);
     fireEvent.click(screen.getByRole("button", { name: "Open series settings" }));
     expect(screen.getByRole("button", { name: "Wide View" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.queryByRole("button", { name: /Streamer View/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Streamer Overlay" })).toBeInTheDocument();
     expect(localStorage.getItem("live-tracker-streamer-settings-global")).toBe(legacySettings);
   });
 
@@ -457,7 +624,7 @@ describe("DiscordSeriesStatsApp", () => {
   });
 
   it("renders pending message when stats are indexing", async () => {
-    window.history.replaceState({}, "", "/?title=Custom&subtitle=Custom");
+    window.history.replaceState({}, "", "/?title=Custom&subtitle=Custom&viewMode=streamer");
     mockInstallServices.mockResolvedValue({
       ...aFakeDiscordSeriesStatsAppServicesWith(aFakePendingDiscordSeriesStatsDetailResultWith()),
     });
@@ -467,6 +634,7 @@ describe("DiscordSeriesStatsApp", () => {
     );
 
     expect(await screen.findByText("Stats are still indexing. Retry in 9s.")).toBeInTheDocument();
+    expect(document.body).not.toHaveAttribute("data-view-mode");
     expect(screen.queryByRole("button", { name: "Open series settings" })).not.toBeInTheDocument();
   });
 

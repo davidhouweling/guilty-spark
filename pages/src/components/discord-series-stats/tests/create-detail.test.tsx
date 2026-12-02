@@ -10,8 +10,16 @@ import {
   aFakeSeriesPlayerWith,
   aFakeSeriesTeamWith,
 } from "@guilty-spark/shared/contracts/stats/fakes/detail.fake";
+import { StatsDetailController } from "../../../controllers/stats/stats-detail-controller";
 import { createDiscordSeriesDetailStats } from "../create-detail";
-import { DEFAULT_COLOR_SETTINGS, DEFAULT_SERIES_SETTINGS } from "../../live-tracker/settings/types";
+import { ArchiveSeriesOverlayPresenter } from "../archive-series-overlay-presenter";
+import { SeriesDetailStatsViewModelPresenter } from "../../series-stats/series-detail-stats-view-model-presenter";
+import overlayStyles from "../../streamer-overlay/streamer-overlay.module.css";
+import {
+  DEFAULT_ALL_SETTINGS,
+  DEFAULT_COLOR_SETTINGS,
+  DEFAULT_SERIES_SETTINGS,
+} from "../../live-tracker/settings/types";
 import { aFakeSeriesDetailWithTeamSwap } from "../../series-stats/fakes/series-detail-team-swap.fake";
 import { presentArchiveSeriesColors } from "../archive-series-colors";
 
@@ -27,16 +35,207 @@ vi.mock("../../icons/medal-icon", () => ({
   MedalIcon: ({ medalName }: { medalName: string }): ReactNode => <div>{medalName}</div>,
 }));
 
+vi.mock("../../scrolling-content/scrolling-content", () => ({
+  ScrollingContent: ({
+    children,
+    onScrollComplete,
+  }: {
+    children: ReactNode;
+    onScrollComplete: () => void;
+  }): ReactNode => (
+    <div>
+      {children}
+      <button onClick={onScrollComplete}>Next ticker row</button>
+    </div>
+  ),
+}));
+
+function renderArchiveTicker(): void {
+  const data = aFakeSeriesDetailWithTeamSwap();
+  const teams = [
+    aFakeSeriesTeamWith({ seriesTeamId: 7, name: "Cobra", playerIds: ["sub", "bot", "unknown"] }),
+    aFakeSeriesTeamWith({ seriesTeamId: 2, name: "Eagle", playerIds: ["full"] }),
+  ];
+  const player = (
+    playerId: string,
+    gamertag: string | null,
+    playerType: number,
+    teamId: number,
+    gamesPlayed: number,
+  ): ReturnType<typeof aFakeSeriesPlayerWith> =>
+    aFakeSeriesPlayerWith({
+      playerId,
+      gamertag,
+      playerType,
+      teamStats: [{ seriesTeamId: teamId, gamesPlayed, stats: [], medals: [] }],
+    });
+  const DiscordSeriesStats = createDiscordSeriesDetailStats();
+  render(
+    <DiscordSeriesStats
+      data={{
+        ...data,
+        matches: {
+          ...data.matches,
+          results: data.matches.results.map((result) =>
+            result.status !== "resolved"
+              ? result
+              : {
+                  ...result,
+                  detail: {
+                    ...result.detail,
+                    teams: result.detail.teams.map((team) => ({
+                      ...team,
+                      seriesTeamId: team.seriesTeamId === 0 ? 2 : 7,
+                    })),
+                  },
+                },
+          ),
+        },
+        aggregation: {
+          status: "resolved",
+          gamesPlayed: 2,
+          completedGameCount: 2,
+          teams,
+          players: [
+            player("sub", "Substitute", 1, 7, 1),
+            player("bot", "Hidden bot name", 2, 7, 1),
+            player("unknown", null, 1, 7, 1),
+            player("full", "Full Player", 1, 2, 2),
+          ],
+        },
+      }}
+      analyticsByMatchId={new Map()}
+      viewMode="streamer"
+      streamerSettings={{ ...DEFAULT_ALL_SETTINGS, global: { ...DEFAULT_ALL_SETTINGS.global, viewMode: "streamer" } }}
+      seriesSettings={DEFAULT_SERIES_SETTINGS}
+      observerColors={{ eagleColor: "jade", cobraColor: "sky" }}
+      onObserverColorsChange={vi.fn()}
+      onSeriesSettingsChange={vi.fn()}
+      onGlobalSettingsChange={vi.fn()}
+      onViewPreviewChange={vi.fn()}
+      onViewModeSelect={vi.fn()}
+      onAnalyticsTabSelected={vi.fn()}
+    />,
+  );
+}
+
 describe("DiscordSeriesDetailStats", () => {
+  it("uses stable team identities for rendered ticker colors despite reversed aggregation order", () => {
+    renderArchiveTicker();
+    const ticker = Preconditions.checkExists(screen.getByText("Series Stats").closest('[style*="--row-color"]'));
+    expect(ticker).toHaveTextContent("Eagle");
+    expect(ticker).toHaveStyle("--row-color: #8AFFBE");
+    fireEvent.click(screen.getByRole("button", { name: "Next ticker row" }));
+    expect(ticker).toHaveTextContent("Cobra");
+    expect(ticker).toHaveStyle("--row-color: #49B8FE");
+    fireEvent.click(screen.getByRole("button", { name: "Next ticker row" }));
+    expect(ticker).toHaveTextContent("Full Player");
+    expect(ticker).toHaveStyle("--row-color: #8AFFBE");
+    fireEvent.click(screen.getByRole("button", { name: "Next ticker row" }));
+    expect(ticker).toHaveTextContent("Substitute");
+    expect(ticker).toHaveStyle("--row-color: #49B8FE");
+  });
+
+  it("renders partial-series suffixes and preserves bot and unknown player labels", () => {
+    renderArchiveTicker();
+    const next = screen.getByRole("button", { name: "Next ticker row" });
+    fireEvent.click(next);
+    fireEvent.click(next);
+    expect(screen.getByText("Full Player")).toBeInTheDocument();
+    expect(screen.queryByText("Full Player (2/2 games)")).not.toBeInTheDocument();
+    fireEvent.click(next);
+    expect(screen.getByText("Substitute (1/2 games)")).toBeInTheDocument();
+    fireEvent.click(next);
+    expect(screen.getByText("Bot (1/2 games)")).toBeInTheDocument();
+    expect(screen.queryByText("Hidden bot name")).not.toBeInTheDocument();
+    fireEvent.click(next);
+    expect(screen.getByText("*Unknown* (1/2 games)")).toBeInTheDocument();
+  });
+
+  it("uses stable team keys for duplicate names in the archived series panel", () => {
+    const DiscordSeriesStats = createDiscordSeriesDetailStats();
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      render(
+        <DiscordSeriesStats
+          data={aFakeSeriesDetailWithTeamSwap()}
+          analyticsByMatchId={new Map()}
+          viewMode="streamer"
+          streamerSettings={{
+            ...DEFAULT_ALL_SETTINGS,
+            global: { ...DEFAULT_ALL_SETTINGS.global, viewMode: "streamer" },
+          }}
+          seriesSettings={{
+            ...DEFAULT_SERIES_SETTINGS,
+            eagleTeamNameOverride: "Same",
+            cobraTeamNameOverride: "Same",
+          }}
+          observerColors={DEFAULT_COLOR_SETTINGS.observerView}
+          onObserverColorsChange={vi.fn()}
+          onSeriesSettingsChange={vi.fn()}
+          onGlobalSettingsChange={vi.fn()}
+          onViewPreviewChange={vi.fn()}
+          onViewModeSelect={vi.fn()}
+          onAnalyticsTabSelected={vi.fn()}
+        />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: /Series/ }));
+      expect(screen.getAllByRole("heading", { name: "Same" })).toHaveLength(2);
+      expect(consoleError).not.toHaveBeenCalled();
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
+  it("selects the most recent timestamped games and falls back to request order", () => {
+    const controller = new StatsDetailController();
+    const modelPresenter = new SeriesDetailStatsViewModelPresenter(controller);
+    const overlayPresenter = new ArchiveSeriesOverlayPresenter(controller);
+    const settings = {
+      ...DEFAULT_ALL_SETTINGS,
+      global: {
+        ...DEFAULT_ALL_SETTINGS.global,
+        ticker: { ...DEFAULT_ALL_SETTINGS.global.ticker, maxPreviousGamesToShow: 1 },
+      },
+    };
+    const newestFirstData = aFakeSeriesDetailWithTeamSwap();
+    const newestFirstModel = modelPresenter.present(newestFirstData);
+    const newestFirstOverlay = overlayPresenter.present(newestFirstData, newestFirstModel, settings, [], true);
+
+    expect(newestFirstOverlay.tabs.filter((tab) => tab.type === "match").map((tab) => tab.matchId)).toEqual([
+      "match-two",
+    ]);
+
+    const unavailableData = aFakeSeriesDetailResponseWith({
+      matches: {
+        matchIds: ["first-requested", "last-requested"],
+        results: [
+          { status: "unavailable", matchId: "first-requested", reason: "not-found" },
+          { status: "unavailable", matchId: "last-requested", reason: "not-found" },
+        ],
+      },
+      aggregation: { status: "unavailable", reason: "incomplete-matches" },
+    });
+    const unavailableModel = modelPresenter.present(unavailableData);
+    const unavailableOverlay = overlayPresenter.present(unavailableData, unavailableModel, settings, [], true);
+
+    expect(unavailableOverlay.tabs.filter((tab) => tab.type === "match").map((tab) => tab.matchId)).toEqual([
+      "last-requested",
+    ]);
+  });
+
   it("keeps exactly two stable team cards through duplicate and distinct labels", () => {
     const DiscordSeriesStats = createDiscordSeriesDetailStats();
     const props = {
       data: aFakeSeriesDetailWithTeamSwap(),
       analyticsByMatchId: new Map(),
       viewMode: "wide" as const,
+      streamerSettings: DEFAULT_ALL_SETTINGS,
       observerColors: DEFAULT_COLOR_SETTINGS.observerView,
       onObserverColorsChange: vi.fn(),
       onSeriesSettingsChange: vi.fn(),
+      onGlobalSettingsChange: vi.fn(),
+      onViewPreviewChange: vi.fn(),
       onViewModeSelect: vi.fn(),
       onAnalyticsTabSelected: vi.fn(),
     };
@@ -80,9 +279,12 @@ describe("DiscordSeriesDetailStats", () => {
       data: aFakeSeriesDetailWithTeamSwap(),
       analyticsByMatchId: new Map(),
       viewMode: "wide" as const,
+      streamerSettings: DEFAULT_ALL_SETTINGS,
       observerColors: DEFAULT_COLOR_SETTINGS.observerView,
       onObserverColorsChange: vi.fn(),
       onSeriesSettingsChange: vi.fn(),
+      onGlobalSettingsChange: vi.fn(),
+      onViewPreviewChange: vi.fn(),
       onViewModeSelect: vi.fn(),
       onAnalyticsTabSelected: vi.fn(),
     };
@@ -111,6 +313,40 @@ describe("DiscordSeriesDetailStats", () => {
     consoleError.mockRestore();
   });
 
+  it("edits supported archive overlay settings and hides unavailable team identity controls", () => {
+    const DiscordSeriesStats = createDiscordSeriesDetailStats();
+    const onGlobalSettingsChange = vi.fn();
+    const data = aFakeSeriesDetailResponseWith({
+      aggregation: { status: "unavailable", reason: "incomplete-matches" },
+    });
+
+    render(
+      <DiscordSeriesStats
+        data={data}
+        analyticsByMatchId={new Map()}
+        viewMode="wide"
+        streamerSettings={DEFAULT_ALL_SETTINGS}
+        seriesSettings={DEFAULT_SERIES_SETTINGS}
+        observerColors={DEFAULT_COLOR_SETTINGS.observerView}
+        onGlobalSettingsChange={onGlobalSettingsChange}
+        onObserverColorsChange={vi.fn()}
+        onSeriesSettingsChange={vi.fn()}
+        onViewPreviewChange={vi.fn()}
+        onViewModeSelect={vi.fn()}
+        onAnalyticsTabSelected={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Open series settings" }));
+    expect(screen.queryByRole("checkbox", { name: "Show Team Details" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "Show Discord Names" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/pre-series/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Show Score" }));
+    expect(onGlobalSettingsChange).toHaveBeenCalledWith({
+      display: { showScore: false },
+    });
+  });
+
   it("uses series context and score in the document title", () => {
     const DiscordSeriesStats = createDiscordSeriesDetailStats();
     const data = aFakeSeriesDetailResponseWith({
@@ -136,10 +372,13 @@ describe("DiscordSeriesDetailStats", () => {
         data={data}
         analyticsByMatchId={new Map()}
         viewMode="wide"
+        streamerSettings={DEFAULT_ALL_SETTINGS}
         seriesSettings={DEFAULT_SERIES_SETTINGS}
         observerColors={DEFAULT_COLOR_SETTINGS.observerView}
         onObserverColorsChange={vi.fn()}
+        onGlobalSettingsChange={vi.fn()}
         onSeriesSettingsChange={vi.fn()}
+        onViewPreviewChange={vi.fn()}
         onViewModeSelect={vi.fn()}
         onAnalyticsTabSelected={vi.fn()}
       />,
@@ -153,6 +392,7 @@ describe("DiscordSeriesDetailStats", () => {
     const data = aFakeSeriesDetailResponseWith({
       context: { title: "Queue #7777 Series Stats", subtitle: "Guild 123456789012345678" },
     });
+
     const onAnalyticsTabSelected = vi.fn<(module: AnalyticsModule, matchId?: string) => void>();
 
     render(
@@ -160,10 +400,13 @@ describe("DiscordSeriesDetailStats", () => {
         data={data}
         analyticsByMatchId={new Map()}
         viewMode="wide"
+        streamerSettings={DEFAULT_ALL_SETTINGS}
         seriesSettings={DEFAULT_SERIES_SETTINGS}
         observerColors={DEFAULT_COLOR_SETTINGS.observerView}
         onObserverColorsChange={vi.fn()}
+        onGlobalSettingsChange={vi.fn()}
         onSeriesSettingsChange={vi.fn()}
+        onViewPreviewChange={vi.fn()}
         onViewModeSelect={vi.fn()}
         onAnalyticsTabSelected={onAnalyticsTabSelected}
       />,
@@ -178,6 +421,143 @@ describe("DiscordSeriesDetailStats", () => {
     expect(onAnalyticsTabSelected).toHaveBeenCalledWith("scoreProgression", "match-one");
   });
 
+  it("allows previewing the archived overlay with its observer background", () => {
+    const DiscordSeriesStats = createDiscordSeriesDetailStats();
+    const onViewPreviewChange = vi.fn<(enabled: boolean) => void>();
+    const onViewModeSelect = vi.fn<(mode: "standard" | "wide" | "streamer") => void>();
+    const settings = {
+      ...DEFAULT_ALL_SETTINGS,
+      global: { ...DEFAULT_ALL_SETTINGS.global, viewPreview: false },
+    };
+
+    render(
+      <DiscordSeriesStats
+        data={aFakeSeriesDetailResponseWith()}
+        analyticsByMatchId={new Map()}
+        viewMode="wide"
+        streamerSettings={settings}
+        seriesSettings={DEFAULT_SERIES_SETTINGS}
+        observerColors={DEFAULT_COLOR_SETTINGS.observerView}
+        onObserverColorsChange={vi.fn()}
+        onGlobalSettingsChange={vi.fn()}
+        onSeriesSettingsChange={vi.fn()}
+        onViewPreviewChange={onViewPreviewChange}
+        onViewModeSelect={onViewModeSelect}
+        onAnalyticsTabSelected={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Open series settings" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Preview overlay background/ }));
+    expect(onViewPreviewChange).toHaveBeenCalledWith(true);
+    fireEvent.click(screen.getByRole("button", { name: "Streamer Overlay" }));
+    expect(onViewModeSelect).toHaveBeenCalledWith("streamer");
+
+    cleanup();
+    render(
+      <DiscordSeriesStats
+        data={aFakeSeriesDetailResponseWith()}
+        analyticsByMatchId={new Map()}
+        viewMode="streamer"
+        streamerSettings={{ ...settings, global: { ...settings.global, viewPreview: true } }}
+        seriesSettings={DEFAULT_SERIES_SETTINGS}
+        observerColors={DEFAULT_COLOR_SETTINGS.observerView}
+        onObserverColorsChange={vi.fn()}
+        onGlobalSettingsChange={vi.fn()}
+        onSeriesSettingsChange={vi.fn()}
+        onViewPreviewChange={onViewPreviewChange}
+        onViewModeSelect={onViewModeSelect}
+        onAnalyticsTabSelected={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("archive-streamer-overlay").firstElementChild).toHaveClass(overlayStyles.previewObserver);
+    fireEvent.click(screen.getByRole("button", { name: "Open overlay settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Wide View" }));
+    expect(onViewModeSelect).toHaveBeenLastCalledWith("wide");
+  });
+
+  it("copies an OBS URL from archive settings and shows confirmation", async () => {
+    const DiscordSeriesStats = createDiscordSeriesDetailStats();
+    const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+
+    try {
+      render(
+        <DiscordSeriesStats
+          data={aFakeSeriesDetailResponseWith()}
+          analyticsByMatchId={new Map()}
+          viewMode="wide"
+          streamerSettings={DEFAULT_ALL_SETTINGS}
+          seriesSettings={DEFAULT_SERIES_SETTINGS}
+          observerColors={DEFAULT_COLOR_SETTINGS.observerView}
+          onObserverColorsChange={vi.fn()}
+          onSeriesSettingsChange={vi.fn()}
+          onGlobalSettingsChange={vi.fn()}
+          onViewPreviewChange={vi.fn()}
+          onViewModeSelect={vi.fn()}
+          onAnalyticsTabSelected={vi.fn()}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "Open series settings" }));
+      fireEvent.click(screen.getByRole("button", { name: "Copy URL for OBS" }));
+      const copiedButton = await screen.findByRole("button", { name: "Copied!" });
+
+      expect(writeText).toHaveBeenCalledWith(expect.stringContaining("viewPreview=false"));
+      expect(copiedButton).toBeDisabled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps settings and focus available across streamer transitions without a preview background", () => {
+    const DiscordSeriesStats = createDiscordSeriesDetailStats();
+    const onViewModeSelect = vi.fn<(mode: "standard" | "wide" | "streamer") => void>();
+    const props = {
+      data: aFakeSeriesDetailResponseWith(),
+      analyticsByMatchId: new Map(),
+      streamerSettings: DEFAULT_ALL_SETTINGS,
+      seriesSettings: DEFAULT_SERIES_SETTINGS,
+      observerColors: DEFAULT_COLOR_SETTINGS.observerView,
+      onObserverColorsChange: vi.fn(),
+      onSeriesSettingsChange: vi.fn(),
+      onGlobalSettingsChange: vi.fn(),
+      onViewPreviewChange: vi.fn(),
+      onViewModeSelect,
+      onAnalyticsTabSelected: vi.fn(),
+    };
+    const { rerender, unmount } = render(<DiscordSeriesStats {...props} viewMode="wide" />);
+    const trigger = screen.getByRole("button", { name: "Open series settings" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const streamer = screen.getByRole("button", { name: "Streamer Overlay" });
+    streamer.focus();
+    fireEvent.click(streamer);
+    expect(onViewModeSelect).toHaveBeenLastCalledWith("streamer");
+    rerender(<DiscordSeriesStats {...props} viewMode="streamer" />);
+    expect(streamer).toHaveFocus();
+    fireEvent.keyDown(streamer, { key: "Escape" });
+    const overlayTrigger = screen.getByRole("button", { name: "Open overlay settings" });
+    expect(overlayTrigger).toHaveFocus();
+
+    fireEvent.click(overlayTrigger);
+    const wide = screen.getByRole("button", { name: "Wide View" });
+    wide.focus();
+    fireEvent.click(wide);
+    rerender(<DiscordSeriesStats {...props} viewMode="wide" />);
+    expect(wide).toHaveFocus();
+    fireEvent.keyDown(wide, { key: "Escape" });
+    expect(screen.getByRole("button", { name: "Open series settings" })).toHaveFocus();
+
+    unmount();
+    render(<DiscordSeriesStats {...props} viewMode="streamer" />);
+    fireEvent.click(screen.getByRole("button", { name: "Open overlay settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Wide View" }));
+    expect(onViewModeSelect).toHaveBeenLastCalledWith("wide");
+    expect(props.onViewPreviewChange).not.toHaveBeenCalled();
+  });
+
   it("renders explicit warnings for unavailable match details and series aggregation", () => {
     const DiscordSeriesStats = createDiscordSeriesDetailStats();
     const data = aFakeSeriesDetailResponseWith({
@@ -190,10 +570,13 @@ describe("DiscordSeriesDetailStats", () => {
         data={data}
         analyticsByMatchId={new Map()}
         viewMode="wide"
+        streamerSettings={DEFAULT_ALL_SETTINGS}
         seriesSettings={DEFAULT_SERIES_SETTINGS}
         observerColors={DEFAULT_COLOR_SETTINGS.observerView}
         onObserverColorsChange={vi.fn()}
+        onGlobalSettingsChange={vi.fn()}
         onSeriesSettingsChange={vi.fn()}
+        onViewPreviewChange={vi.fn()}
         onViewModeSelect={vi.fn()}
         onAnalyticsTabSelected={vi.fn()}
       />,
@@ -220,10 +603,13 @@ describe("DiscordSeriesDetailStats", () => {
         }}
         analyticsByMatchId={new Map()}
         viewMode="wide"
+        streamerSettings={DEFAULT_ALL_SETTINGS}
         seriesSettings={DEFAULT_SERIES_SETTINGS}
         observerColors={{ eagleColor: "jade", cobraColor: "sky" }}
         onObserverColorsChange={vi.fn()}
+        onGlobalSettingsChange={vi.fn()}
         onSeriesSettingsChange={vi.fn()}
+        onViewPreviewChange={vi.fn()}
         onViewModeSelect={vi.fn()}
         onAnalyticsTabSelected={vi.fn()}
       />,
@@ -274,10 +660,13 @@ describe("DiscordSeriesDetailStats", () => {
         data={aFakeSeriesDetailWithTeamSwap()}
         analyticsByMatchId={new Map()}
         viewMode="wide"
+        streamerSettings={DEFAULT_ALL_SETTINGS}
         seriesSettings={DEFAULT_SERIES_SETTINGS}
         observerColors={{ eagleColor: "invalid", cobraColor: "invalid" }}
+        onGlobalSettingsChange={vi.fn()}
         onObserverColorsChange={vi.fn()}
         onSeriesSettingsChange={vi.fn()}
+        onViewPreviewChange={vi.fn()}
         onViewModeSelect={vi.fn()}
         onAnalyticsTabSelected={vi.fn()}
       />,
@@ -308,10 +697,13 @@ describe("DiscordSeriesDetailStats", () => {
           data={{ ...data, aggregation: { ...data.aggregation, teams: teams.reverse() } }}
           analyticsByMatchId={new Map()}
           viewMode="wide"
+          streamerSettings={DEFAULT_ALL_SETTINGS}
           seriesSettings={DEFAULT_SERIES_SETTINGS}
           observerColors={DEFAULT_COLOR_SETTINGS.observerView}
           onObserverColorsChange={onObserverColorsChange}
           onSeriesSettingsChange={vi.fn()}
+          onGlobalSettingsChange={vi.fn()}
+          onViewPreviewChange={vi.fn()}
           onViewModeSelect={vi.fn()}
           onAnalyticsTabSelected={vi.fn()}
         />,
@@ -336,5 +728,118 @@ describe("DiscordSeriesDetailStats", () => {
         Object.defineProperty(Element.prototype, "scrollIntoView", scrollDescriptor);
       }
     }
+  });
+
+  it("renders archived match details inside the transparent streamer overlay", () => {
+    const DiscordSeriesStats = createDiscordSeriesDetailStats();
+    const data = aFakeSeriesDetailResponseWith({
+      context: { title: "Queue #7777 Series Stats", subtitle: "Guild 123456789012345678" },
+    });
+
+    render(
+      <DiscordSeriesStats
+        data={data}
+        analyticsByMatchId={new Map()}
+        viewMode="streamer"
+        streamerSettings={{ ...DEFAULT_ALL_SETTINGS, global: { ...DEFAULT_ALL_SETTINGS.global, viewMode: "streamer" } }}
+        seriesSettings={DEFAULT_SERIES_SETTINGS}
+        observerColors={DEFAULT_COLOR_SETTINGS.observerView}
+        onObserverColorsChange={vi.fn()}
+        onGlobalSettingsChange={vi.fn()}
+        onSeriesSettingsChange={vi.fn()}
+        onViewPreviewChange={vi.fn()}
+        onViewModeSelect={vi.fn()}
+        onAnalyticsTabSelected={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("archive-streamer-overlay")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Series overview" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Series/ }));
+    expect(screen.getByRole("heading", { name: "Series overview" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Live Fire/ }));
+    expect(screen.queryByRole("heading", { name: "Series overview" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Match 1: Slayer: Live Fire" })).toBeInTheDocument();
+  });
+
+  it("keeps available match panels when archived series totals are unavailable", () => {
+    const DiscordSeriesStats = createDiscordSeriesDetailStats();
+    const data = aFakeSeriesDetailResponseWith({
+      matches: {
+        matchIds: ["match-one", "missing-match"],
+        results: [
+          Preconditions.checkExists(aFakeSeriesDetailResponseWith().matches.results[0], "Expected fake match detail"),
+          { status: "unavailable", matchId: "missing-match", reason: "not-found" },
+        ],
+      },
+      aggregation: { status: "unavailable", reason: "incomplete-matches" },
+    });
+
+    render(
+      <DiscordSeriesStats
+        data={data}
+        analyticsByMatchId={new Map()}
+        viewMode="streamer"
+        streamerSettings={{ ...DEFAULT_ALL_SETTINGS, global: { ...DEFAULT_ALL_SETTINGS.global, viewMode: "streamer" } }}
+        seriesSettings={DEFAULT_SERIES_SETTINGS}
+        observerColors={DEFAULT_COLOR_SETTINGS.observerView}
+        onObserverColorsChange={vi.fn()}
+        onGlobalSettingsChange={vi.fn()}
+        onSeriesSettingsChange={vi.fn()}
+        onViewPreviewChange={vi.fn()}
+        onViewModeSelect={vi.fn()}
+        onAnalyticsTabSelected={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Series/ }));
+    expect(
+      screen.getByText("Series totals are unavailable because some match details could not be resolved."),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Live Fire/ }));
+    expect(screen.getByRole("heading", { name: "Match 1: Slayer: Live Fire" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Unknown map/ }));
+    expect(screen.getByText("Failed to load detailed stats for match missing-match.")).toBeInTheDocument();
+  });
+
+  it("uses the latest substituted lineup and the presenter's bot label in the overlay", () => {
+    const data = aFakeSeriesDetailWithTeamSwap();
+    const customNames = ["Custom Eagles", "Custom Cobras"];
+    const controller = new StatsDetailController();
+    const model = new SeriesDetailStatsViewModelPresenter(controller).present(data);
+    const aggregation = Preconditions.checkExists(
+      data.aggregation.status === "resolved" ? data.aggregation : null,
+      "Expected resolved series aggregation",
+    );
+    const overlayData: ReturnType<typeof aFakeSeriesDetailResponseWith> = {
+      ...data,
+      matches: { matchIds: ["missing"], results: [{ status: "unavailable", matchId: "missing", reason: "not-found" }] },
+      aggregation: {
+        ...aggregation,
+        teams: aggregation.teams.map((team, index) => ({
+          ...team,
+          seriesTeamId: index + 2,
+          name: index === 0 ? null : team.name,
+        })),
+      },
+    };
+    const latestLineupModel = {
+      ...model,
+      teams: model.teams.map((team, index) => ({
+        ...team,
+        seriesTeamId: index + 2,
+        name: customNames[index] ?? team.name,
+        players: index === 0 ? ["Bravo", "Substitute"] : ["Alpha", "Charlie", "Bot"],
+      })),
+    };
+    const overlayPresenter = new ArchiveSeriesOverlayPresenter(controller);
+    const overlayModel = overlayPresenter.present(overlayData, latestLineupModel, DEFAULT_ALL_SETTINGS, [], true);
+    const modelWithoutTeamCards = { ...latestLineupModel, teams: [] };
+    const fallbackModel = overlayPresenter.present(overlayData, modelWithoutTeamCards, DEFAULT_ALL_SETTINGS, [], true);
+
+    expect(overlayModel.tickerMatchGroups[0]?.rows.slice(0, 2).map((row) => row.name)).toEqual(customNames);
+    expect(fallbackModel.tickerMatchGroups[0]?.rows.slice(0, 2).map((row) => row.name)).toEqual(["Team 2", "Cobra"]);
+    expect(overlayModel.teamLeft?.players.map((player) => player.displayName)).toEqual(["Bravo", "Substitute"]);
+    expect(overlayModel.teamRight?.players.map((player) => player.displayName)).toEqual(["Alpha", "Charlie", "Bot"]);
   });
 });

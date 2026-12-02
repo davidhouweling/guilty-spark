@@ -86,15 +86,42 @@ describe("DiscordSeriesStatsPresenter", () => {
     const url = new URL(window.location.href);
     expect(store.getSnapshot()).toMatchObject({
       seriesSettings: { titleOverride: "Championship", subtitleOverride: "Season 1" },
-      viewMode: "wide",
+      viewMode: "streamer",
     });
 
     expect(url.searchParams.get("title")).toBe("Championship");
     expect(url.searchParams.get("subtitle")).toBe("Season 1");
-    expect(url.searchParams.get("viewMode")).toBe("wide");
+    expect(url.searchParams.get("viewMode")).toBe("streamer");
     expect(url.searchParams.get("campaign")).toBe("summer");
     expect(url.hash).toBe("#match-one");
     expect(window.history.state).toEqual({ marker: "kept" });
+  });
+
+  it("preserves sequential display edits without persisting untouched URL overrides", (): void => {
+    window.history.replaceState({}, "", "/?showTitle=false&campaign=summer");
+    const store = new DiscordSeriesStatsStore();
+    const save = vi.fn<(settings: Partial<AllStreamerSettings["global"]>) => void>();
+    const presenter = createPresenter(
+      store,
+      aFakeDiscordSeriesStatsServiceWith(),
+      undefined,
+      DEFAULT_ALL_SETTINGS,
+      save,
+    );
+    presenter.start();
+
+    presenter.setGlobalSettings({ display: { showScore: false } });
+    presenter.setGlobalSettings({ display: { showXboxNames: false } });
+
+    expect(store.getSnapshot().urlSettings.global.display).toMatchObject({
+      showTitle: false,
+      showScore: false,
+      showXboxNames: false,
+    });
+    expect(save).toHaveBeenLastCalledWith({
+      display: { ...DEFAULT_ALL_SETTINGS.global.display, showScore: false, showXboxNames: false },
+    });
+    expect(window.location.search).toContain("campaign=summer");
   });
 
   it("updates both colors without persisting an untouched URL override", (): void => {
