@@ -147,5 +147,6 @@ describe("SeriesStatsView analytics selection", () => {
 
     expect(screen.queryByRole("heading", { name: "Series overview" })).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Matches" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Match 1: Free for All: Live Fire" })).toBeInTheDocument();
   });
 });
