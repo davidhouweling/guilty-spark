@@ -1,6 +1,5 @@
 import type {
   APIEmbed,
-  APIActionRowComponent,
   APIButtonComponentWithCustomId,
   APIInteractionResponseCallbackData,
   APIMessageTopLevelComponent,
@@ -278,16 +277,25 @@ export class MapsEmbed {
       },
     };
 
-    const generationActions: APIActionRowComponent<APIButtonComponentWithCustomId> = {
-      type: ComponentType.ActionRow,
-      components: [regenerateButton, ...(supportsMapCodes ? [useCodeButton] : [])],
-    };
-    const mapActions: APIActionRowComponent<APIButtonComponentWithCustomId> = {
-      type: ComponentType.ActionRow,
-      components: [...(this.data.maps.length > 0 ? [confirmButton, clearButton] : []), repostButton],
-    };
+    const generationButtons = [regenerateButton];
+    if (supportsMapCodes) {
+      generationButtons.push(useCodeButton);
+    }
 
-    return [...selectionRows, generationActions, mapActions];
+    const mapButtons: APIButtonComponentWithCustomId[] = [];
+    if (this.data.maps.length > 0) {
+      mapButtons.push(confirmButton, clearButton);
+    }
+    mapButtons.push(repostButton);
+
+    const rows = [...selectionRows];
+    if (generationButtons.length > 0) {
+      rows.push({ type: ComponentType.ActionRow, components: generationButtons });
+    }
+    if (mapButtons.length > 0) {
+      rows.push({ type: ComponentType.ActionRow, components: mapButtons });
+    }
+    return rows;
   }
 
   toMessageData(): APIInteractionResponseCallbackData {
