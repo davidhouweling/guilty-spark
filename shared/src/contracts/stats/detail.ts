@@ -86,6 +86,8 @@ export const matchDetailQuerySchema = z.object({
 });
 export type MatchDetailQuery = z.infer<typeof matchDetailQuerySchema>;
 
+// Legacy request values are compatibility aliases for the same match-derived
+// best-effort continuity; neither guarantees exact rosters or permanent player teams.
 export const seriesTeamMappingModeSchema = z.enum(["exact-roster", "substitution-aware"]);
 export type SeriesTeamMappingMode = z.infer<typeof seriesTeamMappingModeSchema>;
 

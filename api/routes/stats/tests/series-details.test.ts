@@ -620,14 +620,14 @@ describe("/api/stats/series-details/:seriesId", () => {
   });
 
   it.each(["", "&isManualSeries=true"])(
-    "keeps substituted normal rosters ambiguous without a manual knob %s",
+    "resolves substituted normal rosters without a manual knob %s",
     async (extra) => {
       getMatchDetailsSpy.mockImplementation(async ([id]) =>
-        Promise.resolve([aFakeSeriesDetailMatchWith(id === "match-0" ? 0 : 1, true, id !== "match-0")]),
+        Promise.resolve([aFakeSeriesDetailMatchWith(id === "match-0" ? 0 : 1, id !== "match-0", id !== "match-0")]),
       );
       const series = await seriesDetailContract.fromResponse(await request(`?matchIds=match-0,match-1${extra}`));
-      expect(series.aggregation).toEqual({ status: "unavailable", reason: "ambiguous-team-mapping" });
-      expect(detailAt(series, 1).teams.map((team) => team.seriesTeamId)).toEqual([null, null]);
+      expect(series.aggregation).toMatchObject({ status: "resolved", gamesPlayed: 2 });
+      expect(detailAt(series, 1).teams.map((team) => team.seriesTeamId)).toEqual([3, 7]);
     },
   );
 
@@ -639,7 +639,7 @@ describe("/api/stats/series-details/:seriesId", () => {
     const getDefault = await seriesDetailContract.fromResponse(await request("?matchIds=match-1,match-0,match-1"));
     const postDefault = await seriesDetailContract.fromResponse(await post(JSON.stringify({ matchIds })));
     expect(getDefault).toEqual(postDefault);
-    expect(getDefault.aggregation).toEqual({ status: "unavailable", reason: "ambiguous-team-mapping" });
+    expect(getDefault.aggregation).toMatchObject({ status: "resolved", gamesPlayed: 2 });
     const getExact = await seriesDetailContract.fromResponse(
       await request("?matchIds=match-1,match-0,match-1&teamMappingMode=exact-roster"),
     );
@@ -654,7 +654,8 @@ describe("/api/stats/series-details/:seriesId", () => {
     const postExplicit = await seriesDetailContract.fromResponse(
       await post(JSON.stringify({ matchIds, teamMappingMode: "substitution-aware" })),
     );
-    expect(getExplicit).toEqual(postExplicit);
+    expect(getExplicit).toEqual(getDefault);
+    expect(postExplicit).toEqual(getDefault);
     expect(getExplicit.matches.results[0]).toEqual(getExplicit.matches.results[2]);
     expect(detailAt(getExplicit, 0).teams.map((team) => team.seriesTeamId)).toEqual([3, 7]);
     expect(getExplicit.aggregation).toMatchObject({ status: "resolved", gamesPlayed: 2 });
