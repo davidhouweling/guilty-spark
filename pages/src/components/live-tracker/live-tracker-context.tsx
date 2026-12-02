@@ -333,12 +333,23 @@ export function useSeriesDetailState(
 > {
   const { model } = useLiveTrackerContext();
   const presenter = useMemo(() => new SeriesDetailStatsViewModelPresenter(new StatsDetailController()), []);
+  const teamColorTeamNames = useMemo(
+    () => (model.state?.type === "neatqueue" ? model.state.teams.map((team) => team.name) : []),
+    [model.state],
+  );
   const detailViewModel = useMemo(
     () =>
       teamColors == null || model.seriesDetail == null
         ? model.detailViewModel
-        : presenter.present(model.seriesDetail, model.seriesAnalyticsByMatchId, { teamColors }),
-    [model.seriesDetail, model.seriesAnalyticsByMatchId, model.detailViewModel, presenter, teamColors],
+        : presenter.present(model.seriesDetail, model.seriesAnalyticsByMatchId, { teamColors, teamColorTeamNames }),
+    [
+      model.seriesDetail,
+      model.seriesAnalyticsByMatchId,
+      model.detailViewModel,
+      presenter,
+      teamColorTeamNames,
+      teamColors,
+    ],
   );
   return {
     seriesDetail: model.seriesDetail,

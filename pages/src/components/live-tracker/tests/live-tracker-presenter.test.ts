@@ -413,22 +413,11 @@ describe("LiveTrackerPresenter live detail integration", () => {
     vi.useRealTimers();
   });
 
-  it("preserves broadcast match scores when resolved detail has no configured mapping", () => {
+  it.each([null, "", "  "])("uses generic scores when configured labels are unavailable", (label) => {
     const summary = Preconditions.checkExists(sampleLiveTrackerStateMessage.data.matchSummaries[0]);
     const detail = aFakeMatchDetailWith({
       matchId: summary.matchId,
-      teamCount: 2,
-      teams: [aFakeTeamWith({ seriesTeamId: null }), aFakeTeamWith({ matchTeamId: 3, seriesTeamId: null })],
-      score: {
-        primary: {
-          metric: "score",
-          teams: [
-            { matchTeamId: 3, seriesTeamId: null, value: 40 },
-            { matchTeamId: 7, seriesTeamId: null, value: 50 },
-          ],
-        },
-        secondary: null,
-      },
+      teams: [aFakeTeamWith({ name: label }), aFakeTeamWith({ matchTeamId: 19, seriesTeamId: 1, name: "Eagle" })],
     });
     const model = presentSnapshot({
       ...new MockLiveTrackerStore().getSnapshot(),
@@ -436,15 +425,27 @@ describe("LiveTrackerPresenter live detail integration", () => {
         ...sampleLiveTrackerStateMessage,
         data: {
           ...sampleLiveTrackerStateMessage.data,
-          matchSummaries: [{ ...summary, gameScore: "50:40", gameSubScore: "2:1" }],
+          seriesScore: "9:4",
+          teams: sampleLiveTrackerStateMessage.data.teams.map((team, index) => ({
+            ...team,
+            name: index === 0 ? (label ?? "Cobra") : "Eagle",
+          })),
+          matchSummaries: [{ ...summary, gameScore: "40:50", gameSubScore: "2:1" }],
         },
       },
       seriesDetail: aFakeSeriesDetailResponseWith({
         matches: { matchIds: [summary.matchId], results: [{ status: "resolved", matchId: summary.matchId, detail }] },
-        aggregation: { status: "unavailable", reason: "ambiguous-team-mapping" },
+        aggregation: {
+          status: "resolved",
+          gamesPlayed: 1,
+          completedGameCount: 1,
+          teams: [aFakeSeriesTeamWith({ name: label }), aFakeSeriesTeamWith({ seriesTeamId: 1, gamesWon: 0 })],
+          players: [],
+        },
       }),
     });
-    expect(model.state?.matches[0]).toMatchObject({ gameScore: "50:40", gameSubScore: "2:1" });
+    expect(model.state?.seriesScore).toBe("Team 1 2: Team 2 0");
+    expect(model.state?.matches[0]?.gameScore).toBe("Team 1 50: Team 2 40");
   });
 
   it("loads condensed detail with the configured live display context and no credential hint", async (): Promise<void> => {
@@ -659,12 +660,17 @@ describe("LiveTrackerPresenter live detail integration", () => {
     presenter.dispose();
   });
 
-  it("keeps the latest broadcast total while retained append detail is loading or failed", async () => {
+  it("does not reuse retained scores for a newer match list while append detail is pending or failed", async () => {
     const store = new MockLiveTrackerStore();
     const connection = new MockLiveTrackerConnection();
     const liveTrackerService = new MockLiveTrackerService();
     vi.spyOn(liveTrackerService, "connect").mockResolvedValue(connection);
     const summary = Preconditions.checkExists(sampleLiveTrackerStateMessage.data.matchSummaries[0]);
+    const laterSummary = {
+      ...summary,
+      matchId: "later-match",
+      endTime: addMilliseconds(parseISO(summary.endTime), 1).toISOString(),
+    };
     const message = {
       ...sampleLiveTrackerStateMessage,
       data: {
@@ -685,7 +691,17 @@ describe("LiveTrackerPresenter live detail integration", () => {
       matches: {
         matchIds: [summary.matchId],
         results: [
-          { status: "resolved", matchId: summary.matchId, detail: aFakeMatchDetailWith({ matchId: summary.matchId }) },
+          {
+            status: "resolved",
+            matchId: summary.matchId,
+            detail: aFakeMatchDetailWith({
+              matchId: summary.matchId,
+              teams: [
+                aFakeTeamWith({ seriesTeamId: 0, name: null }),
+                aFakeTeamWith({ matchTeamId: 19, seriesTeamId: 1, name: null }),
+              ],
+            }),
+          },
         ],
       },
       aggregation: {
@@ -693,7 +709,10 @@ describe("LiveTrackerPresenter live detail integration", () => {
         gamesPlayed: 1,
         completedGameCount: 1,
         players: [],
-        teams: [aFakeSeriesTeamWith({ gamesWon: 1 }), aFakeSeriesTeamWith({ seriesTeamId: 1, gamesWon: 0 })],
+        teams: [
+          aFakeSeriesTeamWith({ gamesWon: 1, name: null }),
+          aFakeSeriesTeamWith({ seriesTeamId: 1, gamesWon: 0, name: null }),
+        ],
       },
     });
     let rejectRefresh: ((error: Error) => void) | undefined;
@@ -718,20 +737,22 @@ describe("LiveTrackerPresenter live detail integration", () => {
       data: { ...message.data, matchSummaries: [summary] },
     });
     await vi.runAllTimersAsync();
-    expect(presentSnapshot(store.getSnapshot()).state?.seriesScore).toBe("1:0");
+    expect(presentSnapshot(store.getSnapshot()).state?.seriesScore).toBe("Team 1 1: Team 2 0");
     connection.emitMessage({
       ...message,
-      data: { ...message.data, seriesScore: "2:0" },
+      data: { ...message.data, seriesScore: "2:0", matchSummaries: [summary, laterSummary] },
     });
     expect(store.getSnapshot().seriesDetailStatus).toBe(ComponentLoaderStatus.LOADING);
     expect(store.getSnapshot().seriesDetail).toEqual(retainedDetail);
-    expect(presentSnapshot(store.getSnapshot()).state?.seriesScore).toBe("2:0");
+    const pendingModel = presentSnapshot(store.getSnapshot());
+    expect(pendingModel).toMatchObject({ seriesDetail: null, detailViewModel: null });
+    expect(pendingModel.state?.seriesScore).toBe("Unavailable");
     expect(presentSnapshot(store.getSnapshot()).matchSubstitutions.trailing).toHaveLength(1);
     Preconditions.checkExists(rejectRefresh)(new Error("append refresh failed"));
     await vi.runAllTimersAsync();
     expect(store.getSnapshot().seriesDetailStatus).toBe(ComponentLoaderStatus.ERROR);
     expect(store.getSnapshot().seriesDetail).toEqual(retainedDetail);
-    expect(presentSnapshot(store.getSnapshot()).state?.seriesScore).toBe("2:0");
+    expect(presentSnapshot(store.getSnapshot()).state?.seriesScore).toBe("Unavailable");
     expect(presentSnapshot(store.getSnapshot()).matchSubstitutions.trailing).toHaveLength(1);
     presenter.dispose();
   });
@@ -892,58 +913,55 @@ describe("LiveTrackerPresenter live detail integration", () => {
     presenter.dispose();
   });
 
-  it.each([false, true])(
-    "shows Retry for partial fetch failures and retains usable detail (prior: %s)",
-    async (hasPrior) => {
-      const store = new MockLiveTrackerStore();
-      const connection = new MockLiveTrackerConnection();
-      const liveTrackerService = new MockLiveTrackerService();
-      vi.spyOn(liveTrackerService, "connect").mockResolvedValue(connection);
-      const seriesMatchesService = aFakeSeriesMatchesServiceWith();
-      const presenter = createPresenter({
-        getUrl: () => new URL("http://localhost/tracker?server=1&queue=3"),
-        liveTrackerService,
-        store,
-        seriesMatchesService,
+  it.each([false, true])("shows Retry and excludes stale prior details (prior: %s)", async (hasPrior) => {
+    const store = new MockLiveTrackerStore();
+    const connection = new MockLiveTrackerConnection();
+    const liveTrackerService = new MockLiveTrackerService();
+    vi.spyOn(liveTrackerService, "connect").mockResolvedValue(connection);
+    const seriesMatchesService = aFakeSeriesMatchesServiceWith();
+    const presenter = createPresenter({
+      getUrl: () => new URL("http://localhost/tracker?server=1&queue=3"),
+      liveTrackerService,
+      store,
+      seriesMatchesService,
+    });
+    presenter.start();
+    await vi.runAllTimersAsync();
+    const summaries = sampleLiveTrackerStateMessage.data.matchSummaries;
+    if (hasPrior) {
+      connection.emitMessage({
+        ...sampleLiveTrackerStateMessage,
+        data: { ...sampleLiveTrackerStateMessage.data, matchSummaries: summaries.slice(0, 1) },
       });
-      presenter.start();
       await vi.runAllTimersAsync();
-      const summaries = sampleLiveTrackerStateMessage.data.matchSummaries;
-      if (hasPrior) {
-        connection.emitMessage({
-          ...sampleLiveTrackerStateMessage,
-          data: { ...sampleLiveTrackerStateMessage.data, matchSummaries: summaries.slice(0, 1) },
-        });
-        await vi.runAllTimersAsync();
-      }
-      const prior = store.getSnapshot().seriesDetail;
-      const partial = aFakeSeriesDetailResponseWith({
-        matches: {
-          matchIds: summaries.map((match) => match.matchId),
-          results: summaries.map(({ matchId }, index) =>
-            index === summaries.length - 1
-              ? { status: "unavailable", matchId, reason: "fetch-failed" }
-              : { status: "resolved", matchId, detail: aFakeMatchDetailWith({ matchId }) },
-          ),
-        },
-        aggregation: { status: "unavailable", reason: "incomplete-matches" },
-      });
-      const detailSpy = vi.spyOn(seriesMatchesService, "getSeriesDetail").mockResolvedValueOnce(partial);
-      connection.emitMessage(sampleLiveTrackerStateMessage);
-      await vi.runAllTimersAsync();
-      expect(store.getSnapshot().seriesDetailStatus).toBe(ComponentLoaderStatus.ERROR);
-      expect(store.getSnapshot().seriesDetailError).toBeTruthy();
-      expect(store.getSnapshot().seriesDetail).toEqual(prior ?? partial);
-      expect(presentSnapshot(store.getSnapshot()).allMatchStats.some((match) => match.data != null)).toBe(true);
-      presenter.retrySeriesDetails();
-      await vi.runAllTimersAsync();
-      expect(detailSpy).toHaveBeenCalledTimes(2);
-      expect(store.getSnapshot().seriesDetailStatus).toBe(ComponentLoaderStatus.LOADED);
-      expect(store.getSnapshot().seriesDetailError).toBeNull();
-      expect(store.getSnapshot().seriesDetail?.matches.matchIds).toEqual(partial.matches.matchIds);
-      presenter.dispose();
-    },
-  );
+    }
+    const prior = store.getSnapshot().seriesDetail;
+    const partial = aFakeSeriesDetailResponseWith({
+      matches: {
+        matchIds: summaries.map((match) => match.matchId),
+        results: summaries.map(({ matchId }, index) =>
+          index === summaries.length - 1
+            ? { status: "unavailable", matchId, reason: "fetch-failed" }
+            : { status: "resolved", matchId, detail: aFakeMatchDetailWith({ matchId }) },
+        ),
+      },
+      aggregation: { status: "unavailable", reason: "incomplete-matches" },
+    });
+    const detailSpy = vi.spyOn(seriesMatchesService, "getSeriesDetail").mockResolvedValueOnce(partial);
+    connection.emitMessage(sampleLiveTrackerStateMessage);
+    await vi.runAllTimersAsync();
+    expect(store.getSnapshot().seriesDetailStatus).toBe(ComponentLoaderStatus.ERROR);
+    expect(store.getSnapshot().seriesDetailError).toBeTruthy();
+    expect(store.getSnapshot().seriesDetail).toEqual(prior ?? partial);
+    expect(presentSnapshot(store.getSnapshot()).allMatchStats.some((match) => match.data != null)).toBe(!hasPrior);
+    presenter.retrySeriesDetails();
+    await vi.runAllTimersAsync();
+    expect(detailSpy).toHaveBeenCalledTimes(2);
+    expect(store.getSnapshot().seriesDetailStatus).toBe(ComponentLoaderStatus.LOADED);
+    expect(store.getSnapshot().seriesDetailError).toBeNull();
+    expect(store.getSnapshot().seriesDetail?.matches.matchIds).toEqual(partial.matches.matchIds);
+    presenter.dispose();
+  });
 });
 
 describe("LiveTrackerPresenter - Retry Behavior", () => {

@@ -5,7 +5,7 @@ import { seriesMatchDetailBatchSchema, seriesDetailContract } from "@guilty-spar
 import type { MatchDetail, MatchDetailResult, SeriesDetailResponse } from "@guilty-spark/shared/contracts/stats/detail";
 import { mapManualSeriesToStableTeams } from "./manual-series-team-mapping";
 import type { ManualSeriesTeamMappings } from "./manual-series-team-mapping";
-import { resolveConfiguredSeriesTeamMappings } from "./configured-series-team-mapping";
+import { resolveConfiguredSeriesTeamNames } from "./configured-series-team-mapping";
 import { resolveMatchDerivedSeriesTeams } from "./match-derived-series-team-mapping";
 import { mapSeriesDetailAggregation } from "./series-detail-aggregation";
 import type { SeriesDetailOptions } from "./types";
@@ -57,14 +57,7 @@ function hasCompleteMapping(match: MatchStats, mapping: ReadonlyMap<number, numb
   );
 }
 
-function resolveMappings(matches: MatchStats[], options: SeriesDetailOptions): ManualSeriesTeamMappings | null {
-  if (options.configuredTeamContext != null) {
-    const mappings = resolveConfiguredSeriesTeamMappings(matches, options.configuredTeamContext);
-    return mappings != null &&
-      matches.every((match) => hasCompleteMapping(match, mappings.matchTeamIdToSeriesTeamId.get(match.MatchId)))
-      ? mappings
-      : null;
-  }
+function resolveMappings(matches: MatchStats[]): ManualSeriesTeamMappings | null {
   const matchTeamIdToSeriesTeamId = new Map<string, ReadonlyMap<number, number>>();
   const results = resolveMatchDerivedSeriesTeams(matches);
   if (results.length === 0) {
@@ -105,7 +98,7 @@ function mapDetailSeriesSides(
       name: teamNames == null ? team.name : seriesTeamId == null ? null : (teamNames.get(seriesTeamId) ?? null),
     };
   });
-  if (teamNames != null && mapping != null) {
+  if (teamNames != null && teamNames.size > 0 && mapping != null) {
     teams.sort(
       (left, right) => Preconditions.checkExists(left.seriesTeamId) - Preconditions.checkExists(right.seriesTeamId),
     );
@@ -140,11 +133,13 @@ export function mapSeriesDetail(
   const matches = [...rawMatches].sort((left, right) =>
     compareAsc(left.MatchInfo.StartTime, right.MatchInfo.StartTime),
   );
-  const mappings = resolveMappings(matches, options);
+  const mappings = resolveMappings(matches);
   if (options.configuredTeamContext != null) {
+    const teamNamesBySeriesTeamId =
+      mappings == null ? null : resolveConfiguredSeriesTeamNames(matches, mappings, options.configuredTeamContext);
     options = {
       ...options,
-      teamNamesBySeriesTeamId: new Map(options.configuredTeamContext.teams.map((team, index) => [index, team.name])),
+      teamNamesBySeriesTeamId: teamNamesBySeriesTeamId ?? new Map(),
     };
   }
   const mappedResults = batch.results.map((result) =>

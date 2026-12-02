@@ -41,6 +41,9 @@ function hasState(state: LiveTrackerStateRenderModel | null): state is LiveTrack
 }
 
 function emojifySeriesScore(seriesScore: string): string {
+  if (seriesScore.startsWith("Team 1 ")) {
+    return seriesScore;
+  }
   const teamScores = seriesScore.split(":").map((s) => s.trim());
   if (teamScores.length !== 2) {
     return seriesScore;

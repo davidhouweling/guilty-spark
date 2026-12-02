@@ -3,6 +3,7 @@ import { memo } from "react";
 import classNames from "classnames";
 import type { TeamColor } from "../team-colors/team-colors";
 import { TeamIcon } from "../icons/team-icon";
+import { getTeamColorOrDefault } from "../team-colors/team-colors";
 import styles from "./streamer-overlay.module.css";
 
 interface TopSectionProps {
@@ -28,7 +29,10 @@ function TopSectionComponent({
   teamLeft,
   teamRight,
 }: TopSectionProps): React.ReactElement {
-  const [leftScore = "0", rightScore = "0"] = seriesScore.split(":");
+  const [leftScore = "Unavailable", rightScore = "Unavailable"] = seriesScore.split(":");
+  const scoreColors: TeamColor[] = seriesScore.startsWith("Team 1 ")
+    ? [getTeamColorOrDefault(undefined, 0), getTeamColorOrDefault(undefined, 1)]
+    : teamColors;
   const hasTitle = title != null;
   const hasSubtitle = subtitle != null;
   const hasSingleMetadataLine = hasTitle !== hasSubtitle;
@@ -64,10 +68,10 @@ function TopSectionComponent({
       {subtitle != null && <div className={subtitleClassName}>{subtitle}</div>}
       {showScore && (
         <>
-          <div className={styles.teamLeftScore} style={{ "--team-color": teamColors[0]?.hex } as React.CSSProperties}>
+          <div className={styles.teamLeftScore} style={{ "--team-color": scoreColors[0]?.hex } as React.CSSProperties}>
             {leftScore}
           </div>
-          <div className={styles.teamRightScore} style={{ "--team-color": teamColors[1]?.hex } as React.CSSProperties}>
+          <div className={styles.teamRightScore} style={{ "--team-color": scoreColors[1]?.hex } as React.CSSProperties}>
             {rightScore}
           </div>
         </>

@@ -684,6 +684,8 @@ describe("DiscordSeriesDetailStats", () => {
     if (data.aggregation.status !== "resolved") {
       throw new Error("Expected resolved series aggregation");
     }
+    data.aggregation.teams = data.aggregation.teams.map((team) => ({ ...team, name: null }));
+    expect(presentArchiveSeriesColors(data, DEFAULT_COLOR_SETTINGS.observerView)).toMatchObject({ available: true });
     const teams = data.aggregation.teams.map((team) => ({
       ...team,
       name: team.seriesTeamId === 0 ? "Alpha" : "Bravo",

@@ -1,10 +1,14 @@
 import type { AutoRouterType } from "itty-router";
-import { RequestError } from "halo-infinite-api";
+import { MatchOutcome, RequestError } from "halo-infinite-api";
 import type { MockInstance } from "vitest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Preconditions } from "@guilty-spark/shared/base/preconditions";
 import { seriesDetailContract } from "@guilty-spark/shared/contracts/stats/detail";
-import type { MatchDetail, SeriesDetailResponse } from "@guilty-spark/shared/contracts/stats/detail";
+import type {
+  ConfiguredTeamContext,
+  MatchDetail,
+  SeriesDetailResponse,
+} from "@guilty-spark/shared/contracts/stats/detail";
 import { createApiRouter } from "../../../base/router";
 import { aFakeEnvWith } from "../../../base/fakes/env.fake";
 import { aFakeIndividualTrackersRow } from "../../../services/database/fakes/database.fake";
@@ -17,7 +21,7 @@ import {
   aFakeConfiguredTeamContextWith,
   aFakeSeriesDetailMatchWith,
 } from "../../../services/halo/fakes/series-detail.fake";
-import { getMedalsMetadata } from "../../../services/halo/fakes/data";
+import { aMatchWithSwappableRosters, getMedalsMetadata } from "../../../services/halo/fakes/data";
 import { statsRoutesRegisterHandler } from "../stats";
 
 function detailAt(series: SeriesDetailResponse, index: number): MatchDetail {
@@ -118,32 +122,36 @@ describe("/api/stats/series-details/:seriesId", () => {
     const first = detailAt(series, 1);
     const later = detailAt(series, 0);
     expect(first.score.primary?.teams).toEqual([
-      { matchTeamId: 7, seriesTeamId: 1, value: 50 },
-      { matchTeamId: 3, seriesTeamId: 0, value: 40 },
+      { matchTeamId: 7, seriesTeamId: 7, value: 50 },
+      { matchTeamId: 3, seriesTeamId: 3, value: 40 },
     ]);
     expect(later.score.primary?.teams).toEqual([
-      { matchTeamId: 7, seriesTeamId: 0, value: 50 },
-      { matchTeamId: 3, seriesTeamId: 1, value: 40 },
+      { matchTeamId: 7, seriesTeamId: 3, value: 50 },
+      { matchTeamId: 3, seriesTeamId: 7, value: 40 },
     ]);
     expect(first.teams.map((team) => [team.matchTeamId, team.seriesTeamId, team.name, team.outcome])).toEqual([
-      [3, 0, "Configured A", "Loss"],
-      [7, 1, "Configured B", "Win"],
+      [3, 3, "Configured A", "Loss"],
+      [7, 7, "Configured B", "Win"],
+    ]);
+    expect(later.teams.map((team) => [team.matchTeamId, team.seriesTeamId, team.name])).toEqual([
+      [7, 3, "Configured A"],
+      [3, 7, "Configured B"],
     ]);
     expect(
       later.players.map((player) => player.teamStats.map((stats) => [stats.matchTeamId, stats.seriesTeamId])),
-    ).toEqual([[[7, 0]], [[7, 0]], [[3, 1]], [[3, 1]]]);
+    ).toEqual([[[7, 3]], [[7, 3]], [[3, 7]], [[3, 7]]]);
     expect(series.aggregation).toMatchObject({
       status: "resolved",
       teams: [
-        { seriesTeamId: 0, name: "Configured A", gamesWon: 0, outcome: "Loss" },
-        { seriesTeamId: 1, name: "Configured B", gamesWon: 2, outcome: "Win" },
+        { seriesTeamId: 3, name: "Configured A", gamesWon: 0, outcome: "Loss" },
+        { seriesTeamId: 7, name: "Configured B", gamesWon: 2, outcome: "Win" },
       ],
     });
     if (series.aggregation.status !== "resolved") {
       throw new Error("Expected resolved aggregate");
     }
     expect(series.aggregation.players.find((player) => player.playerId === "xuid(0900000000000000)")).toMatchObject({
-      teamStats: [{ seriesTeamId: 1 }],
+      teamStats: [{ seriesTeamId: 7 }],
     });
     expect(series.aggregation.teams.map((team) => team.stats.find((stat) => stat.key === "Kills"))).toMatchObject([
       { status: "available", value: 30 },
@@ -154,7 +162,7 @@ describe("/api/stats/series-details/:seriesId", () => {
   });
 
   it.each([
-    "missing association",
+    "missing associations",
     "unlinked association",
     "duplicate association",
     "wrong roster",
@@ -164,11 +172,9 @@ describe("/api/stats/series-details/:seriesId", () => {
     "three teams",
     "empty roster",
     "out-of-range substitution",
-  ])("keeps raw detail but declines configured sides for %s without generic fallback", async (failure) => {
+  ])("keeps match-derived totals when configured labels cannot align for %s", async (failure) => {
     const context = aFakeConfiguredTeamContextWith();
-    if (failure === "missing association") {
-      delete context.playersAssociationData["d2"];
-    } else if (failure === "unlinked association") {
+    if (failure === "unlinked association") {
       context.playersAssociationData["d2"] = { xboxId: null };
     } else if (failure === "duplicate association") {
       context.playersAssociationData["d2"] = { xboxId: "0100000000000000" };
@@ -192,24 +198,67 @@ describe("/api/stats/series-details/:seriesId", () => {
       await post(
         JSON.stringify({
           matchIds: ["match-0"],
-          configuredTeamContext: context,
+          configuredTeamContext: failure === "missing associations" ? { teams: context.teams } : context,
         }),
       ),
     );
     const detail = detailAt(series, 0);
-    expect(series.aggregation).toEqual({ status: "unavailable", reason: "ambiguous-team-mapping" });
+    expect(series.aggregation).toMatchObject({
+      status: "resolved",
+      teams: [{ seriesTeamId: 3 }, { seriesTeamId: 7 }],
+    });
     expect(detail.teams.map((team) => [team.matchTeamId, team.seriesTeamId, team.name])).toEqual([
-      [7, null, null],
-      [3, null, null],
+      [7, 7, null],
+      [3, 3, null],
     ]);
-    expect(detail.score.primary?.teams.map((team) => team.seriesTeamId)).toEqual([null, null]);
+    expect(detail.score.primary?.teams.map((team) => team.seriesTeamId)).toEqual([7, 3]);
     expect(detail.players.flatMap((player) => player.teamStats.map((stats) => stats.seriesTeamId))).toEqual([
-      null,
-      null,
-      null,
-      null,
+      7, 7, 3, 3,
     ]);
     expect(detail.players).toHaveLength(4);
+  });
+
+  it("aligns one unidentified roster slot without requiring substitution timestamps", async () => {
+    const match = aMatchWithSwappableRosters({
+      matchId: "match-0",
+      startTime: "2024-01-01T00:00:00.000Z",
+      mapAssetId: "map",
+      team0PlayerIds: ["1", "2", "3", "4"],
+      team1PlayerIds: ["5", "6", "7", "8"],
+      team0Outcome: MatchOutcome.Win,
+      team1Outcome: MatchOutcome.Loss,
+    });
+    match.MatchInfo.EndTime = "2024-01-01T00:10:00.000Z";
+    match.Teams = match.Teams.map((team) => ({ ...team, TeamId: team.TeamId === 0 ? 7 : 3 }));
+    match.Players = match.Players.map((player) => ({
+      ...player,
+      LastTeamId: player.LastTeamId === 0 ? 7 : 3,
+      PlayerTeamStats: player.PlayerTeamStats.map((stats) => ({
+        ...stats,
+        TeamId: stats.TeamId === 0 ? 7 : 3,
+      })),
+    }));
+    getMatchDetailsSpy.mockResolvedValue([match]);
+    const playersAssociationData: ConfiguredTeamContext["playersAssociationData"] = {};
+    for (const index of [1, 2, 3, 5, 6, 7, 8]) {
+      playersAssociationData[`d${index.toString()}`] = { xboxId: index.toString() };
+    }
+    const context = aFakeConfiguredTeamContextWith({
+      teams: [
+        { name: "Configured A", playerIds: ["d1", "d2", "d3", "d4"] },
+        { name: "Configured B", playerIds: ["d5", "d6", "d7", "d8"] },
+      ],
+      playersAssociationData,
+      substitutions: [{ playerOutId: "d4", playerInId: "d9", teamIndex: 0 }],
+    });
+    const series = await seriesDetailContract.fromResponse(
+      await post(JSON.stringify({ matchIds: ["match-0"], configuredTeamContext: context })),
+    );
+
+    expect(series.aggregation).toMatchObject({
+      status: "resolved",
+      teams: [{ name: "Configured B" }, { name: "Configured A" }],
+    });
   });
 
   it("retains pre-anchor replacements instead of reversing their substitutions", async () => {
@@ -222,11 +271,11 @@ describe("/api/stats/series-details/:seriesId", () => {
         }),
       ),
     );
-    expect(series.aggregation).toMatchObject({ status: "resolved", teams: [{ seriesTeamId: 0 }, { seriesTeamId: 1 }] });
-    expect(detailAt(series, 0).teams.map((team) => team.seriesTeamId)).toEqual([0, 1]);
+    expect(series.aggregation).toMatchObject({ status: "resolved", teams: [{ seriesTeamId: 3 }, { seriesTeamId: 7 }] });
+    expect(detailAt(series, 0).teams.map((team) => team.seriesTeamId)).toEqual([3, 7]);
   });
 
-  it("rewinds chained later replacements in reverse event order even with equal timestamps", async () => {
+  it("keeps match-derived IDs instead of reconstructing chained substitutions", async () => {
     const context = aFakeConfiguredTeamContextWith();
     const event = Preconditions.checkExists(context.substitutions[0]);
     context.substitutions = [
@@ -237,10 +286,10 @@ describe("/api/stats/series-details/:seriesId", () => {
       await post(JSON.stringify({ matchIds: ["match-0"], configuredTeamContext: context })),
     );
     expect(series.aggregation).toMatchObject({ status: "resolved" });
-    expect(detailAt(series, 0).teams.map((team) => team.seriesTeamId)).toEqual([0, 1]);
+    expect(detailAt(series, 0).teams.map((team) => team.seriesTeamId)).toEqual([7, 3]);
   });
 
-  it("rewinds both players of a single cross-team trade for pre-trade and post-trade matches", async () => {
+  it("does not use substitution events to resolve an ambiguous cross-team trade", async () => {
     const matches = [aFakeSeriesDetailMatchWith(0), aFakeSeriesDetailMatchWith(1)];
     for (const player of Preconditions.checkExists(matches[1]).Players) {
       if (player.PlayerId === "0100000000000000") {
@@ -262,21 +311,15 @@ describe("/api/stats/series-details/:seriesId", () => {
     const series = await seriesDetailContract.fromResponse(
       await post(JSON.stringify({ matchIds: ["match-0", "match-1"], configuredTeamContext: context })),
     );
-    expect(series.aggregation.status).toBe("resolved");
-    expect(detailAt(series, 0).teams.map((team) => [team.matchTeamId, team.seriesTeamId])).toEqual([
-      [3, 0],
-      [7, 1],
+    expect(series.aggregation).toEqual({ status: "unavailable", reason: "ambiguous-team-mapping" });
+    expect(detailAt(series, 0).teams.map((team) => [team.matchTeamId, team.seriesTeamId, team.name])).toEqual([
+      [7, null, null],
+      [3, null, null],
     ]);
-    expect(detailAt(series, 1).teams.map((team) => [team.matchTeamId, team.seriesTeamId])).toEqual([
-      [3, 0],
-      [7, 1],
+    expect(detailAt(series, 1).teams.map((team) => [team.matchTeamId, team.seriesTeamId, team.name])).toEqual([
+      [7, null, null],
+      [3, null, null],
     ]);
-    expect(
-      detailAt(series, 0).players.find((player) => player.playerId === "0100000000000000")?.teamStats,
-    ).toMatchObject([{ seriesTeamId: 1 }]);
-    expect(
-      detailAt(series, 1).players.find((player) => player.playerId === "0100000000000000")?.teamStats,
-    ).toMatchObject([{ seriesTeamId: 0 }]);
   });
 
   it("keeps overall totals but separates team statistics when a replaced player returns on the opposite team", async () => {
@@ -320,8 +363,8 @@ describe("/api/stats/series-details/:seriesId", () => {
     expect(player.stats.find((stat) => stat.key === "Kills")).toMatchObject({ status: "available", value: 4 });
     expect(player.medals).toMatchObject([{ id: 622331684, count: 4 }]);
     expect(player.teamStats.map((stats) => [stats.seriesTeamId, stats.gamesPlayed])).toEqual([
-      [0, 1],
-      [1, 1],
+      [3, 1],
+      [7, 1],
     ]);
     expect(
       player.teamStats.map((stats) => ({
@@ -340,7 +383,7 @@ describe("/api/stats/series-details/:seriesId", () => {
   });
 
   it.each([
-    { configuredTeamContext: { teams: [] } },
+    { configuredTeamContext: { teams: ["bad"] } },
     {
       configuredTeamContext: {
         ...aFakeConfiguredTeamContextWith(),

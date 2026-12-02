@@ -89,7 +89,7 @@ describe("SeriesDetailStatsViewModelPresenter", () => {
       status: "resolved",
       gamesPlayed: 2,
       completedGameCount: 2,
-      teams: [aFakeSeriesTeamWith({ seriesTeamId: 3 }), aFakeSeriesTeamWith({ seriesTeamId: 2 })],
+      teams: [aFakeSeriesTeamWith({ seriesTeamId: 3, name: null }), aFakeSeriesTeamWith({ seriesTeamId: 2 })],
       players: [],
     };
     const analyticsByMatchId: SeriesMatchAnalyticsById = new Map([
@@ -172,6 +172,36 @@ describe("SeriesDetailStatsViewModelPresenter", () => {
         [31, getTeamName(31)],
       ],
     ]);
+  });
+
+  it("uses generic labels and default colors when configured names are unaligned", () => {
+    const detail = aFakeMatchDetailWith({
+      matchId: "unaligned",
+      teamCount: 2,
+      teams: [
+        aFakeTeamWith({ matchTeamId: 7, seriesTeamId: 3, name: null }),
+        aFakeTeamWith({ matchTeamId: 19, seriesTeamId: 7, name: null }),
+      ],
+    });
+    const aggregation: ResolvedAggregation = {
+      status: "resolved",
+      gamesPlayed: 1,
+      completedGameCount: 1,
+      teams: [
+        aFakeSeriesTeamWith({ seriesTeamId: 3, name: "Configured A" }),
+        aFakeSeriesTeamWith({ seriesTeamId: 7, name: "Configured B" }),
+      ],
+      players: [],
+    };
+    const viewModel = createPresenter().present(responseWith([detail], aggregation), new Map(), {
+      teamColors: [getTeamColorOrDefault("jade", 0), getTeamColorOrDefault("cotton-candy", 1)],
+      teamColorTeamNames: [" ", "   "],
+    });
+    expect(viewModel.teams.map((team) => [team.name, team.teamColorHex])).toEqual([
+      ["Team 1", getTeamColorOrDefault(undefined, 0).hex],
+      ["Team 2", getTeamColorOrDefault(undefined, 1).hex],
+    ]);
+    expect(viewModel.matchDetails[0]?.teamColors[7]?.hex).toBe(getTeamColorOrDefault(undefined, 0).hex);
   });
 
   it("keeps default timeline names when the stable series mapping is partial or ambiguous", () => {
