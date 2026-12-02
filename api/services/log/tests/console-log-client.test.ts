@@ -10,7 +10,7 @@ function parseLogged(
   if (call == null) {
     throw new Error("Expected spy to have been called");
   }
-  const [firstArg] = call;
+  const firstArg: unknown = call[0];
   if (typeof firstArg !== "string") {
     throw new Error(`Expected first console argument to be a string, got ${typeof firstArg}`);
   }
