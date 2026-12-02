@@ -103,15 +103,13 @@ describe("MapsEmbed", () => {
     );
 
     expect(mapsEmbed.embed.fields?.some((field) => field.name === "Map code")).toBe(false);
-    const actionRow = mapsEmbed.actions.at(-1);
+    const [, , , actionRow] = mapsEmbed.actions;
     if (actionRow?.type !== ComponentType.ActionRow) {
       throw new Error("Expected an action row");
     }
-    expect(
-      actionRow.components.some(
-        (component) => "custom_id" in component && component.custom_id === InteractionComponent.UseCode.toString(),
-      ),
-    ).toBe(false);
+    expect(actionRow.components.map((component) => ("custom_id" in component ? component.custom_id : ""))).toEqual([
+      InteractionComponent.Regenerate,
+    ]);
   });
 
   it("creates action components", () => {
@@ -129,7 +127,7 @@ describe("MapsEmbed", () => {
 
     const { actions } = mapsEmbed;
 
-    expect(actions).toHaveLength(4); // 4 action rows
+    expect(actions).toHaveLength(5);
     expect(actions[0]?.type).toBe(ComponentType.ActionRow);
     if (actions[0]?.type === ComponentType.ActionRow) {
       const countSelect = Preconditions.checkExists(actions[0].components[0]);
@@ -139,22 +137,24 @@ describe("MapsEmbed", () => {
         expect(countSelect.options.find((option) => option.default === true)?.value).toBe("5");
       }
     }
-    const [, , , finalActionRow] = actions;
-    expect(finalActionRow?.type).toBe(ComponentType.ActionRow);
-    if (finalActionRow?.type === ComponentType.ActionRow) {
+    const [, , , generationRow, mapRow] = actions;
+    expect(generationRow?.type).toBe(ComponentType.ActionRow);
+    if (generationRow?.type === ComponentType.ActionRow) {
       expect(
-        finalActionRow.components.map((component) => ("custom_id" in component ? component.custom_id : "")),
-      ).toEqual([
-        InteractionComponent.Regenerate,
-        InteractionComponent.UseCode,
+        generationRow.components.map((component) => ("custom_id" in component ? component.custom_id : "")),
+      ).toEqual([InteractionComponent.Regenerate, InteractionComponent.UseCode]);
+      expect(generationRow.components[0]).toMatchObject({ emoji: { name: "🔄" } });
+      expect(generationRow.components[1]).toMatchObject({ emoji: { name: "🔑" } });
+    }
+    expect(mapRow?.type).toBe(ComponentType.ActionRow);
+    if (mapRow?.type === ComponentType.ActionRow) {
+      expect(mapRow.components.map((component) => ("custom_id" in component ? component.custom_id : ""))).toEqual([
         InteractionComponent.Confirm,
         InteractionComponent.Clear,
         InteractionComponent.Repost,
       ]);
-      expect(finalActionRow.components[0]).toMatchObject({ emoji: { name: "🔄" } });
-      expect(finalActionRow.components[1]).toMatchObject({ emoji: { name: "🔑" } });
-      expect(finalActionRow.components[2]).toMatchObject({ emoji: { name: "✅" } });
-      expect(finalActionRow.components[3]).toMatchObject({ emoji: { name: "🗑️" } });
+      expect(mapRow.components[0]).toMatchObject({ emoji: { name: "✅" } });
+      expect(mapRow.components[1]).toMatchObject({ emoji: { name: "🗑️" } });
     }
   });
 
@@ -174,7 +174,7 @@ describe("MapsEmbed", () => {
     const messageData = mapsEmbed.toMessageData();
 
     expect(messageData.embeds?.length).toBe(1);
-    expect(messageData.components?.length).toBe(4);
+    expect(messageData.components?.length).toBe(5);
     expect(messageData.embeds?.[0]).toStrictEqual(mapsEmbed.embed);
     expect(messageData.components).toStrictEqual(mapsEmbed.actions);
   });
@@ -242,7 +242,7 @@ describe("MapsEmbed", () => {
     }
   });
 
-  it("shows only Regenerate and Repost actions when no maps are selected", () => {
+  it("shows generation and repost actions in separate rows when no maps are selected", () => {
     const mapsEmbed = new MapsEmbed(
       { discordService },
       {
@@ -255,12 +255,16 @@ describe("MapsEmbed", () => {
       },
     );
 
-    const [actionRow] = mapsEmbed.actions.slice(-1);
-    expect(actionRow?.type).toBe(ComponentType.ActionRow);
-    if (actionRow?.type === ComponentType.ActionRow) {
-      expect(actionRow.components.map((component) => ("custom_id" in component ? component.custom_id : ""))).toEqual([
-        InteractionComponent.Regenerate,
-        InteractionComponent.UseCode,
+    const [generationRow, mapRow] = mapsEmbed.actions.slice(-2);
+    expect(generationRow?.type).toBe(ComponentType.ActionRow);
+    if (generationRow?.type === ComponentType.ActionRow) {
+      expect(
+        generationRow.components.map((component) => ("custom_id" in component ? component.custom_id : "")),
+      ).toEqual([InteractionComponent.Regenerate, InteractionComponent.UseCode]);
+    }
+    expect(mapRow?.type).toBe(ComponentType.ActionRow);
+    if (mapRow?.type === ComponentType.ActionRow) {
+      expect(mapRow.components.map((component) => ("custom_id" in component ? component.custom_id : ""))).toEqual([
         InteractionComponent.Repost,
       ]);
     }
@@ -330,8 +334,7 @@ describe("MapsEmbed", () => {
     );
 
     const { actions } = mapsEmbed;
-    // Should have 4 action rows
-    expect(actions).toHaveLength(4);
+    expect(actions).toHaveLength(5);
   });
 
   it("shows all format options when playlist has objective modes", () => {
@@ -348,7 +351,6 @@ describe("MapsEmbed", () => {
     );
 
     const { actions } = mapsEmbed;
-    // Should have 4 action rows
-    expect(actions).toHaveLength(4);
+    expect(actions).toHaveLength(5);
   });
 });

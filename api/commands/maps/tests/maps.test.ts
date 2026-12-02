@@ -616,7 +616,7 @@ describe("MapsCommand", () => {
             (option) => option.default === true,
           ),
         ).toMatchObject({ value: "5" });
-        expect(getButtonRow(data.components).components.map((button) => button.custom_id)).toContain(
+        expect(getButtonRow(data.components?.slice(-1)).components.map((button) => button.custom_id)).toContain(
           InteractionComponent.Confirm,
         );
       });
@@ -962,7 +962,7 @@ describe("MapsCommand", () => {
         expect(data.embeds?.[0]?.description).toBe("No maps selected");
         expect(data.embeds?.[0]?.footer).toBeUndefined();
         expect(data.embeds?.[0]?.fields?.at(-1)?.value).toBe("-# Cleared by <@clear-confirmer> | Format: HCS");
-        expect(data.components).toHaveLength(4);
+        expect(data.components).toHaveLength(5);
       });
 
       it("marks a planless AUTO-generated map clear for its source queue", async () => {
@@ -1290,8 +1290,8 @@ describe("MapsCommand", () => {
           expect(channelId).toBe(interaction.channel.id);
           expect(data.embeds?.[0]?.title).toContain("Maps: LVT Pro League - Current");
 
-          const actionRow = getButtonRow(data.components);
-          expect(actionRow.components).toHaveLength(5);
+          expect(getButtonRow(data.components).components).toHaveLength(2);
+          expect(getButtonRow(data.components?.slice(-1)).components).toHaveLength(3);
         });
 
         it("renders Slayer as the format for an initiated Slayer-only message", async () => {

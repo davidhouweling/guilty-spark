@@ -173,6 +173,11 @@ exports[`MapsCommand > execute(): application command > jobToComplete > calls di
             "style": 2,
             "type": 2,
           },
+        ],
+        "type": 1,
+      },
+      {
+        "components": [
           {
             "custom_id": "btn_maps_confirm",
             "emoji": {

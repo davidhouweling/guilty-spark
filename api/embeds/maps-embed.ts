@@ -278,17 +278,16 @@ export class MapsEmbed {
       },
     };
 
-    const actionComponents: APIActionRowComponent<APIButtonComponentWithCustomId> = {
+    const generationActions: APIActionRowComponent<APIButtonComponentWithCustomId> = {
       type: ComponentType.ActionRow,
-      components: [
-        regenerateButton,
-        ...(supportsMapCodes ? [useCodeButton] : []),
-        ...(this.data.maps.length > 0 ? [confirmButton, clearButton] : []),
-        repostButton,
-      ],
+      components: [regenerateButton, ...(supportsMapCodes ? [useCodeButton] : [])],
+    };
+    const mapActions: APIActionRowComponent<APIButtonComponentWithCustomId> = {
+      type: ComponentType.ActionRow,
+      components: [...(this.data.maps.length > 0 ? [confirmButton, clearButton] : []), repostButton],
     };
 
-    return [...selectionRows, actionComponents];
+    return [...selectionRows, generationActions, mapActions];
   }
 
   toMessageData(): APIInteractionResponseCallbackData {
