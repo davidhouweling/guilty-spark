@@ -139,7 +139,9 @@ async function renderLiveTrackerWith(
   });
 
   render(<LiveTracker />);
-  await waitFor(() => { expect(screen.getByText("Connecting...")).toBeInTheDocument(); });
+  await waitFor(() => {
+    expect(screen.getByText("Connecting...")).toBeInTheDocument();
+  });
 
   if (!isSteppableLiveTrackerConnection(connection)) {
     throw new Error("Expected steppable fake connection in manual mode");
@@ -223,12 +225,16 @@ describe("LiveTracker", () => {
       }
       Preconditions.checkExists(releaseDetail)(response);
       if (viewMode === "normal") {
-        await waitFor(() => { expect(screen.getByRole("heading", { name: "Series scores" })).toHaveTextContent("1:0"); });
+        await waitFor(() => {
+          expect(screen.getByRole("heading", { name: "Series scores" })).toHaveTextContent("1:0");
+        });
         const tile = within(screen.getByRole("list", { name: "Series score tiles" })).getByRole("listitem");
         expect(tile).toHaveTextContent("50:40");
         expect(tile).toHaveStyle({ "--team-color": "#3B9DFF" });
       } else {
-        await waitFor(() => { expect(screen.getByRole("button", { name: /Series score/ })).toHaveTextContent("1:0"); });
+        await waitFor(() => {
+          expect(screen.getByRole("button", { name: /Series score/ })).toHaveTextContent("1:0");
+        });
         const matchTab = screen.getByRole("button", { name: /Aquarius/ });
         expect(matchTab).toHaveTextContent("50:40");
         expect(matchTab).toHaveStyle({ "--tab-team-color": "#3B9DFF" });
