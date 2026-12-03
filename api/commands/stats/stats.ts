@@ -56,6 +56,7 @@ import {
 } from "../../embeds/stats/player-compare-embed";
 import type { MatchHistoryEntry } from "../../services/halo/types";
 import { getSeriesStatsThreadName } from "../../services/discord/series-stats-thread-name";
+import { getDiscordSeriesScore } from "../../services/discord/discord-series-score";
 import { StatsMatchHandler, createMatchEmbed } from "./stats-match-command";
 import { StatsGamesHandler } from "./stats-games-command";
 import { StatsPlayerHandler } from "./stats-player-handler";
@@ -661,7 +662,7 @@ export class StatsCommand extends BaseCommand {
   ): Promise<APIChannel> {
     const { discordService, haloService } = this.services;
     const messageChannel = await discordService.getChannel(message.channel_id);
-    const threadName = getSeriesStatsThreadName(queueNumber, haloService.getSeriesScore(series, locale, true));
+    const threadName = getSeriesStatsThreadName(queueNumber, getDiscordSeriesScore(series, haloService, locale, true));
 
     if (
       [ChannelType.PublicThread, ChannelType.PrivateThread, ChannelType.AnnouncementThread].includes(

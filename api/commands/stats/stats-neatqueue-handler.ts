@@ -16,6 +16,7 @@ import type { GuildConfigRow } from "../../services/database/types/guild_config"
 import type { SeriesOverviewEmbedOutput } from "../../embeds/stats/series-overview-embed";
 import { JobProgressLogger } from "../../services/log/job-progress-logger";
 import { getSeriesStatsThreadName } from "../../services/discord/series-stats-thread-name";
+import { getDiscordSeriesScore } from "../../services/discord/discord-series-score";
 import type { StatsHandlerContext } from "./stats-handler-context";
 
 interface StatsNeatQueueCapabilities {
@@ -246,7 +247,7 @@ export class StatsNeatQueueHandler {
         progress.step("series resolved", new Map([["seriesMatchCount", series.length]]));
         await discordService.trySetThreadName(
           threadChannelId,
-          getSeriesStatsThreadName(queueData.queue, haloService.getSeriesScore(series, locale, true)),
+          getSeriesStatsThreadName(queueData.queue, getDiscordSeriesScore(series, haloService, locale, true)),
           interaction.channel.name,
         );
         const seriesEmbed = await this.capabilities.createSeriesEmbed({

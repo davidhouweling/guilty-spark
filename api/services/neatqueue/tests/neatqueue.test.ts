@@ -11,6 +11,7 @@ import { ChannelType, ComponentType, Locale } from "discord-api-types/v10";
 import { sub } from "date-fns";
 import type { LiveTrackerMatchSummary } from "@guilty-spark/shared/live-tracker/types";
 import { Preconditions } from "@guilty-spark/shared/base/preconditions";
+import { MatchOutcome } from "halo-infinite-api";
 import type {
   SeriesEndedPayload,
   SeriesStartedPayload,
@@ -47,7 +48,7 @@ import {
   createSamplePlayerAssociationData,
 } from "../fakes/data";
 import type { NeatQueueMatchCompletedRequest, NeatQueueRequest, NeatQueueState } from "../types";
-import { getRankedArenaCsrsData, getMatchStats } from "../../halo/fakes/data";
+import { getRankedArenaCsrsData, getMatchStats, aMatchWithSwappableRosters } from "../../halo/fakes/data";
 import {
   aGuildMemberWith,
   apiMessage,
@@ -1782,6 +1783,65 @@ describe("NeatQueueService", () => {
         "Queue #1 series stats",
       );
     });
+
+    describe.each([ChannelType.GuildText, ChannelType.PublicThread])(
+      "retry thread score in channel type %s",
+      (type) => {
+        it.each([
+          { ambiguous: false, suffix: " (🦅 2:0 🐍)" },
+          { ambiguous: true, suffix: "" },
+        ])("uses match-derived identity and omits ambiguity: $ambiguous", async ({ ambiguous, suffix }) => {
+          expect.assertions(2);
+          const anchor = aMatchWithSwappableRosters({
+            matchId: "retry-anchor",
+            startTime: "2024-11-26T10:00:00Z",
+            mapAssetId: "retry-map-1",
+            team0PlayerIds: ["1", "2", "3", "4"],
+            team1PlayerIds: ["5", "6", "7", "8"],
+            team0Outcome: MatchOutcome.Win,
+            team1Outcome: MatchOutcome.Loss,
+          });
+          const swapped = aMatchWithSwappableRosters({
+            matchId: "retry-swapped",
+            startTime: "2024-11-26T11:00:00Z",
+            mapAssetId: "retry-map-2",
+            team0PlayerIds: ambiguous ? ["1", "5"] : ["5", "6", "1", "9"],
+            team1PlayerIds: ambiguous ? ["2", "6"] : ["2", "3", "4", "7"],
+            team0Outcome: MatchOutcome.Loss,
+            team1Outcome: MatchOutcome.Win,
+          });
+          getSeriesFromDiscordQueueSpy.mockResolvedValue([swapped, anchor]);
+          vi.spyOn(discordService, "getChannel").mockResolvedValue(
+            type === ChannelType.GuildText
+              ? { ...textChannel, id: "channel-123" }
+              : { type: ChannelType.PublicThread, id: "channel-123", name: "Old score" },
+          );
+          vi.spyOn(discordService, "createMessage").mockResolvedValue(apiMessage);
+          const createThreadSpy = vi
+            .spyOn(discordService, "startThreadFromMessage")
+            .mockResolvedValue(channelThreadsResult);
+          const renameSpy = vi.spyOn(discordService, "trySetThreadName").mockResolvedValue();
+
+          await neatQueueService.handleRetry({
+            errorEmbed: fakeErrorEmbed,
+            guildId: "guild-123",
+            message: fakeMessage,
+          });
+
+          if (type === ChannelType.GuildText) {
+            expect(createThreadSpy).toHaveBeenCalledWith(
+              "channel-123",
+              fakeMessage.id,
+              `Queue #1 series stats${suffix}`,
+            );
+            expect(renameSpy).not.toHaveBeenCalled();
+          } else {
+            expect(renameSpy).toHaveBeenCalledWith("channel-123", `Queue #1 series stats${suffix}`, "Old score");
+            expect(createThreadSpy).not.toHaveBeenCalled();
+          }
+        });
+      },
+    );
 
     it("starts the stats thread from the clicked message when retrying from a button interaction", async () => {
       const match = Preconditions.checkExists(getMatchStats("d81554d7-ddfe-44da-a6cb-000000000ctf"));

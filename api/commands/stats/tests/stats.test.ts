@@ -495,6 +495,54 @@ describe("StatsCommand", () => {
         });
       });
 
+      describe.each([ChannelType.GuildText, ChannelType.PublicThread])("thread score in channel type %s", (type) => {
+        it.each([
+          { ambiguous: false, suffix: " (🦅 2:0 🐍)" },
+          { ambiguous: true, suffix: "" },
+        ])("uses match-derived identity and omits ambiguity: $ambiguous", async ({ ambiguous, suffix }) => {
+          expect.assertions(2);
+          const anchor = aMatchWithSwappableRosters({
+            matchId: "thread-anchor",
+            startTime: "2024-11-26T10:00:00Z",
+            mapAssetId: "thread-map-1",
+            team0PlayerIds: ["1", "2", "3", "4"],
+            team1PlayerIds: ["5", "6", "7", "8"],
+            team0Outcome: MatchOutcome.Win,
+            team1Outcome: MatchOutcome.Loss,
+          });
+          const swapped = aMatchWithSwappableRosters({
+            matchId: "thread-swapped",
+            startTime: "2024-11-26T11:00:00Z",
+            mapAssetId: "thread-map-2",
+            team0PlayerIds: ambiguous ? ["1", "5"] : ["5", "6", "1", "9"],
+            team1PlayerIds: ambiguous ? ["2", "6"] : ["2", "3", "4", "7"],
+            team0Outcome: MatchOutcome.Loss,
+            team1Outcome: MatchOutcome.Win,
+          });
+          getSeriesFromDiscordQueueSpy.mockResolvedValue([swapped, anchor]);
+          getChannelSpy.mockResolvedValue(type === ChannelType.GuildText ? textChannel : threadChannel);
+          const renameSpy = vi.spyOn(services.discordService, "trySetThreadName").mockResolvedValue();
+
+          await jobToComplete?.();
+
+          if (type === ChannelType.GuildText) {
+            expect(startThreadFromMessageSpy).toHaveBeenCalledWith(
+              apiMessage.channel_id,
+              apiMessage.id,
+              `Queue #777 series stats${suffix}`,
+            );
+            expect(renameSpy).not.toHaveBeenCalled();
+          } else {
+            expect(renameSpy).toHaveBeenCalledWith(
+              threadChannel.id,
+              `Queue #777 series stats${suffix}`,
+              threadChannel.name,
+            );
+            expect(startThreadFromMessageSpy).not.toHaveBeenCalled();
+          }
+        });
+      });
+
       describe.each([
         [ChannelType.AnnouncementThread, "AnnouncementThread"],
         [ChannelType.PublicThread, "PublicThread"],
@@ -2537,6 +2585,11 @@ describe("StatsCommand", () => {
 
         const [, overviewPayload] = Preconditions.checkExists(createMessageSpy.mock.calls[0]);
         expect(overviewPayload.embeds?.[0]?.title).toContain("2:0");
+        expect(startThreadFromMessageSpy).toHaveBeenCalledWith(
+          expect.any(String),
+          "overview-message-id",
+          "Queue #20261003050709 series stats (🦅 2:0 🐍)",
+        );
         expect(overviewPayload.embeds?.[0]?.url).toBe("https://discord.com/channels/fake-guild-id/queue-a");
         expect(overviewPayload.embeds?.[0]?.fields?.[2]?.value).toContain("40:15");
         const [, teamStatsPayload] = Preconditions.checkExists(createMessageSpy.mock.calls[1]);
@@ -2547,6 +2600,31 @@ describe("StatsCommand", () => {
           .find((embed) => embed?.title === "Accumulated Series Stats by Players for Eagle");
         expect(eaglePlayerEmbed?.fields?.some((field) => field.name.startsWith("Substitute"))).toBe(true);
         expect(persistReconciledSeriesDataSpy).toHaveBeenCalledWith(expect.objectContaining({ seriesScore: "2:0" }));
+      });
+
+      it.each([
+        { names: ["Eagle", "Cobra"], score: "3:1" },
+        { names: ["Cobra", "Eagle"], score: "1:1" },
+      ])("verifies manual score labels before naming the published thread: $names", async ({ names, score }) => {
+        vi.spyOn(services.discordService, "getInteractionMetadata").mockResolvedValue({
+          ...confirmedMetadata,
+          seriesScore: { team0: 3, team1: 1 },
+          selectedSeriesOutcome: "TEAM_0",
+          teams: confirmedMetadata.teams.map((team, index) => ({
+            ...team,
+            name: Preconditions.checkExists(names[index]),
+          })),
+        });
+
+        await confirm();
+
+        expect(updateDeferredReplyWithErrorSpy).not.toHaveBeenCalled();
+        expect(startThreadFromMessageSpy).toHaveBeenCalledWith(
+          "command-channel-id",
+          "overview-message-id",
+          `Queue #20261003050709 series stats (🦅 ${score} 🐍)`,
+        );
+        expect(createMessageSpy.mock.calls[0]?.[1].embeds?.[0]?.title).toContain(`(🦅 ${score} 🐍)`);
       });
 
       it("does not publish the overview when persisting manual-series match ids fails", async () => {

@@ -32,6 +32,7 @@ import { NeatQueuePostSeriesDisplayMode } from "../../services/database/types/ne
 import type { SeriesOverviewEmbedOutput } from "../../embeds/stats/series-overview-embed";
 import type { MatchHistoryEntry } from "../../services/halo/types";
 import { getSeriesStatsThreadName } from "../../services/discord/series-stats-thread-name";
+import { getDiscordSeriesScore } from "../../services/discord/discord-series-score";
 import type { StatsHandlerContext } from "./stats-handler-context";
 import { InteractionButton } from "./stats-interaction-button";
 import type { FixFlowMetadata, FixSeriesOutcome, FixSeriesSource, FixSeriesSourceKind } from "./stats-flow-types";
@@ -864,7 +865,7 @@ export class StatsFixHandler {
       let shouldPostOverviewInThread = false;
       const threadName = getSeriesStatsThreadName(
         metadata.queueData.queue,
-        haloService.getSeriesScore(series, locale, true),
+        getDiscordSeriesScore(series, haloService, locale, true),
       );
       if (existingLocation != null) {
         const existingThreadMessages = await discordService.findBotMessagesInThread(
