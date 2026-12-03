@@ -104,7 +104,7 @@ export interface IndividualTrackerSeriesGroup {
   id: string;
   matchIds: string[];
   matchBackgroundUrls: string[];
-  score: string;
+  score: string | null;
   killsDeathsAssistsKda: string;
   damageDealtTakenRatio: string;
   title: string;

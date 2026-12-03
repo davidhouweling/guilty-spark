@@ -464,14 +464,14 @@ export function buildViewerRenderModel(options: BuildViewerRenderModelOptions): 
         isActive: activeSeriesId != null ? anchoredSeries.id === activeSeriesId : false,
         teams,
         seriesOverview: {
-          score: seriesMatches.length > 0 ? anchoredSeries.score : "0:0",
+          score: seriesMatches.length > 0 ? (anchoredSeries.score ?? "Unavailable") : "0:0",
           matches: toViewerSeriesOverviewMatches(seriesMatches, plannedMatches),
           teams: toSeriesOverviewTeams(teams, teamColorHexes),
         },
         preSeriesTableData: undefined,
         matchBackgroundUrls:
           anchoredSeries.matchBackgroundUrls ?? seriesSummaries.map((summary) => summary.mapBackgroundUrl ?? "data:,"),
-        score: anchoredSeries.score,
+        score: anchoredSeries.score ?? "Unavailable",
         duration: seriesDuration,
         killsDeathsAssistsKda: anchoredSeries.killsDeathsAssistsKda ?? UNKNOWN_KDA_DISPLAY,
         damageDealtTakenRatio: anchoredSeries.damageDealtTakenRatio ?? UNKNOWN_DAMAGE_RATIO_DISPLAY,

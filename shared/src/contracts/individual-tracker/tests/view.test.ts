@@ -48,6 +48,21 @@ describe("trackerViewContract", () => {
     expect(trackerViewContract.parse(validResponse)).toEqual(validResponse);
   });
 
+  it("accepts a null series score but requires it and keeps match scores non-null", () => {
+    const series = Preconditions.checkExists(validResponse.view.series[0]);
+    const match = Preconditions.checkExists(validResponse.view.matches[0]);
+    expect(
+      trackerViewContract.safeParse({ view: { ...validResponse.view, series: [{ ...series, score: null }] } }).success,
+    ).toBe(true);
+    expect(
+      trackerViewContract.safeParse({ view: { ...validResponse.view, series: [{ ...series, score: undefined }] } })
+        .success,
+    ).toBe(false);
+    expect(
+      trackerViewContract.safeParse({ view: { ...validResponse.view, matches: [{ ...match, score: null }] } }).success,
+    ).toBe(false);
+  });
+
   it("round-trips through toResponse/fromResponse", async () => {
     const response = trackerViewContract.toResponse(validResponse, { noStore: true });
     expect(response.headers.get("Cache-Control")).toBe("no-store");

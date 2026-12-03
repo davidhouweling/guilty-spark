@@ -4,6 +4,7 @@ import type { APIEmbedField, APIGroupDMChannel, APIChannel, APIGuildMember } fro
 import { ChannelType, Locale } from "discord-api-types/v10";
 import type { MatchStats } from "halo-infinite-api";
 import { MatchOutcome } from "halo-infinite-api";
+import { subMinutes } from "date-fns";
 import { Preconditions } from "@guilty-spark/shared/base/preconditions";
 import { tryParseLiveTrackerMessage } from "@guilty-spark/shared/live-tracker/parse";
 import * as haloDuration from "@guilty-spark/shared/halo/duration";
@@ -1156,6 +1157,11 @@ describe("LiveTrackerDO", () => {
       const trackerState = createMockTrackerStateWithMatches();
       trackerState.status = "active";
       storageGetSpy.mockResolvedValue(trackerState);
+      const match = Preconditions.checkExists(getMatchStats("9535b946-f30c-4a43-b852-000000slayer"));
+      const kvGetSpy: MockInstance = vi.spyOn(env.APP_DATA, "get");
+      kvGetSpy.mockImplementation(async (key: string) =>
+        Promise.resolve({ ...match, MatchId: key.replace("live-tracker-match:", "") }),
+      );
 
       // Mock the service dependencies - return empty array since matches are already discovered
       vi.spyOn(services.haloService, "getSeriesFromDiscordQueue").mockResolvedValue([]);
@@ -1365,6 +1371,11 @@ describe("LiveTrackerDO", () => {
       trackerState.status = "paused";
       trackerState.isPaused = true;
       storageGetSpy.mockResolvedValue(trackerState);
+      const match = Preconditions.checkExists(getMatchStats("9535b946-f30c-4a43-b852-000000slayer"));
+      const kvGetSpy: MockInstance = vi.spyOn(env.APP_DATA, "get");
+      kvGetSpy.mockImplementation(async (key: string) =>
+        Promise.resolve({ ...match, MatchId: key.replace("live-tracker-match:", "") }),
+      );
 
       // Mock the service dependencies - return empty array since matches are already discovered
       vi.spyOn(services.haloService, "getSeriesFromDiscordQueue").mockResolvedValue([]);
@@ -1487,9 +1498,15 @@ describe("LiveTrackerDO", () => {
       expect(storagePutSpy).toHaveBeenCalledTimes(2);
     });
 
-    it("attributes the series score to the correct roster when a team swaps sides mid-series", async () => {
+    it("refreshes cached game scores when an earlier match establishes swapped sides", async () => {
       const trackerState = createMockTrackerState();
-      trackerState.discoveredMatches = {};
+      const cachedSummary = aMatchSummaryWith({
+        matchId: "series-swap-game-2",
+        gameScore: "3:0",
+        gameTypeAndMap: "Saved metadata",
+      });
+      trackerState.discoveredMatches = { "series-swap-game-2": cachedSummary };
+      trackerState.matchIds = ["series-swap-game-2"];
       storageGetSpy.mockResolvedValue(trackerState);
 
       const baseMatch = Preconditions.checkExists(getMatchStats("d81554d7-ddfe-44da-a6cb-000000000ctf"));
@@ -1550,10 +1567,7 @@ describe("LiveTrackerDO", () => {
         team1Outcome: MatchOutcome.Loss,
       });
 
-      vi.spyOn(services.haloService, "getSeriesFromDiscordQueue").mockResolvedValue([
-        rosterAWinsAsTeam0,
-        rosterALosesAsTeam1,
-      ]);
+      vi.spyOn(services.haloService, "getSeriesFromDiscordQueue").mockResolvedValue([rosterAWinsAsTeam0]);
       vi.spyOn(services.discordService, "editMessage").mockResolvedValue(apiMessage);
       vi.spyOn(services.discordService, "createMessage").mockResolvedValue({
         ...apiMessage,
@@ -1572,7 +1586,7 @@ describe("LiveTrackerDO", () => {
         }
         return Promise.resolve(null);
       });
-      // getSeriesScore is intentionally left unmocked here so the real (fixed) implementation runs
+      const getSeriesScoreSpy = vi.spyOn(services.haloService, "getSeriesScore");
 
       const response = await liveTrackerDO.fetch(new Request("http://do/refresh", { method: "POST" }));
 
@@ -1581,6 +1595,12 @@ describe("LiveTrackerDO", () => {
       expect(data.success).toBe(true);
       // Each roster won exactly one game; a raw TeamId-indexed count would incorrectly report "2:0"
       expect(data.state.seriesScore).toBe("1:1");
+      expect(getSeriesScoreSpy).toHaveBeenCalledWith([rosterAWinsAsTeam0, rosterALosesAsTeam1], "en-US");
+      expect(data.state.discoveredMatches["series-swap-game-2"]).toEqual({
+        ...cachedSummary,
+        gameScore: "0:3",
+        gameSubScore: null,
+      });
     });
 
     it("returns error if no tracker exists", async () => {
@@ -2821,6 +2841,43 @@ describe("LiveTrackerDO", () => {
     });
 
     describe("during alarm processing", (): void => {
+      it.each([
+        { ageMinutes: 1, expectedStatus: "active" },
+        { ageMinutes: 1500, expectedStatus: "stopped" },
+      ])(
+        "removes an expired-history score suffix for an $expectedStatus tracker",
+        async ({ ageMinutes, expectedStatus }) => {
+          const trackerState = aFakeStateWith({
+            searchStartTime: subMinutes(new Date(), ageMinutes).toISOString(),
+            matchIds: ["expired"],
+            discoveredMatches: { expired: aMatchSummaryWith({ matchId: "expired" }) },
+            lastMessageState: { matchCount: 1, substitutionCount: 0 },
+            channelManagePermissionCache: true,
+          });
+          storageGetSpy.mockResolvedValue(trackerState);
+          const kvGetSpy: MockInstance = vi.spyOn(env.APP_DATA, "get");
+          kvGetSpy.mockResolvedValue(null);
+          vi.spyOn(services.haloService, "getSeriesFromDiscordQueue").mockResolvedValue([]);
+          vi.spyOn(services.discordService, "editMessage").mockResolvedValue(apiMessage);
+          const channel: APIChannel = {
+            id: trackerState.channelId,
+            name: "queue┊🦅2﹕1🐍",
+            position: 0,
+            type: ChannelType.GuildText,
+          };
+          vi.spyOn(services.discordService, "getChannel").mockResolvedValue(channel);
+          const updateChannelSpy = vi.spyOn(services.discordService, "updateChannel").mockResolvedValue(channel);
+
+          await liveTrackerDO.alarm();
+
+          expect(trackerState.status).toBe(expectedStatus);
+          expect(updateChannelSpy).toHaveBeenCalledWith(
+            trackerState.channelId,
+            expect.objectContaining({ name: "queue" }),
+          );
+        },
+      );
+
       it("updates channel name with emoji series score when enabled", async (): Promise<void> => {
         const trackerState = aFakeStateWith({
           guildId: "test-guild-id",
@@ -3078,6 +3135,8 @@ describe("LiveTrackerDO", () => {
         });
 
         const mockMatches = [Preconditions.checkExists(getMatchStats("9535b946-f30c-4a43-b852-000000slayer"))];
+        const kvGetSpy: MockInstance = vi.spyOn(env.APP_DATA, "get");
+        kvGetSpy.mockResolvedValue(mockMatches[0]);
         vi.spyOn(services.haloService, "getSeriesFromDiscordQueue").mockResolvedValue(mockMatches);
         vi.spyOn(services.haloService, "getSeriesScore").mockReturnValue("1:0");
         vi.spyOn(services.haloService, "getGameTypeAndMap").mockResolvedValue("Slayer on Aquarius");
@@ -3183,6 +3242,8 @@ describe("LiveTrackerDO", () => {
         const errorSpy = vi.spyOn(services.logService, "error").mockImplementation(() => undefined);
 
         const mockMatches = [Preconditions.checkExists(getMatchStats("9535b946-f30c-4a43-b852-000000slayer"))];
+        const kvGetSpy: MockInstance = vi.spyOn(env.APP_DATA, "get");
+        kvGetSpy.mockResolvedValue(mockMatches[0]);
         vi.spyOn(services.haloService, "getSeriesFromDiscordQueue").mockResolvedValue(mockMatches);
         vi.spyOn(services.haloService, "getSeriesScore").mockReturnValue("1:0");
         vi.spyOn(services.haloService, "getGameTypeAndMap").mockResolvedValue("Slayer on Aquarius");
@@ -4292,9 +4353,10 @@ describe("LiveTrackerDO", () => {
       });
     });
 
-    it("handles missing matches in KV gracefully", async () => {
+    it("marks the series score unavailable when only part of its KV history remains", async () => {
+      const retained = Preconditions.checkExists(getMatchStats("9535b946-f30c-4a43-b852-000000slayer"));
       const trackerState = createAlarmTestTrackerState({
-        matchIds: ["expired-match-id"],
+        matchIds: [retained.MatchId, "expired-match-id"],
         discoveredMatches: {
           "expired-match-id": aMatchSummaryWith({
             matchId: "expired-match-id",
@@ -4304,16 +4366,19 @@ describe("LiveTrackerDO", () => {
       storageGetSpy.mockResolvedValue(trackerState);
 
       const kvGetSpy: MockInstance = vi.spyOn(env.APP_DATA, "get");
-      kvGetSpy.mockResolvedValue(null);
+      kvGetSpy.mockImplementation(async (key: string) =>
+        Promise.resolve(key === `live-tracker-match:${retained.MatchId}` ? retained : null),
+      );
       vi.spyOn(services.haloService, "getSeriesFromDiscordQueue").mockResolvedValue([]);
-      vi.spyOn(services.haloService, "getSeriesScore").mockReturnValue("0:0");
+      const scoreSpy = vi.spyOn(services.haloService, "getSeriesScore");
       vi.spyOn(services.discordService, "editMessage").mockResolvedValue(apiMessage);
 
       await liveTrackerDO.alarm();
 
       expect(storagePutSpy).toHaveBeenCalled();
       const updatedState = storagePutSpy.mock.calls[0]?.[1];
-      expect(updatedState).toBeDefined();
+      expect(updatedState?.seriesScore).toBeNull();
+      expect(scoreSpy).not.toHaveBeenCalled();
     });
 
     it("loads matches from KV for series data endpoint", async () => {

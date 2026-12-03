@@ -54,7 +54,7 @@ export const trackerSeriesGroupSchema = z.object({
   id: z.string(),
   matchIds: z.array(z.string()),
   matchBackgroundUrls: z.array(z.string()).optional(),
-  score: z.string(),
+  score: z.string().nullable(),
   killsDeathsAssistsKda: z.string().optional(),
   damageDealtTakenRatio: z.string().optional(),
   title: z.string(),

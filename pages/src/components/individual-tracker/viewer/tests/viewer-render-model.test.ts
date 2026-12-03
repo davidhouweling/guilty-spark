@@ -11,6 +11,21 @@ const TEAM_DEFAULT_HEX = "#FE3939";
 const ENEMY_DEFAULT_HEX = "#3B9DFF";
 
 describe("buildViewerRenderModel", () => {
+  it("normalizes an unavailable series score for tabs and overview", () => {
+    const view = aFakeTrackerViewStateWith({
+      matches: [aFakeTrackerMatchSummaryWith({ matchId: "m1" }), aFakeTrackerMatchSummaryWith({ matchId: "m2" })],
+      series: [aFakeTrackerSeriesGroupWith({ matchIds: ["m1", "m2"], score: null })],
+    });
+
+    const [item] = buildViewerRenderModel({ view }).timeline;
+    expect(item.type).toBe("series");
+    if (item.type !== "series") {
+      throw new Error("Expected a series");
+    }
+    expect(item.series.score).toBe("Unavailable");
+    expect(item.series.seriesOverview.score).toBe("Unavailable");
+  });
+
   it("emits standalone match items in order with accumulated stats", () => {
     const view = aFakeTrackerViewStateWith({
       matches: [

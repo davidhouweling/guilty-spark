@@ -2,7 +2,7 @@ import * as Sentry from "@sentry/cloudflare";
 import type { APIChannel, APIGuildMember } from "discord-api-types/v10";
 import { ChannelType, Locale, PermissionFlagsBits } from "discord-api-types/v10";
 import type { MatchStats } from "halo-infinite-api";
-import { addMilliseconds, addMinutes, differenceInMilliseconds, differenceInMinutes, max } from "date-fns";
+import { addMilliseconds, addMinutes, compareAsc, differenceInMilliseconds, differenceInMinutes, max } from "date-fns";
 import type {
   LiveTrackerMatchSummary,
   LiveTrackerStateData,
@@ -601,6 +601,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     try {
       // sync any matches that just completed prior to the substitution
       await this.fetchAndMergeSeriesData(trackerState);
+      await this.computeAndUpdateSeriesScore(trackerState);
 
       const rosters = trackerState.teams.map((team) => team.playerIds);
       const { teamIndex, isSwap } = applyRosterSubstitution(rosters, {
@@ -915,18 +916,34 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
    */
   private async computeAndUpdateSeriesScore(
     trackerState: LiveTrackerState,
-  ): Promise<{ seriesScore: string; seriesScoreWithEmoji: string; completedGameCount: number }> {
+  ): Promise<{ seriesScore: string | null; seriesScoreWithEmoji: string | null; completedGameCount: number }> {
     const rawMatches = await this.loadMatchesFromKV(trackerState.matchIds);
-    const rawMatchesArray = Object.values(rawMatches);
+    const rawMatchesArray = Object.values(rawMatches).sort((left, right) =>
+      compareAsc(left.MatchInfo.StartTime, right.MatchInfo.StartTime),
+    );
     const locale = await this.getLocale(trackerState);
-    const seriesScore = this.haloService.getSeriesScore(rawMatchesArray, locale);
+    const complete = rawMatchesArray.length === trackerState.matchIds.length;
+    if (complete) {
+      this.updateMatchSummaryScores(trackerState, rawMatchesArray, locale);
+    }
+    const seriesScore = complete ? this.haloService.getSeriesScore(rawMatchesArray, locale) : null;
     trackerState.seriesScore = seriesScore;
 
     return {
       seriesScore,
-      seriesScoreWithEmoji: this.haloService.getSeriesScore(rawMatchesArray, locale, true),
+      seriesScoreWithEmoji: complete ? this.haloService.getSeriesScore(rawMatchesArray, locale, true) : null,
       completedGameCount: this.countCompletedGames(rawMatchesArray),
     };
+  }
+
+  private updateMatchSummaryScores(trackerState: LiveTrackerState, matches: MatchStats[], locale: string): void {
+    for (const match of matches) {
+      const summary = trackerState.discoveredMatches[match.MatchId];
+      if (summary != null) {
+        const { gameScore, gameSubScore } = this.haloService.getMatchScore(match, locale, matches);
+        trackerState.discoveredMatches[match.MatchId] = { ...summary, gameScore, gameSubScore };
+      }
+    }
   }
 
   private countCompletedGames(matches: MatchStats[]): number {
@@ -955,8 +972,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     } = {},
   ): Promise<LiveTrackerEmbedData> {
     const currentTime = new Date();
-    const enrichedMatches = await this.fetchAndMergeSeriesData(trackerState);
+    await this.fetchAndMergeSeriesData(trackerState);
     const { seriesScore, completedGameCount } = await this.computeAndUpdateSeriesScore(trackerState);
+    const enrichedMatches = Object.values(trackerState.discoveredMatches);
     const showGenerateMapsButton = await this.shouldShowGenerateMapsButton(trackerState);
     const plannedMaps = await this.getPlannedMaps();
 
@@ -1204,6 +1222,11 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     const currentTime = new Date();
     trackerState.lastUpdateTime = currentTime.toISOString();
 
+    const { seriesScore, seriesScoreWithEmoji, completedGameCount } =
+      await this.computeAndUpdateSeriesScore(trackerState);
+    if (enrichedMatches.length > 0) {
+      enrichedMatches = Object.values(trackerState.discoveredMatches);
+    }
     if (skipMessageUpdate) {
       return;
     }
@@ -1211,8 +1234,6 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     const nextAlarmInterval = this.getNextAlarmInterval(trackerState);
     const nextCheckTime = new Date(currentTime.getTime() + nextAlarmInterval + EXECUTION_BUFFER_MS);
 
-    const { seriesScore, seriesScoreWithEmoji, completedGameCount } =
-      await this.computeAndUpdateSeriesScore(trackerState);
     const showGenerateMapsButton = await this.shouldShowGenerateMapsButton(trackerState);
     const plannedMaps = await this.getPlannedMaps();
 
@@ -1559,8 +1580,12 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     }
   }
 
-  private async updateChannelName(trackerState: LiveTrackerState, seriesScore: string, force: boolean): Promise<void> {
-    if (!force && !this.hasNewMatchesOrSubstitutions(trackerState)) {
+  private async updateChannelName(
+    trackerState: LiveTrackerState,
+    seriesScore: string | null,
+    force: boolean,
+  ): Promise<void> {
+    if (seriesScore != null && !force && !this.hasNewMatchesOrSubstitutions(trackerState)) {
       return;
     }
 
@@ -1583,11 +1608,17 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       const { name } = channel;
       const baseChannelName = name.replace(/(┊.+)$/, "");
       // discord does not like spaces, and colons, so we replace them with special characters
-      const newChannelName = `${baseChannelName}┊${seriesScore.replace(":", "﹕").replaceAll(" ", "")}`;
+      const newChannelName =
+        seriesScore == null
+          ? baseChannelName
+          : `${baseChannelName}┊${seriesScore.replace(":", "﹕").replaceAll(" ", "")}`;
       if (name !== newChannelName) {
         await this.discordService.updateChannel(trackerState.channelId, {
           name: newChannelName,
-          reason: `Live Tracker: Updated series score to ${seriesScore}`,
+          reason:
+            seriesScore == null
+              ? "Live Tracker: Removed unavailable series score"
+              : `Live Tracker: Updated series score to ${seriesScore}`,
         });
 
         this.logService.info(
@@ -1595,7 +1626,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
           new Map([
             ["oldName", name],
             ["newName", newChannelName],
-            ["seriesScore", seriesScore],
+            ["seriesScore", seriesScore ?? "Unavailable"],
           ]),
         );
       }
@@ -1639,7 +1670,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       }
 
       const { name } = channel;
-      const baseChannelName = name.replace(/ \([^)]+\)$/, "");
+      const baseChannelName = name.replace(/(┊.+| \([^)]+\))$/, "");
       if (name !== baseChannelName) {
         await this.discordService.updateChannel(trackerState.channelId, {
           name: baseChannelName,
