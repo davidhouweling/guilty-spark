@@ -39,6 +39,7 @@ import { SeriesOverviewEmbed } from "../../embeds/stats/series-overview-embed";
 import type { GuildConfigRow } from "../../services/database/types/guild_config";
 import { toMissingPermissionsError } from "../../base/missing-permissions-error";
 import { getSeriesStatsThreadName } from "../../services/discord/series-stats-thread-name";
+import { getDiscordSeriesScore, getVerifiedManualScore } from "../../services/discord/discord-series-score";
 import {
   MANUAL_QUEUE_NUMBER_MIN,
   allocateManualQueueNumber,
@@ -1013,8 +1014,10 @@ export class StatsManualHandler {
         seriesEmbed,
         threadName: getSeriesStatsThreadName(
           metadata.queueNumber,
-          this.getManualSeriesScoreOverride(metadata, locale, true) ??
-            haloService.getSeriesScore(displaySeries, locale, true),
+          getVerifiedManualScore(
+            this.getManualSeriesScoreOverride(metadata, locale, true),
+            Preconditions.checkExists(metadata.teams, "Expected manual series teams").map((team) => team.name),
+          ) ?? getDiscordSeriesScore(displaySeries, haloService, locale, true),
         ),
       });
       try {

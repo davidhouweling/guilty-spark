@@ -51,6 +51,7 @@ import { MapsEmbed } from "../../embeds/maps-embed";
 import { normalizeMapsFormat } from "../../commands/maps/maps-draft";
 import { isSuccessResponse } from "../../durable-objects/live-tracker/types";
 import { getSeriesStatsThreadName } from "../discord/series-stats-thread-name";
+import { getDiscordSeriesScore } from "../discord/discord-series-score";
 import { NeatQueuePlayersEmbed } from "../../embeds/neatqueue/neatqueue-players-embed";
 import { buildDiscordSeriesRenderDataFromMatches } from "../discord/discord-series-stats";
 import type { SeriesPlayer, SeriesTeam } from "../../durable-objects/individual-tracker/types";
@@ -397,7 +398,7 @@ export class NeatQueueService {
       } else {
         await discordService.trySetThreadName(
           channelId,
-          getSeriesStatsThreadName(queue, haloService.getSeriesScore(series, locale, true)),
+          getSeriesStatsThreadName(queue, getDiscordSeriesScore(series, haloService, locale, true)),
           channel.name,
         );
       }
@@ -463,7 +464,7 @@ export class NeatQueueService {
       const thread = await discordService.startThreadFromMessage(
         channelId,
         messageId,
-        getSeriesStatsThreadName(queue, haloService.getSeriesScore(series, locale, true)),
+        getSeriesStatsThreadName(queue, getDiscordSeriesScore(series, haloService, locale, true)),
       );
       return thread.id;
     } catch (error) {
@@ -2385,7 +2386,7 @@ export class NeatQueueService {
       thread = await discordService.startThreadFromMessage(
         channelId,
         messageId,
-        getSeriesStatsThreadName(request.match_number, this.haloService.getSeriesScore(series, locale, true)),
+        getSeriesStatsThreadName(request.match_number, getDiscordSeriesScore(series, this.haloService, locale, true)),
       );
       useFallback = false;
       progress.step("thread created", new Map([["threadId", thread.id]]));
@@ -2530,7 +2531,7 @@ export class NeatQueueService {
       const thread = await discordService.startThreadFromMessage(
         channelId,
         createdMessage.id,
-        getSeriesStatsThreadName(request.match_number, this.haloService.getSeriesScore(series, locale, true)),
+        getSeriesStatsThreadName(request.match_number, getDiscordSeriesScore(series, this.haloService, locale, true)),
       );
 
       channelId = thread.id;

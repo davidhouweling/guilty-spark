@@ -10,7 +10,7 @@ describe("getSeriesStatsThreadName", () => {
     expect(getSeriesStatsThreadName(42)).toBe("Queue #42 series stats");
   });
 
-  it("returns the generic name when the series score is empty", () => {
-    expect(getSeriesStatsThreadName(42, "")).toBe("Queue #42 series stats");
+  it.each(["", null, undefined])("returns the generic name when the series score is %s", (score) => {
+    expect(getSeriesStatsThreadName(42, score)).toBe("Queue #42 series stats");
   });
 });
