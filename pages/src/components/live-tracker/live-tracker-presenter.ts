@@ -177,11 +177,6 @@ function getConfiguredMatchScore(
   };
 }
 
-function getGenericSideScore(score: string): string {
-  const sides = score.split(":");
-  return sides.length === 2 ? `Team 1 ${sides[0]}: Team 2 ${sides[1]}` : UNAVAILABLE_SCORE;
-}
-
 function getGenericMatchScore(
   detail: MatchDetail,
 ): { readonly gameScore: string; readonly gameSubScore: string | null } | null {
@@ -203,7 +198,7 @@ function getGenericMatchScore(
   const gameSubScore = formatScore(detail.score.secondary);
   return gameScore == null || (detail.score.secondary?.teams != null && gameSubScore == null)
     ? null
-    : { gameScore: getGenericSideScore(gameScore), gameSubScore };
+    : { gameScore, gameSubScore };
 }
 
 function withDetailScores(
@@ -243,7 +238,7 @@ function withDetailScores(
   const configuredSeriesScore = getConfiguredSeriesScore(state, response);
   return {
     ...state,
-    seriesScore: configuredSeriesScore ?? getGenericSideScore(detail.seriesScore),
+    seriesScore: configuredSeriesScore ?? detail.seriesScore,
     matches: state.matches.map((match) => {
       const score = scores.get(match.matchId);
       return {
