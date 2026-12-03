@@ -124,6 +124,33 @@ describe("deriveManualSeriesTeams()", () => {
     expect(teams[0]?.players.map((player) => player.xuid)).not.toContain("0100000000000000");
   });
 
+  it("uses mapped team labels while retaining final-game completion membership", () => {
+    const finalMatch = aMatch(slayerMatchId);
+    const match: MatchStats = {
+      ...finalMatch,
+      Players: finalMatch.Players.map((player) =>
+        player.PlayerId === "xuid(0100000000000000)"
+          ? { ...player, ParticipationInfo: { ...player.ParticipationInfo, PresentAtCompletion: false } }
+          : player,
+      ),
+    };
+
+    const teams = deriveManualSeriesTeams(
+      match,
+      xuidToGamertag,
+      xuidToDiscordId,
+      new Map([
+        [0, 1],
+        [1, 0],
+      ]),
+    );
+    expect(teams[0]?.name).toBe("Eagle");
+    expect(teams[0]?.players.map((player) => player.xuid)).toContain("0400000000000000");
+    expect(teams[1]?.name).toBe("Cobra");
+    expect(teams[1]?.players.map((player) => player.xuid)).not.toContain("0100000000000000");
+    expect(teams[1]?.players.map((player) => player.xuid)).toContain("0200000000000000");
+  });
+
   it("falls back to the xuid when the gamertag is unknown", () => {
     const teams = deriveManualSeriesTeams(aMatch(slayerMatchId), new Map(), new Map());
 

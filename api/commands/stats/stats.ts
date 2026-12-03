@@ -127,7 +127,6 @@ export class StatsCommand extends BaseCommand {
       getManualMetadataWithRetry: async (messageId): Promise<ManualFlowMetadata> =>
         this.getManualMetadataWithRetry(messageId),
       setManualMetadata: async (messageId, metadata): Promise<void> => this.setManualMetadata(messageId, metadata),
-      deriveFixSeriesOutcome: (series): FixSeriesOutcome => this.deriveFixSeriesOutcome(series),
       parseFixSeriesOutcome: (value): FixSeriesOutcome => this.parseFixSeriesOutcome(value),
       getFixSeriesOutcomeLabel: (outcome, teams): string => this.getFixSeriesOutcomeLabel(outcome, teams),
       getFixSeriesOutcomeOptions: (teams, selectedOutcome): APISelectMenuOption[] =>
