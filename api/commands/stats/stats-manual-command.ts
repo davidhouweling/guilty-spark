@@ -31,10 +31,7 @@ import type { NeatQueueConfigRow } from "../../services/database/types/neat_queu
 import type { SeriesOverviewEmbedOutput } from "../../embeds/stats/series-overview-embed";
 import type { MatchHistoryEntry } from "../../services/halo/types";
 import type { ManualSeriesTeamMappings } from "../../services/halo/manual-series-team-mapping";
-import {
-  mapManualSeriesToStableTeams,
-  resolveManualSeriesTeamMappings,
-} from "../../services/halo/manual-series-team-mapping";
+import { resolveManualSeriesTeamMappings } from "../../services/halo/manual-series-team-mapping";
 import { SeriesOverviewEmbed } from "../../embeds/stats/series-overview-embed";
 import type { GuildConfigRow } from "../../services/database/types/guild_config";
 import { toMissingPermissionsError } from "../../base/missing-permissions-error";
@@ -1295,8 +1292,10 @@ export class StatsManualHandler {
         winnerTeamIndex: this.getManualWinnerTeamId(series, metadata.selectedSeriesOutcome),
         seriesTeamIdByXuid: mappings.playerToSeriesTeamId,
         seriesScore:
-          this.getManualSeriesScoreOverride(metadata, locale, false) ??
-          this.services.haloService.getSeriesScore(mapManualSeriesToStableTeams(series, mappings), locale),
+          getVerifiedManualScore(
+            this.getManualSeriesScoreOverride(metadata, locale, false),
+            Preconditions.checkExists(metadata.teams, "Expected manual series teams").map((team) => team.name),
+          ) ?? this.services.haloService.getSeriesScore(series, locale),
         locale,
       });
     } catch (error) {

@@ -686,7 +686,7 @@ export class LeaderboardService {
     series: MatchStats[];
     winnerTeamIndex: number;
     seriesTeamIdByXuid?: ReadonlyMap<string, number> | undefined;
-    seriesScore?: string | undefined;
+    seriesScore?: string | null | undefined;
     locale: string;
   }): Promise<void> {
     await this.persistSeriesData({
@@ -721,7 +721,7 @@ export class LeaderboardService {
     neatQueueConfig: NeatQueueConfigRow;
     series: MatchStats[];
     seriesTeamIdByXuid?: ReadonlyMap<string, number> | undefined;
-    seriesScore?: string | undefined;
+    seriesScore?: string | null | undefined;
     locale: string;
     allowTie?: boolean;
   }): Promise<void> {
@@ -779,7 +779,7 @@ export class LeaderboardService {
         StartedAt: startedAt,
         CompletedAt: completedAt,
         WinnerTeamIndex: request.winning_team_index,
-        SeriesScore: seriesScore ?? this.haloService.getSeriesScore(sortedSeries, locale),
+        SeriesScore: seriesScore === undefined ? this.haloService.getSeriesScore(sortedSeries, locale) : seriesScore,
         Source: "neatqueue",
         CreatedAt: nowEpoch,
         UpdatedAt: nowEpoch,

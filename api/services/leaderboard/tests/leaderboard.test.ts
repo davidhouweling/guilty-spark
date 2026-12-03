@@ -1087,6 +1087,42 @@ describe("LeaderboardService", () => {
     expect(payload.series.SeriesScore).toBe("3:1");
   });
 
+  it("persists an explicit unavailable score alongside game and player statistics", async () => {
+    const databaseService = aFakeDatabaseServiceWith();
+    const haloService = aFakeHaloServiceWith({ databaseService });
+    const service = new LeaderboardService({ databaseService, haloService, logService: aFakeLogServiceWith() });
+    const upsertSpy = vi.spyOn(databaseService, "upsertLeaderboardSeriesDataBatch");
+    const match = Preconditions.checkExists(getMatchStats("d81554d7-ddfe-44da-a6cb-000000000ctf"));
+
+    await service.persistReconciledSeriesData({
+      guildId: "guild-1",
+      channelId: "channel-1",
+      queueNumber: 42,
+      neatQueueConfig: aFakeNeatQueueConfigRow(),
+      series: [match],
+      winnerTeamIndex: 0,
+      seriesScore: null,
+      locale: "en-US",
+    });
+
+    const [payload] = Preconditions.checkExists(upsertSpy.mock.calls[0]);
+    expect(payload.series.SeriesScore).toBeNull();
+    expect(payload.games).toHaveLength(1);
+    expect(payload.gamePlayers.length).toBeGreaterThan(0);
+    expect(payload.seriesPlayers.length).toBeGreaterThan(0);
+
+    await service.persistReconciledSeriesData({
+      guildId: "guild-1",
+      channelId: "channel-1",
+      queueNumber: 43,
+      neatQueueConfig: aFakeNeatQueueConfigRow(),
+      series: [match],
+      winnerTeamIndex: 0,
+      locale: "en-US",
+    });
+    expect(Preconditions.checkExists(upsertSpy.mock.calls[1])[0].series.SeriesScore).toBe("1:0");
+  });
+
   it("persists average damage per life using total lives", async () => {
     const databaseService = aFakeDatabaseServiceWith();
     const haloService = aFakeHaloServiceWith({ databaseService });

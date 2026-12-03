@@ -20,7 +20,6 @@ import { computeSeriesTeamWins } from "@guilty-spark/shared/halo/series-score";
 import type { MatchTeamRoster } from "@guilty-spark/shared/halo/series-team-identity";
 import {
   buildPresentAtBeginningTeamRosters,
-  resolveMatchTeamIdToSeriesTeamId,
   resolveSeriesTeamMapping,
 } from "@guilty-spark/shared/halo/series-team-identity";
 import { Preconditions } from "@guilty-spark/shared/base/preconditions";
@@ -37,6 +36,7 @@ import { EndUserError, EndUserErrorType } from "../../base/end-user-error";
 import { MapsFormatType, MapsPlaylistType } from "../database/types/guild_config";
 import type { XboxService } from "../xbox/xbox";
 import { resolveMatchDerivedSeriesTeams } from "./match-derived-series-team-mapping";
+import { resolveMatchDerivedSeriesScore } from "./match-derived-series-score";
 import type { IPlayerMatchesRateLimiter } from "./player-matches-rate-limiter";
 import { skillRankCombined } from "./skill-helpers";
 import type {
@@ -293,13 +293,23 @@ export class HaloService {
     return orderedTeams.length === 2 && orderedTeams.every((team) => team != null) ? orderedTeams : match.Teams;
   }
 
-  getSeriesScore(matches: MatchStats[], locale: string, includeEmojis = false): string {
+  getSeriesScore(matches: MatchStats[], locale: string, includeEmojis = false): string | null {
+    if (matches.some((match) => match.Teams.length === 2)) {
+      const result = resolveMatchDerivedSeriesScore(matches);
+      if (result.status === "unavailable") {
+        return null;
+      }
+      const [first, second] = result.teams;
+      const score = `${first.wins.toLocaleString(locale)}:${second.wins.toLocaleString(locale)}`;
+      return includeEmojis && first.seriesTeamId === 0 && second.seriesTeamId === 1 ? `🦅 ${score} 🐍` : score;
+    }
+
     const entries: SeriesScoreEntry[] = matches.map((match) => ({
       startTime: match.MatchInfo.StartTime,
       mapAssetId: match.MatchInfo.MapVariant.AssetId,
       mapVersionId: match.MatchInfo.MapVariant.VersionId,
       gameVariantCategory: match.MatchInfo.GameVariantCategory,
-      teamOutcomes: this.getCanonicalTeams(matches, match).map((team) => team.Outcome),
+      teamOutcomes: match.Teams.map((team) => team.Outcome),
     }));
     const wins = computeSeriesTeamWins(entries);
     const score = wins.map((value) => value.toLocaleString(locale)).join(":") || (includeEmojis ? "🦅 0:0 🐍" : "0:0");
@@ -309,35 +319,6 @@ export class HaloService {
     }
 
     return wins.length === 2 ? `🦅 ${score} 🐍` : score;
-  }
-
-  // Reorders a match's teams so array position tracks the series' first match's roster
-  // (seriesTeamId), not the match's own raw TeamId, so a team swapping sides mid-series doesn't
-  // get attributed to (or displayed under) the wrong side. Falls back to the match's own raw
-  // order when canonicalization isn't possible (e.g. a single non-2-team match).
-  private getCanonicalTeams(matches: MatchStats[], match: MatchStats): MatchStats["Teams"] {
-    const [anchorMatch] = matches;
-    if (anchorMatch == null || match.Teams.length !== 2) {
-      return match.Teams;
-    }
-
-    const anchorRosters = buildPresentAtBeginningTeamRosters(anchorMatch);
-    const matchTeamIdToSeriesTeamId = resolveMatchTeamIdToSeriesTeamId(anchorRosters, match);
-    if (anchorRosters == null || matchTeamIdToSeriesTeamId == null) {
-      return match.Teams;
-    }
-
-    const teamsByTeamId = new Map(match.Teams.map((team) => [team.TeamId, team]));
-    const seriesTeamIdToMatchTeamId = new Map(
-      Array.from(matchTeamIdToSeriesTeamId.entries(), ([matchTeamId, seriesTeamId]) => [seriesTeamId, matchTeamId]),
-    );
-
-    const orderedTeams = anchorRosters.map((roster) => {
-      const matchTeamId = seriesTeamIdToMatchTeamId.get(roster.matchTeamId);
-      return matchTeamId == null ? undefined : teamsByTeamId.get(matchTeamId);
-    });
-
-    return orderedTeams.every((team): team is MatchStats["Teams"][number] => team != null) ? orderedTeams : match.Teams;
   }
 
   async getPlayerXuidsToGametags(
