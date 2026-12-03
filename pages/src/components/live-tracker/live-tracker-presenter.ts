@@ -393,12 +393,6 @@ export class LiveTrackerPresenter {
       detailModel,
       snapshot.seriesDetail,
     );
-    const hasCurrentDetail =
-      detailModel?.matchSummaries.length === state?.matches.length &&
-      detailModel?.matchSummaries.every((summary, index) => summary.matchId === state?.matches[index]?.matchId);
-    if (hasCurrentDetail !== true) {
-      detailModel = null;
-    }
     const substitutions = state?.type === "neatqueue" ? state.substitutions : [];
     const renderedMatchIds = new Set(detailModel?.matchDetails.map((match) => match.matchId));
     const sortedSubstitutions = [...substitutions].sort((a, b) => a.timestamp.localeCompare(b.timestamp));

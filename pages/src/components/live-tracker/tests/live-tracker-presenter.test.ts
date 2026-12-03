@@ -745,8 +745,10 @@ describe("LiveTrackerPresenter live detail integration", () => {
     expect(store.getSnapshot().seriesDetailStatus).toBe(ComponentLoaderStatus.LOADING);
     expect(store.getSnapshot().seriesDetail).toEqual(retainedDetail);
     const pendingModel = presentSnapshot(store.getSnapshot());
-    expect(pendingModel).toMatchObject({ seriesDetail: null, detailViewModel: null });
+    expect(pendingModel.seriesDetail).toEqual(retainedDetail);
+    expect(pendingModel.detailViewModel).not.toBeNull();
     expect(pendingModel.state?.seriesScore).toBe("Unavailable");
+    expect(pendingModel.state?.matches.map((match) => match.gameScore)).toEqual(["Unavailable", "Unavailable"]);
     expect(presentSnapshot(store.getSnapshot()).matchSubstitutions.trailing).toHaveLength(1);
     Preconditions.checkExists(rejectRefresh)(new Error("append refresh failed"));
     await vi.runAllTimersAsync();
@@ -913,7 +915,7 @@ describe("LiveTrackerPresenter live detail integration", () => {
     presenter.dispose();
   });
 
-  it.each([false, true])("shows Retry and excludes stale prior details (prior: %s)", async (hasPrior) => {
+  it.each([false, true])("retains details after failure (prior: %s)", async (hasPrior) => {
     const store = new MockLiveTrackerStore();
     const connection = new MockLiveTrackerConnection();
     const liveTrackerService = new MockLiveTrackerService();
@@ -953,7 +955,10 @@ describe("LiveTrackerPresenter live detail integration", () => {
     expect(store.getSnapshot().seriesDetailStatus).toBe(ComponentLoaderStatus.ERROR);
     expect(store.getSnapshot().seriesDetailError).toBeTruthy();
     expect(store.getSnapshot().seriesDetail).toEqual(prior ?? partial);
-    expect(presentSnapshot(store.getSnapshot()).allMatchStats.some((match) => match.data != null)).toBe(!hasPrior);
+    const failedModel = presentSnapshot(store.getSnapshot());
+    expect(failedModel.allMatchStats.some((match) => match.data != null)).toBe(true);
+    expect(failedModel.state?.seriesScore).toBe("Unavailable");
+    expect(failedModel.state?.matches.every((match) => match.gameScore === "Unavailable")).toBe(true);
     presenter.retrySeriesDetails();
     await vi.runAllTimersAsync();
     expect(detailSpy).toHaveBeenCalledTimes(2);

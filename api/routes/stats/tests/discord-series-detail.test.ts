@@ -161,7 +161,7 @@ describe("/api/stats/discord/:guildId/:queueNumber/detail", () => {
     expect(cachedResponse.headers.get("Cache-Control")).toBe("no-store");
   });
 
-  it("does not let a query opt a normal substituted series into manual mapping", async () => {
+  it("derives normal substituted series identically regardless of a manual mapping query", async () => {
     getSeriesStatsLookupSpy.mockResolvedValue({
       status: "lookup-resolved",
       guildId: GUILD_ID,
@@ -171,8 +171,14 @@ describe("/api/stats/discord/:guildId/:queueNumber/detail", () => {
     getMatchDetailsSpy.mockImplementation(async ([id]) =>
       Promise.resolve([aFakeSeriesDetailMatchWith(id === "match-0" ? 0 : 1, id !== "match-0", id !== "match-0")]),
     );
-    const series = await seriesDetailContract.fromResponse(await request(undefined, "?isManualSeries=true"));
-    expect(series.aggregation).toEqual({ status: "unavailable", reason: "ambiguous-team-mapping" });
+    const series = await seriesDetailContract.fromResponse(await request());
+    const withQuery = await seriesDetailContract.fromResponse(await request(undefined, "?isManualSeries=true"));
+    expect(withQuery).toEqual(series);
+    expect(series.aggregation).toMatchObject({ status: "resolved", gamesPlayed: 2 });
+    expect(detailAt(series, 1).teams.map((team) => [team.matchTeamId, team.seriesTeamId])).toEqual([
+      [7, 3],
+      [3, 7],
+    ]);
   });
 
   it.each([
