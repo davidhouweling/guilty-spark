@@ -413,7 +413,7 @@ describe("LiveTrackerPresenter live detail integration", () => {
     vi.useRealTimers();
   });
 
-  it.each([null, "", "  "])("uses generic scores when configured labels are unavailable", (label) => {
+  it.each([null, "", "  "])("keeps web scores numeric when configured labels are unavailable: %j", (label) => {
     const summary = Preconditions.checkExists(sampleLiveTrackerStateMessage.data.matchSummaries[0]);
     const detail = aFakeMatchDetailWith({
       matchId: summary.matchId,
@@ -444,8 +444,8 @@ describe("LiveTrackerPresenter live detail integration", () => {
         },
       }),
     });
-    expect(model.state?.seriesScore).toBe("Team 1 2: Team 2 0");
-    expect(model.state?.matches[0]?.gameScore).toBe("Team 1 50: Team 2 40");
+    expect(model.state?.seriesScore).toBe("2:0");
+    expect(model.state?.matches[0]?.gameScore).toBe("50:40");
   });
 
   it("loads condensed detail with the configured live display context and no credential hint", async (): Promise<void> => {
@@ -737,7 +737,7 @@ describe("LiveTrackerPresenter live detail integration", () => {
       data: { ...message.data, matchSummaries: [summary] },
     });
     await vi.runAllTimersAsync();
-    expect(presentSnapshot(store.getSnapshot()).state?.seriesScore).toBe("Team 1 1: Team 2 0");
+    expect(presentSnapshot(store.getSnapshot()).state?.seriesScore).toBe("1:0");
     connection.emitMessage({
       ...message,
       data: { ...message.data, seriesScore: "2:0", matchSummaries: [summary, laterSummary] },
