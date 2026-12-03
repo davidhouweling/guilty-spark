@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { MatchOutcome } from "halo-infinite-api";
 import type { MatchStats } from "halo-infinite-api";
 import { ButtonStyle, ComponentType } from "discord-api-types/v10";
 import type { TeamMapping } from "@guilty-spark/shared/live-tracker/series-types";
@@ -9,7 +10,7 @@ import type { DiscordService } from "../../../services/discord/discord";
 import type { HaloService } from "../../../services/halo/halo";
 import { aFakeDiscordServiceWith } from "../../../services/discord/fakes/discord.fake";
 import { aFakeHaloServiceWith } from "../../../services/halo/fakes/halo.fake";
-import { getMatchStats } from "../../../services/halo/fakes/data";
+import { getMatchStats, aMatchWithSwappableRosters } from "../../../services/halo/fakes/data";
 
 describe("SeriesOverviewEmbed", () => {
   let discordService: DiscordService;
@@ -107,13 +108,106 @@ describe("SeriesOverviewEmbed", () => {
         locale: "en-US",
         queue: 1,
         series: [sampleMatchStats],
-        finalTeams: [],
+        finalTeams: [
+          { name: "Eagle", playerIds: [] },
+          { name: "Cobra", playerIds: [] },
+        ],
         substitutions: [],
         hideTeamsDescription: false,
         seriesScore: "🦅 3:1 🐍",
       });
 
       expect(output.embeds[0]?.title).toBe("Series stats for queue #1 (🦅 3:1 🐍)");
+    });
+
+    it("omits an ambiguous total without removing game scores", async () => {
+      const makeMatch = (matchId: string, startTime: string, left: string[], right: string[]): MatchStats =>
+        aMatchWithSwappableRosters({
+          matchId,
+          startTime,
+          mapAssetId: matchId,
+          team0PlayerIds: left,
+          team1PlayerIds: right,
+          team0Outcome: MatchOutcome.Win,
+          team1Outcome: MatchOutcome.Loss,
+        });
+      const series = [
+        makeMatch("first", "2026-10-03T10:00:00Z", ["1", "2"], ["3", "4"]),
+        makeMatch("second", "2026-10-03T10:15:00Z", ["1", "3"], ["2", "4"]),
+      ];
+      const output = await seriesOverviewEmbed.getEmbed({
+        guildId: "guild123",
+        channelId: "channel123",
+        locale: "en-US",
+        queue: 1,
+        series,
+        finalTeams: [],
+        substitutions: [],
+        hideTeamsDescription: false,
+      });
+      expect(output.embeds[0]?.title).toBe("Series stats for queue #1");
+      expect(output.embeds[0]?.fields?.find((field) => field.name === "Score")?.value).toContain("3-1");
+    });
+
+    it("does not apply an override to unverified team labels", async () => {
+      const output = await seriesOverviewEmbed.getEmbed({
+        guildId: "guild123",
+        channelId: "channel123",
+        locale: "en-US",
+        queue: 1,
+        series: [sampleMatchStats],
+        finalTeams: [
+          { name: "Hades", playerIds: [] },
+          { name: "Valkyrie", playerIds: [] },
+        ],
+        substitutions: [],
+        hideTeamsDescription: false,
+        seriesScore: "🦅 9:8 🐍",
+      });
+      expect(output.embeds[0]?.title).not.toContain("9:8");
+    });
+
+    it("uses the match-derived score in the title without an override", async () => {
+      const match = aMatchWithSwappableRosters({
+        matchId: "first",
+        startTime: "2026-10-03T10:00:00Z",
+        mapAssetId: "map",
+        team0PlayerIds: ["1"],
+        team1PlayerIds: ["2"],
+        team0Outcome: MatchOutcome.Win,
+        team1Outcome: MatchOutcome.Loss,
+      });
+      const output = await seriesOverviewEmbed.getEmbed({
+        guildId: "guild123",
+        channelId: "channel123",
+        locale: "en-US",
+        queue: 1,
+        series: [match],
+        finalTeams: [],
+        substitutions: [],
+        hideTeamsDescription: false,
+      });
+      expect(output.embeds[0]?.title).toBe("Series stats for queue #1 (1:0)");
+      const swapped = aMatchWithSwappableRosters({
+        matchId: "second",
+        startTime: "2026-10-03T10:15:00Z",
+        mapAssetId: "other",
+        team0PlayerIds: ["2"],
+        team1PlayerIds: ["1", "3"],
+        team0Outcome: MatchOutcome.Loss,
+        team1Outcome: MatchOutcome.Win,
+      });
+      const updated = await seriesOverviewEmbed.getEmbed({
+        guildId: "guild123",
+        channelId: "channel123",
+        locale: "en-US",
+        queue: 1,
+        series: [match, swapped],
+        finalTeams: [],
+        substitutions: [],
+        hideTeamsDescription: false,
+      });
+      expect(updated.embeds[0]?.title).toBe("Series stats for queue #1 (2:0)");
     });
 
     it("omits the embed title link when no message id is provided", async () => {

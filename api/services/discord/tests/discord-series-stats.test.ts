@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { Locale } from "discord-api-types/v10";
 import { Preconditions } from "@guilty-spark/shared/base/preconditions";
 import { MatchOutcome } from "halo-infinite-api";
+import { mapMatchDetail } from "../../halo/match-detail";
+import { mapSeriesDetail } from "../../halo/series-detail";
 import { aFakeEnvWith } from "../../../base/fakes/env.fake";
 import {
   buildDiscordSeriesRenderDataFromMatches,
@@ -14,6 +16,23 @@ import { aFakeHaloServiceWith } from "../../halo/fakes/halo.fake";
 import { aFakeLogServiceWith } from "../../log/fakes/log.fake";
 import { getMatchStats, aMatchWithSwappableRosters } from "../../halo/fakes/data";
 import { guild } from "../fakes/data";
+import { getDiscordSeriesScore } from "../discord-series-score";
+
+describe("getDiscordSeriesScore()", () => {
+  it("preserves empty and non-two-team legacy scores without guessing for mixed inputs", () => {
+    const haloService = aFakeHaloServiceWith();
+    const match = Preconditions.checkExists(getMatchStats("d81554d7-ddfe-44da-a6cb-000000000ctf"));
+    const multiTeamMatch = {
+      ...match,
+      Teams: [...match.Teams, { ...Preconditions.checkExists(match.Teams[0]), TeamId: 2 }],
+    };
+    expect(getDiscordSeriesScore([], haloService, "en-US", true)).toBe(haloService.getSeriesScore([], "en-US", true));
+    expect(getDiscordSeriesScore([multiTeamMatch], haloService, "en-US")).toBe(
+      haloService.getSeriesScore([multiTeamMatch], "en-US"),
+    );
+    expect(getDiscordSeriesScore([match, multiTeamMatch], haloService, "en-US")).toBeNull();
+  });
+});
 
 describe("extractTeamsFromSeriesOverviewEmbed()", () => {
   it("parses team mentions and preserves unlinked gamertags", () => {
@@ -41,7 +60,6 @@ describe("buildDiscordSeriesRenderDataFromMatches()", () => {
 
     const haloService = aFakeHaloServiceWith();
     const getMatchScoreSpy = vi.spyOn(haloService, "getMatchScore");
-    const getSeriesScoreSpy = vi.spyOn(haloService, "getSeriesScore");
 
     const match = Preconditions.checkExists(getMatchStats("d81554d7-ddfe-44da-a6cb-000000000ctf"));
 
@@ -55,7 +73,104 @@ describe("buildDiscordSeriesRenderDataFromMatches()", () => {
     });
 
     expect(getMatchScoreSpy).toHaveBeenCalledWith(match, Locale.German, [match]);
-    expect(getSeriesScoreSpy).toHaveBeenCalledWith([match], Locale.German);
+  });
+
+  it("matches archived totals across a side swap and replacement", async () => {
+    const first = aMatchWithSwappableRosters({
+      matchId: "first",
+      startTime: "2026-10-03T10:00:00Z",
+      mapAssetId: "map-1",
+      team0PlayerIds: ["1", "2"],
+      team1PlayerIds: ["3", "4"],
+      team0Outcome: MatchOutcome.Win,
+      team1Outcome: MatchOutcome.Loss,
+    });
+    const second = aMatchWithSwappableRosters({
+      matchId: "second",
+      startTime: "2026-10-03T10:15:00Z",
+      mapAssetId: "map-2",
+      team0PlayerIds: ["3", "4"],
+      team1PlayerIds: ["1", "5"],
+      team0Outcome: MatchOutcome.Loss,
+      team1Outcome: MatchOutcome.Win,
+    });
+    const matches = [first, second].map((match) => ({
+      ...match,
+      MatchInfo: { ...match.MatchInfo, EndTime: "2026-10-03T11:00:00Z" },
+    }));
+    const haloService = aFakeHaloServiceWith();
+    vi.spyOn(haloService, "getPlayerXuidsToGametags").mockResolvedValue(
+      new Map([
+        ["1", "One"],
+        ["3", "Three"],
+        ["4", "Four"],
+        ["5", "Five"],
+      ]),
+    );
+    const renderData = await buildDiscordSeriesRenderDataFromMatches({
+      discordService: aFakeDiscordServiceWith(),
+      logService: aFakeLogServiceWith(),
+      haloService,
+      guildId: "guild",
+      queueNumber: 1,
+      matches,
+      locale: "en-US",
+    });
+    const detail = mapSeriesDetail(
+      "series",
+      matches.map((match) => match.MatchId),
+      matches.map((match) => ({
+        status: "resolved",
+        matchId: match.MatchId,
+        detail: mapMatchDetail(match, { mapName: null, modeName: null, mapThumbnailUrl: null }),
+      })),
+      matches,
+    );
+    expect(detail.aggregation.status).toBe("resolved");
+    if (detail.aggregation.status !== "resolved") {
+      throw new Error("Expected resolved archive aggregation");
+    }
+    expect(renderData.seriesScore).toBe(detail.aggregation.teams.map((team) => team.gamesWon).join(":"));
+    expect(renderData.seriesScore).toBe("2:0");
+    expect(renderData.teams.map((team) => team.name)).toEqual(["Eagle", "Cobra"]);
+    expect(renderData.teams.map((team) => team.players)).toEqual([
+      ["One", "Five"],
+      ["Three", "Four"],
+    ]);
+  });
+
+  it("omits an ambiguous total while retaining per-game scores", async () => {
+    const matches = [
+      aMatchWithSwappableRosters({
+        matchId: "first",
+        startTime: "2026-10-03T10:00:00Z",
+        mapAssetId: "map-1",
+        team0PlayerIds: ["1", "2"],
+        team1PlayerIds: ["3", "4"],
+        team0Outcome: MatchOutcome.Win,
+        team1Outcome: MatchOutcome.Loss,
+      }),
+      aMatchWithSwappableRosters({
+        matchId: "balanced",
+        startTime: "2026-10-03T10:15:00Z",
+        mapAssetId: "map-2",
+        team0PlayerIds: ["1", "3"],
+        team1PlayerIds: ["2", "4"],
+        team0Outcome: MatchOutcome.Win,
+        team1Outcome: MatchOutcome.Loss,
+      }),
+    ];
+    const renderData = await buildDiscordSeriesRenderDataFromMatches({
+      discordService: aFakeDiscordServiceWith(),
+      logService: aFakeLogServiceWith(),
+      haloService: aFakeHaloServiceWith(),
+      guildId: "guild",
+      queueNumber: 1,
+      matches,
+      locale: "en-US",
+    });
+    expect(renderData.seriesScore).toBeNull();
+    expect(renderData.matches.map((match) => match.gameScore)).toEqual(["3:0", "3:0"]);
   });
 
   it("maps manual substitute scores and series outcomes on a cache rebuild", async () => {
@@ -70,6 +185,7 @@ describe("buildDiscordSeriesRenderDataFromMatches()", () => {
       team0Outcome: MatchOutcome.Win.valueOf(),
       team1Outcome: MatchOutcome.Loss.valueOf(),
     });
+
     const substituteMatch = aMatchWithSwappableRosters({
       matchId: "manual-substitute",
       startTime: "2026-10-03T10:15:00Z",
@@ -119,6 +235,56 @@ describe("buildDiscordSeriesRenderDataFromMatches()", () => {
     expect(renderData.matches[1]?.rawMatch).toMatchObject({ Teams: [{ TeamId: 2 }, { TeamId: 3 }] });
     expect(renderData.matches[1]?.seriesMatch).toMatchObject({ Teams: [{ TeamId: 2 }, { TeamId: 3 }] });
     expect(renderData.matches[1]?.rawMatch).not.toEqual(renderData.matches[1]?.seriesMatch);
+  });
+
+  it("preserves a manually entered override only for its Eagle and Cobra labels", async () => {
+    const match = aMatchWithSwappableRosters({
+      matchId: "manual",
+      startTime: "2026-10-03T10:00:00Z",
+      mapAssetId: "map",
+      team0PlayerIds: ["1"],
+      team1PlayerIds: ["2"],
+      team0Outcome: MatchOutcome.Win,
+      team1Outcome: MatchOutcome.Loss,
+    });
+    const args = {
+      discordService: aFakeDiscordServiceWith(),
+      logService: aFakeLogServiceWith(),
+      haloService: aFakeHaloServiceWith(),
+      guildId: "guild",
+      queueNumber: 1,
+      locale: "en-US",
+      isManualSeries: true,
+      seriesScore: "3:1",
+    };
+    const swapped = aMatchWithSwappableRosters({
+      matchId: "swapped",
+      startTime: "2026-10-03T10:15:00Z",
+      mapAssetId: "map-2",
+      team0PlayerIds: ["2"],
+      team1PlayerIds: ["1"],
+      team0Outcome: MatchOutcome.Loss,
+      team1Outcome: MatchOutcome.Win,
+    });
+    const result = await buildDiscordSeriesRenderDataFromMatches({ ...args, matches: [match, swapped] });
+    expect(result.seriesScore).toBe("3:1");
+    expect(result.teams.map((team) => team.name)).toEqual(["Eagle", "Cobra"]);
+    expect(result.matches[1]?.seriesMatch).toMatchObject({
+      Players: [
+        { PlayerId: "2", LastTeamId: 1 },
+        { PlayerId: "1", LastTeamId: 0 },
+      ],
+    });
+    const otherTeams = {
+      ...match,
+      Teams: match.Teams.map((team) => ({ ...team, TeamId: team.TeamId + 2 })),
+      Players: match.Players.map((player) => ({
+        ...player,
+        LastTeamId: player.LastTeamId + 2,
+        PlayerTeamStats: player.PlayerTeamStats.map((stats) => ({ ...stats, TeamId: stats.TeamId + 2 })),
+      })),
+    };
+    expect((await buildDiscordSeriesRenderDataFromMatches({ ...args, matches: [otherTeams] })).seriesScore).toBe("1:0");
   });
 });
 

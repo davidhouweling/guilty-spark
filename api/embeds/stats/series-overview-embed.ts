@@ -7,6 +7,7 @@ import { Preconditions } from "@guilty-spark/shared/base/preconditions";
 import { getReadableDuration } from "@guilty-spark/shared/halo/duration";
 import type { DiscordService } from "../../services/discord/discord";
 import type { HaloService } from "../../services/halo/halo";
+import { getDiscordSeriesScore, getVerifiedManualScore } from "../../services/discord/discord-series-score";
 import { EmbedColors } from "../colors";
 
 interface SeriesOverviewEmbedOpts {
@@ -163,7 +164,12 @@ export class SeriesOverviewEmbed {
       };
 
       if (isFirstEmbed) {
-        embed.title = `Series stats for queue #${queue.toString()} (${seriesScore ?? this.haloService.getSeriesScore(series, locale, true)})`;
+        const score =
+          getVerifiedManualScore(
+            seriesScore,
+            finalTeams.map((team) => team.name),
+          ) ?? getDiscordSeriesScore(series, this.haloService, locale);
+        embed.title = `Series stats for queue #${queue.toString()}${score == null ? "" : ` (${score})`}`;
         embed.description = `${!hideTeamsDescription ? `${teamsDescription}\n\n` : ""}-# Start time: ${startTime} | End time: ${endTime}`;
         if (sourceUrl != null) {
           embed.url = sourceUrl;
