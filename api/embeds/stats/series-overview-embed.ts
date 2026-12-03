@@ -168,7 +168,7 @@ export class SeriesOverviewEmbed {
           getVerifiedManualScore(
             seriesScore,
             finalTeams.map((team) => team.name),
-          ) ?? getDiscordSeriesScore(series, this.haloService, locale);
+          ) ?? getDiscordSeriesScore(series, this.haloService, locale, true);
         embed.title = `Series stats for queue #${queue.toString()}${score == null ? "" : ` (${score})`}`;
         embed.description = `${!hideTeamsDescription ? `${teamsDescription}\n\n` : ""}-# Start time: ${startTime} | End time: ${endTime}`;
         if (sourceUrl != null) {

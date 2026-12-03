@@ -167,7 +167,7 @@ describe("SeriesOverviewEmbed", () => {
       expect(output.embeds[0]?.title).not.toContain("9:8");
     });
 
-    it("uses the match-derived score in the title without an override", async () => {
+    it("retains team emojis with the match-derived score across side swaps and substitutions", async () => {
       const match = aMatchWithSwappableRosters({
         matchId: "first",
         startTime: "2026-10-03T10:00:00Z",
@@ -187,7 +187,7 @@ describe("SeriesOverviewEmbed", () => {
         substitutions: [],
         hideTeamsDescription: false,
       });
-      expect(output.embeds[0]?.title).toBe("Series stats for queue #1 (1:0)");
+      expect(output.embeds[0]?.title).toBe("Series stats for queue #1 (🦅 1:0 🐍)");
       const swapped = aMatchWithSwappableRosters({
         matchId: "second",
         startTime: "2026-10-03T10:15:00Z",
@@ -207,7 +207,7 @@ describe("SeriesOverviewEmbed", () => {
         substitutions: [],
         hideTeamsDescription: false,
       });
-      expect(updated.embeds[0]?.title).toBe("Series stats for queue #1 (2:0)");
+      expect(updated.embeds[0]?.title).toBe("Series stats for queue #1 (🦅 2:0 🐍)");
     });
 
     it("omits the embed title link when no message id is provided", async () => {
