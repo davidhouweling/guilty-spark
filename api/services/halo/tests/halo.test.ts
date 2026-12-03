@@ -1,7 +1,7 @@
 import { beforeEach, afterEach, describe, it, expect, vi } from "vitest";
 import type { MockedFunction, MockInstance } from "vitest";
 import type { MockProxy } from "vitest-mock-extended";
-import { AssetKind, MatchOutcome, RequestError, MatchType } from "halo-infinite-api";
+import { AssetKind, GameVariantCategory, MatchOutcome, RequestError, MatchType } from "halo-infinite-api";
 import type {
   PlaylistCsr,
   HaloInfiniteClient,
@@ -10,7 +10,6 @@ import type {
   Asset,
   MatchStats,
   UgcGameVariantAsset,
-  GameVariantCategory,
 } from "halo-infinite-api";
 import { sub } from "date-fns";
 import { Preconditions } from "@guilty-spark/shared/base/preconditions";
@@ -25,6 +24,7 @@ import type { DatabaseService } from "../../database/database";
 import { aFakeDatabaseServiceWith, aFakeDiscordAssociationsRow } from "../../database/fakes/database.fake";
 import {
   getMatchStats,
+  aMatchWithRosterScores,
   getPlayerMatches,
   getNeatQueueSeriesData,
   aFakeServiceRecordWith,
@@ -1971,95 +1971,126 @@ describe("Halo service", () => {
       expect(result).toEqual(score);
     });
 
-    it("keeps a roster's score under the same column across games even when it swaps sides", () => {
-      const baseMatch = Preconditions.checkExists(getMatchStats("d81554d7-ddfe-44da-a6cb-000000000ctf"));
-      const basePlayer = Preconditions.checkExists(baseMatch.Players[0]);
-
-      function aMatchWithRosterScores(overrides: {
-        matchId: string;
-        startTime: string;
-        mapAssetId: string;
-        team0PlayerIds: string[];
-        team1PlayerIds: string[];
-        team0Score: number;
-        team1Score: number;
-      }): MatchStats {
-        const makePlayer = (playerId: string, teamId: number): MatchStats["Players"][0] => ({
-          ...basePlayer,
-          PlayerId: playerId,
-          LastTeamId: teamId,
-          PlayerTeamStats: [{ TeamId: teamId, Stats: Preconditions.checkExists(basePlayer.PlayerTeamStats[0]).Stats }],
-        });
-
-        return {
-          ...baseMatch,
-          MatchId: overrides.matchId,
-          MatchInfo: {
-            ...baseMatch.MatchInfo,
-            StartTime: overrides.startTime,
-            MapVariant: { ...baseMatch.MatchInfo.MapVariant, AssetId: overrides.mapAssetId },
-          },
-          Players: [
-            ...overrides.team0PlayerIds.map((playerId) => makePlayer(playerId, 0)),
-            ...overrides.team1PlayerIds.map((playerId) => makePlayer(playerId, 1)),
-          ],
-          Teams: [
-            {
-              ...Preconditions.checkExists(baseMatch.Teams[0]),
-              TeamId: 0,
-              Stats: {
-                ...Preconditions.checkExists(baseMatch.Teams[0]).Stats,
-                CoreStats: {
-                  ...Preconditions.checkExists(baseMatch.Teams[0]).Stats.CoreStats,
-                  Score: overrides.team0Score,
-                },
-              },
-            },
-            {
-              ...Preconditions.checkExists(baseMatch.Teams[1]),
-              TeamId: 1,
-              Stats: {
-                ...Preconditions.checkExists(baseMatch.Teams[1]).Stats,
-                CoreStats: {
-                  ...Preconditions.checkExists(baseMatch.Teams[1]).Stats.CoreStats,
-                  Score: overrides.team1Score,
-                },
-              },
-            },
-          ],
-        };
-      }
-
-      const rosterAWinsAsTeam0 = aMatchWithRosterScores({
-        matchId: "series-swap-game-1",
+    it("orders shuffled games by inferred rosters through substitutions and a player trade", () => {
+      const anchor = aMatchWithRosterScores({
+        matchId: "series-score-game-1",
         startTime: "2024-11-26T10:00:00.000Z",
-        mapAssetId: "map-a",
-        team0PlayerIds: ["xuid(1)", "xuid(2)"],
-        team1PlayerIds: ["xuid(3)", "xuid(4)"],
+        team0PlayerIds: ["1", "2", "3", "4"],
+        team1PlayerIds: ["5", "6", "7", "8"],
         team0Score: 50,
         team1Score: 30,
       });
-      rosterAWinsAsTeam0.Players.reverse();
-      // Same two rosters, but roster A (xuid 1/2) is now on TeamId 1
-      const rosterALosesAsTeam1 = aMatchWithRosterScores({
-        matchId: "series-swap-game-2",
+      const swapped = aMatchWithRosterScores({
+        matchId: "series-score-game-2",
         startTime: "2024-11-26T11:00:00.000Z",
-        mapAssetId: "map-b",
-        team0PlayerIds: ["xuid(3)", "xuid(4)"],
-        team1PlayerIds: ["xuid(1)", "xuid(2)"],
+        team0PlayerIds: ["5", "6", "1", "9"],
+        team1PlayerIds: ["2", "3", "4", "7"],
         team0Score: 40,
         team1Score: 20,
       });
-      const seriesMatches = [rosterAWinsAsTeam0, rosterALosesAsTeam1];
 
-      // Roster A (anchored as the first column from game 1) should stay in the first column even
-      // though it plays as raw TeamId 1 in game 2 - a raw-order read would report "40:20" here.
-      expect(haloService.getMatchScore(rosterAWinsAsTeam0, "en-US", seriesMatches)).toEqual({
-        gameScore: "50:30",
-        gameSubScore: null,
+      for (const seriesMatches of [
+        [anchor, swapped],
+        [swapped, anchor],
+      ]) {
+        expect(haloService.getMatchScore(swapped, "en-US", seriesMatches)).toEqual({
+          gameScore: "20:40",
+          gameSubScore: null,
+        });
+      }
+    });
+
+    it("uses bridge matches for continuity and falls back to raw order when continuity is ambiguous", () => {
+      const first = aMatchWithRosterScores({
+        matchId: "turnover-game-1",
+        startTime: "2024-11-26T10:00:00.000Z",
+        team0PlayerIds: ["1", "2"],
+        team1PlayerIds: ["3", "4"],
+        team0Score: 10,
+        team1Score: 20,
       });
-      expect(haloService.getMatchScore(rosterALosesAsTeam1, "en-US", seriesMatches)).toEqual({
-        gameScore: "20:40",
+      const bridge = aMatchWithRosterScores({
+        matchId: "turnover-game-2",
+        startTime: "2024-11-26T10:30:00.000Z",
+        team0PlayerIds: ["1", "5"],
+        team1PlayerIds: ["3", "6"],
+        team0Score: 11,
+        team1Score: 21,
+      });
+      const laterBridge = aMatchWithRosterScores({
+        matchId: "turnover-game-3",
+        startTime: "2024-11-26T11:00:00.000Z",
+        team0PlayerIds: ["5", "7"],
+        team1PlayerIds: ["6", "8"],
+        team0Score: 12,
+        team1Score: 22,
+      });
+      const later = aMatchWithRosterScores({
+        matchId: "turnover-game-4",
+        startTime: "2024-11-26T11:30:00.000Z",
+        team0PlayerIds: ["8", "6"],
+        team1PlayerIds: ["7", "5"],
+        team0Score: 29,
+        team1Score: 17,
+      });
+
+      expect(haloService.getMatchScore(later, "en-US", [later, first, bridge, laterBridge]).gameScore).toBe("17:29");
+      expect(haloService.getMatchScore(later, "en-US", [first, later]).gameScore).toBe("29:17");
+      expect(haloService.getMatchScore(later, "en-US", [first, later, later]).gameScore).toBe("29:17");
+      expect(haloService.getMatchScore(later, "en-US", [first, bridge]).gameScore).toBe("29:17");
+      const invalid = {
+        ...later,
+        MatchId: "invalid-score-game",
+        MatchInfo: { ...later.MatchInfo, StartTime: "not-a-date" },
+      };
+      expect(haloService.getMatchScore(invalid, "en-US", [first, invalid]).gameScore).toBe("29:17");
+    });
+
+    it("orders Oddball rounds and points using the same stable team mapping", () => {
+      const anchor = aMatchWithRosterScores({
+        matchId: "oddball-game-1",
+        startTime: "2024-11-26T10:00:00.000Z",
+        team0PlayerIds: ["1", "2"],
+        team1PlayerIds: ["3", "4"],
+        team0Score: 198,
+        team1Score: 256,
+        team0RoundsWon: 1,
+        team1RoundsWon: 2,
+        gameVariantCategory: GameVariantCategory.MultiplayerOddball,
+      });
+      const swapped = aMatchWithRosterScores({
+        matchId: "oddball-game-2",
+        startTime: "2024-11-26T11:00:00.000Z",
+        team0PlayerIds: ["3", "4"],
+        team1PlayerIds: ["1", "2"],
+        team0Score: 144,
+        team1Score: 222,
+        team0RoundsWon: 3,
+        team1RoundsWon: 4,
+        gameVariantCategory: GameVariantCategory.MultiplayerOddball,
+      });
+
+      expect(haloService.getMatchScore(swapped, "en-US", [anchor, swapped])).toEqual({
+        gameScore: "4:3",
+        gameSubScore: "222:144",
+      });
+    });
+
+    it("preserves standalone raw order and non-two-team fallback", () => {
+      const match = aMatchWithRosterScores({
+        matchId: "standalone-score",
+        startTime: "2024-11-26T10:00:00.000Z",
+        team0PlayerIds: ["1", "2"],
+        team1PlayerIds: ["3", "4"],
+        team0Score: 35,
+        team1Score: 21,
+      });
+      match.Teams.reverse();
+
+      expect(haloService.getMatchScore(match, "en-US")).toEqual({ gameScore: "21:35", gameSubScore: null });
+      expect(haloService.getMatchScore(match, "en-US", [match])).toEqual({ gameScore: "21:35", gameSubScore: null });
+      expect(haloService.getMatchScore({ ...match, Teams: match.Teams.slice(0, 1) }, "en-US")).toEqual({
+        gameScore: "21",
         gameSubScore: null,
       });
     });

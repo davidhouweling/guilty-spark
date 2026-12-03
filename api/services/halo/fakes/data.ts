@@ -12,6 +12,7 @@ import type {
   MatchSkill,
   ServiceRecord,
 } from "halo-infinite-api";
+import { MatchOutcome } from "halo-infinite-api";
 import { Preconditions } from "@guilty-spark/shared/base/preconditions";
 import type { HaloService } from "../halo";
 import type { SeriesData, MatchHistoryEntry } from "../types";
@@ -327,6 +328,49 @@ export function aMatchWithSwappableRosters(overrides: {
       { ...Preconditions.checkExists(baseMatch.Teams[0]), TeamId: 0, Outcome: overrides.team0Outcome },
       { ...Preconditions.checkExists(baseMatch.Teams[1]), TeamId: 1, Outcome: overrides.team1Outcome },
     ],
+  };
+}
+
+export function aMatchWithRosterScores(overrides: {
+  matchId: string;
+  startTime: string;
+  team0PlayerIds: string[];
+  team1PlayerIds: string[];
+  team0Score: number;
+  team1Score: number;
+  team0RoundsWon?: number;
+  team1RoundsWon?: number;
+  gameVariantCategory?: MatchStats["MatchInfo"]["GameVariantCategory"];
+}): MatchStats {
+  const match = aMatchWithSwappableRosters({
+    matchId: overrides.matchId,
+    startTime: overrides.startTime,
+    mapAssetId: "score-ordering-test-map",
+    team0PlayerIds: overrides.team0PlayerIds,
+    team1PlayerIds: overrides.team1PlayerIds,
+    team0Outcome: MatchOutcome.Tie,
+    team1Outcome: MatchOutcome.Tie,
+  });
+  return {
+    ...match,
+    MatchInfo: {
+      ...match.MatchInfo,
+      GameVariantCategory: overrides.gameVariantCategory ?? match.MatchInfo.GameVariantCategory,
+    },
+    Teams: match.Teams.map((team) => ({
+      ...team,
+      Stats: {
+        ...team.Stats,
+        CoreStats: {
+          ...team.Stats.CoreStats,
+          Score: team.TeamId === 0 ? overrides.team0Score : overrides.team1Score,
+          RoundsWon:
+            team.TeamId === 0
+              ? (overrides.team0RoundsWon ?? team.Stats.CoreStats.RoundsWon)
+              : (overrides.team1RoundsWon ?? team.Stats.CoreStats.RoundsWon),
+        },
+      },
+    })),
   };
 }
 
