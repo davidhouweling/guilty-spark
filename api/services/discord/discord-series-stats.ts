@@ -8,11 +8,13 @@ import { getPlayerXuid } from "@guilty-spark/shared/halo/match-stats";
 import type { DiscordSeriesStatsResolved } from "@guilty-spark/shared/contracts/stats/discord-series";
 import type { TeamMapping } from "@guilty-spark/shared/live-tracker/series-types";
 import { mapManualSeriesToStableTeams, resolveManualSeriesTeamMappings } from "../halo/manual-series-team-mapping";
+import { resolveMatchDerivedSeriesTeams } from "../halo/match-derived-series-team-mapping";
 import { EmbedColors } from "../../embeds/colors";
 import { EndUserError } from "../../base/end-user-error";
 import type { HaloService } from "../halo/halo";
 import type { LogService } from "../log/types";
 import type { DiscordService } from "./discord";
+import { getDiscordSeriesScore, getVerifiedManualScore } from "./discord-series-score";
 
 const MATCH_ID_REGEX = /https:\/\/halodatahive\.com\/Infinite\/Match\/([a-zA-Z0-9-]+)/g;
 
@@ -261,9 +263,30 @@ export async function buildDiscordSeriesRenderDataFromMatches({
   );
 
   const lastMatch = Preconditions.checkExists(displayMatches[displayMatches.length - 1]);
-  const teams = lastMatch.Teams.map((team) => ({
-    name: getTeamName(team.TeamId),
-    players: getTeamPlayersFromMatch(lastMatch, team.TeamId).map((player) => {
+  const override =
+    isManualSeries === true
+      ? getVerifiedManualScore(
+          seriesScore,
+          [...lastMatch.Teams].sort((a, b) => a.TeamId - b.TeamId).map((team) => getTeamName(team.TeamId)),
+        )
+      : null;
+  const derivedScore = getDiscordSeriesScore(sortedMatches, haloService, resolvedLocale);
+  const rawLastMatch = Preconditions.checkExists(sortedMatches[sortedMatches.length - 1]);
+  const finalMapping = resolveMatchDerivedSeriesTeams(sortedMatches)[sortedMatches.length - 1];
+  const useDerivedTeams = override == null && derivedScore != null && finalMapping?.status === "resolved";
+  const teamMatch = useDerivedTeams ? rawLastMatch : lastMatch;
+  const teamSlots = teamMatch.Teams.map((team) => ({
+    teamId: team.TeamId,
+    seriesTeamId: useDerivedTeams
+      ? Preconditions.checkExists(finalMapping.matchTeamIdToSeriesTeamId.get(team.TeamId), "Expected mapped team")
+      : team.TeamId,
+  }));
+  if (useDerivedTeams || override != null) {
+    teamSlots.sort((a, b) => a.seriesTeamId - b.seriesTeamId);
+  }
+  const teams = teamSlots.map(({ teamId, seriesTeamId }) => ({
+    name: getTeamName(seriesTeamId),
+    players: getTeamPlayersFromMatch(teamMatch, teamId).map((player) => {
       if (player.PlayerType !== 1) {
         return "Bot";
       }
@@ -278,7 +301,7 @@ export async function buildDiscordSeriesRenderDataFromMatches({
   return {
     title: `Queue #${queueNumber.toString()} Series Stats`,
     subtitle,
-    seriesScore: seriesScore ?? haloService.getSeriesScore(displayMatches, resolvedLocale),
+    seriesScore: override ?? derivedScore,
     teams,
     matches: renderMatches,
   };

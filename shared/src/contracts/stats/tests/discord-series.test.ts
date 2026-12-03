@@ -37,5 +37,20 @@ describe("discordSeriesStatsContract", () => {
     });
 
     expect(parsed.success).toBe(true);
+    if (!parsed.success || parsed.data.status !== "resolved") {
+      throw new Error("Expected resolved payload");
+    }
+    const { renderData } = parsed.data;
+    expect(
+      discordSeriesStatsContract.safeParse({ ...parsed.data, renderData: { ...renderData, seriesScore: null } })
+        .success,
+    ).toBe(true);
+    expect(
+      discordSeriesStatsContract.safeParse({ ...parsed.data, renderData: { ...renderData, seriesScore: "" } }).success,
+    ).toBe(false);
+    expect(
+      discordSeriesStatsContract.safeParse({ ...parsed.data, renderData: { ...renderData, seriesScore: "  " } })
+        .success,
+    ).toBe(false);
   });
 });

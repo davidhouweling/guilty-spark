@@ -21,7 +21,11 @@ export const discordSeriesStatsResolvedSchema = z.object({
   renderData: z.object({
     title: z.string(),
     subtitle: z.string(),
-    seriesScore: z.string(),
+    // Null means the series score cannot be attributed reliably; match scores remain available.
+    seriesScore: z
+      .string()
+      .refine((value) => value.trim().length > 0)
+      .nullable(),
     teams: z.array(
       z.object({
         name: z.string(),
