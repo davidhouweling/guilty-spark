@@ -42,6 +42,12 @@ const validState = {
 };
 
 describe("liveTrackerStateSchema", () => {
+  it("accepts null but rejects a missing or invalid required series score", () => {
+    expect(liveTrackerStateSchema.parse({ ...validState, seriesScore: null }).seriesScore).toBeNull();
+    expect(liveTrackerStateSchema.safeParse({ ...validState, seriesScore: undefined }).success).toBe(false);
+    expect(liveTrackerStateSchema.safeParse({ ...validState, seriesScore: 0 }).success).toBe(false);
+  });
+
   it("parses a valid state", () => {
     expect(liveTrackerStateSchema.parse(validState)).toEqual(validState);
   });
@@ -64,6 +70,25 @@ describe("liveTrackerEmbedDataSchema", () => {
     status: "active",
     isPaused: false,
   };
+
+  it("preserves nullable scores and requires the nested score when series data is present", () => {
+    const seriesData = {
+      seriesId: { guildId: "g1", queueNumber: 1 },
+      teams: [],
+      seriesScore: null,
+      matchIds: [],
+      startTime: "start",
+      lastUpdateTime: "end",
+    };
+    const data = { ...validEmbedData, seriesScore: null, seriesData };
+    expect(liveTrackerEmbedDataSchema.parse(data)).toEqual(data);
+    expect(
+      liveTrackerEmbedDataSchema.safeParse({ ...data, seriesData: { ...seriesData, seriesScore: undefined } }).success,
+    ).toBe(false);
+    expect(
+      liveTrackerEmbedDataSchema.safeParse({ ...data, seriesData: { ...seriesData, seriesScore: 1 } }).success,
+    ).toBe(false);
+  });
 
   it("accepts planned maps that match the live tracker maps schema", () => {
     expect(
@@ -246,5 +271,12 @@ describe("liveTrackerSeriesDataContract", () => {
     };
     const response = liveTrackerSeriesDataContract.toResponse(data);
     await expect(liveTrackerSeriesDataContract.fromResponse(response)).resolves.toEqual(data);
+
+    const unavailable = { ...data, seriesScore: null };
+    await expect(
+      liveTrackerSeriesDataContract.fromResponse(liveTrackerSeriesDataContract.toResponse(unavailable)),
+    ).resolves.toEqual(unavailable);
+    expect(liveTrackerSeriesDataContract.safeParse({ ...data, seriesScore: undefined }).success).toBe(false);
+    expect(liveTrackerSeriesDataContract.safeParse({ ...data, seriesScore: 1 }).success).toBe(false);
   });
 });

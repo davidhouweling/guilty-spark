@@ -8,6 +8,28 @@ import {
 import type { LiveTrackerStateMessage } from "@guilty-spark/shared/live-tracker/types";
 
 describe("parseLiveTrackerStateData", () => {
+  it.each([null, "2:1"])("preserves a supplied series score: %j", (seriesScore) => {
+    const result = tryParseLiveTrackerMessage(
+      JSON.stringify({
+        ...sampleLiveTrackerStateMessage,
+        data: { ...sampleLiveTrackerStateMessage.data, seriesScore },
+      }),
+    );
+
+    expect(result?.data.seriesScore).toBe(seriesScore);
+  });
+
+  it.each([undefined, 0, {}, false])("rejects a missing or invalid series score: %j", (seriesScore) => {
+    expect(
+      tryParseLiveTrackerMessage(
+        JSON.stringify({
+          ...sampleLiveTrackerStateMessage,
+          data: { ...sampleLiveTrackerStateMessage.data, seriesScore },
+        }),
+      ),
+    ).toBeNull();
+  });
+
   it("parses valid state data with all required fields", () => {
     expect.assertions(6);
     const { data } = sampleLiveTrackerStateMessage;

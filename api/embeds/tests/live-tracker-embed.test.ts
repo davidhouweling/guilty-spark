@@ -840,6 +840,37 @@ describe("LiveTrackerEmbed", () => {
   });
 
   describe("series data integration", () => {
+    it("omits an unavailable score without using a stale top-level score", () => {
+      expect.assertions(8);
+      const seriesData = {
+        seriesId: { guildId: "guild-123", queueNumber: 5 },
+        teams: [],
+        seriesScore: null,
+        matchIds: [],
+        startTime: "2024-01-01T10:00:00Z",
+        lastUpdateTime: "2024-01-01T10:30:00Z",
+      };
+      for (const overrides of [{ seriesScore: null }, { seriesScore: "🦅 9:1 🐍", seriesData }]) {
+        const { embeds } = createLiveTrackerEmbed({ ...overrides, enrichedMatches: testEnrichedMatches });
+        const fields = embeds.flatMap((embed) => embed.fields ?? []);
+        expect(fields.some((field) => /series score/i.test(field.name))).toBe(false);
+        expect(fields.some((field) => field.name === "Score")).toBe(true);
+        expect(JSON.stringify(embeds)).not.toContain("9:1");
+        expect(JSON.stringify(embeds)).not.toContain("0:0");
+      }
+    });
+
+    it("preserves resolved emoji scores and the absent-score default", () => {
+      expect.assertions(2);
+      for (const [seriesScore, expected] of [
+        ["🦅 2:1 🐍", "🦅 2:1 🐍"],
+        [undefined, "🦅 0:0 🐍"],
+      ]) {
+        const fields = createLiveTrackerEmbed({ seriesScore }).embeds.flatMap((embed) => embed.fields ?? []);
+        expect(fields.find((field) => field.name === "Series score")?.value).toBe(expected);
+      }
+    });
+
     it("displays series data from NeatQueue in embed title", () => {
       const liveTrackerEmbed = createLiveTrackerEmbed({
         queueNumber: 42,

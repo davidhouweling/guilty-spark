@@ -195,7 +195,7 @@ export function parseLiveTrackerStateData(value: JsonValue): LiveTrackerNeatQueu
   const plannedMapsResult =
     data["plannedMaps"] === undefined ? undefined : liveTrackerMapSchema.array().safeParse(data["plannedMaps"]);
   const rawMatches = readRecord<string, MatchStats>(data["rawMatches"] ?? null);
-  const seriesScore = readString(data["seriesScore"] ?? null);
+  const { seriesScore } = data;
   const playersAssociationDataValue = data["playersAssociationData"] ?? null;
 
   if (
@@ -213,7 +213,7 @@ export function parseLiveTrackerStateData(value: JsonValue): LiveTrackerNeatQueu
     substitutionsArray === null ||
     matchesArray === null ||
     rawMatches === null ||
-    seriesScore === null
+    (seriesScore !== null && typeof seriesScore !== "string")
   ) {
     return null;
   }

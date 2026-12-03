@@ -58,6 +58,30 @@ describe("toLiveTrackerStateRenderModel", () => {
     expect(model.seriesData?.seriesScore).toBe("0:0");
   });
 
+  it("renders explicit unavailable scores without changing resolved scores", () => {
+    const message = {
+      ...sampleLiveTrackerStateMessage,
+      data: {
+        ...sampleLiveTrackerStateMessage.data,
+        seriesScore: null,
+        seriesData: {
+          seriesId: { guildId: "guild", queueNumber: 1 },
+          teams: [],
+          seriesScore: null,
+          matchIds: [],
+          startTime: "2024-01-01T10:00:00Z",
+          lastUpdateTime: "2024-01-01T10:00:00Z",
+        },
+      },
+    };
+    const model = toLiveTrackerStateRenderModel(message, {});
+    expect(model.seriesScore).toBe("Unavailable");
+    expect(model.seriesData?.seriesScore).toBe("Unavailable");
+
+    const resolved = toLiveTrackerStateRenderModel({ ...message, data: { ...message.data, seriesScore: "2:1" } }, {});
+    expect(resolved.seriesScore).toBe("2:1");
+  });
+
   it("restores legacy mode metadata and collapses resumed matches for planned slots", () => {
     const first = sampleLiveTrackerStateMessage.data.matchSummaries.at(0);
     const second = sampleLiveTrackerStateMessage.data.matchSummaries.at(1);

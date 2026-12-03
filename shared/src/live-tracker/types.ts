@@ -73,7 +73,7 @@ export interface LiveTrackerNeatQueueSeriesData {
     teamName: string;
     timestamp: string;
   }[];
-  readonly seriesScore: string;
+  readonly seriesScore: string | null;
   readonly matchSummaries: readonly LiveTrackerMatchSummary[];
   readonly plannedMaps?: readonly LiveTrackerMap[] | undefined;
   readonly seriesData?: {
@@ -85,7 +85,7 @@ export interface LiveTrackerNeatQueueSeriesData {
       name: string;
       playerIds: readonly string[];
     }[];
-    seriesScore: string;
+    seriesScore: string | null;
     matchIds: readonly string[];
     startTime: string;
     lastUpdateTime: string;

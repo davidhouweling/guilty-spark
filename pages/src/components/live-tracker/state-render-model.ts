@@ -15,7 +15,10 @@ import type {
   LiveTrackerSubstitutionRenderModel,
 } from "./types";
 
-function normalizeSeriesScore(score: string): string {
+function normalizeSeriesScore(score: string | null): string {
+  if (score === null) {
+    return "Unavailable";
+  }
   if (/^\d+:\d+$/.test(score)) {
     return score;
   }
