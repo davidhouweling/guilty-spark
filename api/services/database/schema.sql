@@ -171,7 +171,7 @@ CREATE TABLE IF NOT EXISTS LeaderboardSeries (
     StartedAt INTEGER,
     CompletedAt INTEGER NOT NULL,
     WinnerTeamIndex INTEGER NOT NULL,
-    SeriesScore TEXT NOT NULL,
+    SeriesScore TEXT,
     Source TEXT NOT NULL DEFAULT 'neatqueue' CHECK (Source IN ('neatqueue')),
     CreatedAt INTEGER NOT NULL DEFAULT (unixepoch()),
     UpdatedAt INTEGER NOT NULL DEFAULT (unixepoch()),

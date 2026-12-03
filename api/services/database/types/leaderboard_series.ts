@@ -6,7 +6,8 @@ export interface LeaderboardSeriesRow {
   StartedAt: number | null;
   CompletedAt: number;
   WinnerTeamIndex: number;
-  SeriesScore: string;
+  /** Null means the score is unavailable, not zero; other statistics remain valid. */
+  SeriesScore: string | null;
   Source: "neatqueue";
   CreatedAt: number;
   UpdatedAt: number;
