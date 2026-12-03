@@ -41,19 +41,22 @@ export function getManualSeriesPlayerXuids(finalMatch: MatchStats): string[] {
 }
 
 /**
- * Teams come from the final game, mirroring a NeatQueue series' final rosters.
+ * Membership comes from the final game's completion rosters; an optional mapping
+ * supplies series-stable team labels without moving players between raw sides.
  */
 export function deriveManualSeriesTeams(
   finalMatch: MatchStats,
   xuidToGamertag: ReadonlyMap<string, string>,
   xuidToDiscordId: ReadonlyMap<string, string>,
+  teamMapping?: ReadonlyMap<number, number>,
 ): ManualSeriesTeam[] {
   const players = getFinalMatchPlayers(finalMatch);
 
   return [...finalMatch.Teams]
-    .sort((left, right) => left.TeamId - right.TeamId)
+    .map((team) => ({ ...team, displayTeamId: teamMapping?.get(team.TeamId) ?? team.TeamId }))
+    .sort((left, right) => left.displayTeamId - right.displayTeamId)
     .map((team) => ({
-      name: getTeamName(team.TeamId),
+      name: getTeamName(team.displayTeamId),
       players: players
         .filter((player) => player.LastTeamId === team.TeamId)
         .map((player) => {
