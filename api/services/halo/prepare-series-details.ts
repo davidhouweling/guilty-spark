@@ -32,7 +32,6 @@ export async function prepareSeriesDetails(
       haloService,
       uniqueIds.slice(offset, offset + MATCH_DETAIL_BATCH_LIMIT),
       logService,
-      configuredTeamContext,
     );
     rawMatches.push(...prepared.rawMatches);
     for (const result of prepared.batch.results) {

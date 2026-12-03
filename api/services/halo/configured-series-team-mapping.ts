@@ -1,102 +1,123 @@
-import { compareDesc, isAfter } from "date-fns";
+import { compareDesc } from "date-fns";
 import type { MatchStats } from "halo-infinite-api";
 import type { ConfiguredTeamContext } from "@guilty-spark/shared/contracts/stats/detail";
-import { unwrapXuid } from "@guilty-spark/shared/halo/match-stats";
-import {
-  buildPresentAtBeginningTeamRosters,
-  resolveSeriesTeamMapping,
-} from "@guilty-spark/shared/halo/series-team-identity";
-import type { SeriesTeamRoster } from "@guilty-spark/shared/halo/series-team-identity";
-import { applyRosterSubstitution } from "../../base/roster-substitution";
+import { getPlayerXuid, unwrapXuid } from "@guilty-spark/shared/halo/match-stats";
+import { resolveSeriesTeamMapping } from "@guilty-spark/shared/halo/series-team-identity";
+import type { MatchTeamRoster, SeriesTeamRoster } from "@guilty-spark/shared/halo/series-team-identity";
 import type { ManualSeriesTeamMappings } from "./manual-series-team-mapping";
 
-function playerIdsAt(context: ConfiguredTeamContext, startTime: string): string[][] | null {
-  const teams = context.teams.map((team) => [...team.playerIds]);
-  if (teams.some((team) => new Set(team).size !== team.length)) {
+function getConfiguredRosters(context: ConfiguredTeamContext): SeriesTeamRoster[] | null {
+  if (context.teams.length !== 2 || context.teams.some((team) => team.playerIds.length === 0)) {
     return null;
   }
-  if (new Set(teams.flat()).size !== teams.reduce((count, team) => count + team.length, 0)) {
-    return null;
-  }
-  const substitutions = [...context.substitutions]
-    .reverse()
-    .sort((left, right) => compareDesc(left.timestamp, right.timestamp));
-  for (const substitution of substitutions) {
-    if (!isAfter(substitution.timestamp, startTime)) {
-      continue;
-    }
-    const team = teams[substitution.teamIndex];
-    if (team?.includes(substitution.playerInId) !== true) {
-      return null;
-    }
-    applyRosterSubstitution(teams, {
-      playerOutId: substitution.playerInId,
-      playerInId: substitution.playerOutId,
-      getId: (id) => id,
-      createPlayerIn: () => substitution.playerOutId,
-    });
-  }
-  return teams;
-}
 
-function rostersAt(context: ConfiguredTeamContext, startTime: string): SeriesTeamRoster[] | null {
-  const teams = playerIdsAt(context, startTime);
-  if (teams == null) {
-    return null;
-  }
+  const seenPlayerIds = new Set<string>();
   const seenXuids = new Set<string>();
   const rosters: SeriesTeamRoster[] = [];
-  for (const [seriesTeamId, playerIds] of teams.entries()) {
+  for (const [seriesTeamId, team] of context.teams.entries()) {
     const xuids = new Set<string>();
-    for (const playerId of playerIds) {
-      const xboxId = context.playersAssociationData[playerId]?.xboxId;
-      const xuid = xboxId == null ? null : unwrapXuid(xboxId);
-      if (xuid == null || !/^\d+$/.test(xuid) || seenXuids.has(xuid)) {
+    let unidentifiedPlayerCount = 0;
+    for (const playerId of team.playerIds) {
+      if (seenPlayerIds.has(playerId)) {
         return null;
       }
-      seenXuids.add(xuid);
-      xuids.add(xuid);
+      seenPlayerIds.add(playerId);
+      const xboxId = context.playersAssociationData[playerId]?.xboxId;
+      const xuid = xboxId == null ? null : unwrapXuid(xboxId);
+      if (xuid == null || !/^\d+$/.test(xuid)) {
+        unidentifiedPlayerCount += 1;
+      } else {
+        if (seenXuids.has(xuid)) {
+          return null;
+        }
+        seenXuids.add(xuid);
+        xuids.add(xuid);
+      }
     }
-    rosters.push({ seriesTeamId, xuids });
+    rosters.push({ seriesTeamId, xuids, unidentifiedPlayerCount });
   }
   return rosters;
 }
 
-export function resolveConfiguredSeriesTeamMappings(
-  matches: readonly MatchStats[],
-  context: ConfiguredTeamContext,
-): ManualSeriesTeamMappings | null {
-  if (
-    matches.length === 0 ||
-    context.teams.length !== 2 ||
-    context.teams.some((team) => team.playerIds.length === 0) ||
-    context.substitutions.some((substitution) => substitution.teamIndex >= context.teams.length)
-  ) {
+function getMatchRosters(match: MatchStats): MatchTeamRoster[] | null {
+  if (match.Teams.length !== 2 || new Set(match.Teams.map((team) => team.TeamId)).size !== 2) {
     return null;
   }
-  const matchTeamIdToSeriesTeamId = new Map<string, ReadonlyMap<number, number>>();
-  for (const match of matches) {
-    const expected = rostersAt(context, match.MatchInfo.StartTime);
-    const rawRosters = buildPresentAtBeginningTeamRosters(match);
-    if (expected == null || rawRosters == null) {
+  const rosters = new Map(match.Teams.map((team) => [team.TeamId, new Set<string>()]));
+  const seenXuids = new Set<string>();
+  for (const player of match.Players) {
+    if (player.PlayerType !== 1 || !player.ParticipationInfo.PresentAtBeginning) {
+      continue;
+    }
+    const xuid = getPlayerXuid(player);
+    const roster = rosters.get(player.LastTeamId);
+    if (!/^\d+$/.test(xuid) || seenXuids.has(xuid) || roster == null) {
       return null;
     }
-    const rosters = rawRosters.map((roster) => ({
-      ...roster,
-      xuids: new Set([...roster.xuids].map(unwrapXuid)),
-    }));
-    if (
-      rosters.reduce((count, roster) => count + roster.xuids.size, 0) !==
-      match.Players.filter((player) => player.ParticipationInfo.PresentAtBeginning).length
-    ) {
-      return null;
-    }
-    const resolution = resolveSeriesTeamMapping(expected, rosters);
-    if (resolution == null) {
-      return null;
-    }
-    const mapping = new Map(resolution.map((entry) => [entry.matchTeamId, entry.seriesTeamId]));
-    matchTeamIdToSeriesTeamId.set(match.MatchId, mapping);
+    seenXuids.add(xuid);
+    roster.add(xuid);
   }
-  return { playerToSeriesTeamId: new Map(), matchTeamIdToSeriesTeamId };
+  return [...rosters.entries()]
+    .sort(([left], [right]) => left - right)
+    .map(([matchTeamId, xuids]) => ({ matchTeamId, xuids }));
+}
+
+function matchesConfiguredRoster(expected: SeriesTeamRoster, actual: MatchTeamRoster): boolean {
+  for (const xuid of expected.xuids) {
+    if (!actual.xuids.has(xuid)) {
+      return false;
+    }
+  }
+  const unexpected = [...actual.xuids].filter((xuid) => !expected.xuids.has(xuid)).length;
+  return unexpected === (expected.unidentifiedPlayerCount ?? 0);
+}
+
+function hasUniqueOrientation(expected: readonly SeriesTeamRoster[], actual: readonly MatchTeamRoster[]): boolean {
+  const [expectedA, expectedB] = expected;
+  const [actualA, actualB] = actual;
+  if (expectedA == null || expectedB == null || actualA == null || actualB == null) {
+    return false;
+  }
+  const same = matchesConfiguredRoster(expectedA, actualA) && matchesConfiguredRoster(expectedB, actualB);
+  const swapped = matchesConfiguredRoster(expectedA, actualB) && matchesConfiguredRoster(expectedB, actualA);
+  return same !== swapped;
+}
+
+/** Aligns optional configured labels once, from the latest match with a usable numeric mapping. */
+export function resolveConfiguredSeriesTeamNames(
+  matches: readonly MatchStats[],
+  mappings: ManualSeriesTeamMappings,
+  context: ConfiguredTeamContext,
+): ReadonlyMap<number, string> | null {
+  const expectedRosters = getConfiguredRosters(context);
+  if (expectedRosters == null || context.substitutions.some((event) => event.teamIndex >= context.teams.length)) {
+    return null;
+  }
+
+  const [latest] = [...matches]
+    .filter((match) => mappings.matchTeamIdToSeriesTeamId.has(match.MatchId))
+    .sort((left, right) => compareDesc(left.MatchInfo.StartTime, right.MatchInfo.StartTime));
+  if (latest == null) {
+    return null;
+  }
+  const matchRosters = getMatchRosters(latest);
+  const matchMapping = mappings.matchTeamIdToSeriesTeamId.get(latest.MatchId);
+  if (matchRosters == null || matchMapping == null || !hasUniqueOrientation(expectedRosters, matchRosters)) {
+    return null;
+  }
+
+  const orientation = resolveSeriesTeamMapping(expectedRosters, matchRosters);
+  if (orientation == null) {
+    return null;
+  }
+  const namesBySeriesTeamId = new Map<number, string>();
+  for (const entry of orientation) {
+    const seriesTeamId = matchMapping.get(entry.matchTeamId);
+    const name = context.teams[entry.seriesTeamId]?.name;
+    if (seriesTeamId == null || name == null || name.trim().length === 0) {
+      return null;
+    }
+    namesBySeriesTeamId.set(seriesTeamId, name);
+  }
+  return namesBySeriesTeamId.size === 2 ? namesBySeriesTeamId : null;
 }

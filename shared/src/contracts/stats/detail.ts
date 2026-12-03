@@ -86,6 +86,8 @@ export const matchDetailQuerySchema = z.object({
 });
 export type MatchDetailQuery = z.infer<typeof matchDetailQuerySchema>;
 
+// Legacy request values are compatibility aliases for the same match-derived
+// best-effort continuity; neither guarantees exact rosters or permanent player teams.
 export const seriesTeamMappingModeSchema = z.enum(["exact-roster", "substitution-aware"]);
 export type SeriesTeamMappingMode = z.infer<typeof seriesTeamMappingModeSchema>;
 
@@ -94,17 +96,23 @@ export const seriesDetailQuerySchema = matchDetailQuerySchema.extend({
 });
 
 // Display-only roster projection; not authoritative series linkage or a credential hint.
-// Team order defines seriesTeamId values. Omit for generic/manual series.
-// Unsupported roster shapes retain individual details but decline configured alignment.
+// Team order defines configured labels. Unsupported roster shapes decline labels, not match-derived totals.
 export const configuredTeamContextSchema = z.strictObject({
   teams: z.array(configuredTeamSchema.extend({ playerIds: z.array(z.string().min(1)) }).strict()),
-  playersAssociationData: z.record(z.string().min(1), z.strictObject({ xboxId: z.string().min(1).nullable() })),
-  substitutions: z.array(
-    substitutionSchema
-      .omit({ teamName: true })
-      .extend({ teamIndex: z.number().int().nonnegative(), timestamp: z.iso.datetime({ offset: true }) })
-      .strict(),
-  ),
+  playersAssociationData: z
+    .record(z.string().min(1), z.strictObject({ xboxId: z.string().min(1).nullable() }))
+    .default({}),
+  substitutions: z
+    .array(
+      substitutionSchema
+        .omit({ teamName: true })
+        .extend({
+          teamIndex: z.number().int().nonnegative(),
+          timestamp: z.iso.datetime({ offset: true }).optional(),
+        })
+        .strict(),
+    )
+    .default([]),
 });
 export type ConfiguredTeamContext = z.infer<typeof configuredTeamContextSchema>;
 
@@ -184,8 +192,8 @@ export const seriesAggregationSchema = z.discriminatedUnion("status", [
 ]);
 export type SeriesAggregation = z.infer<typeof seriesAggregationSchema>;
 
-// Resolved configured orientation orders match teams by seriesTeamId without changing matchTeamId.
-// Unresolved configured orientation retains raw IDs/order and makes team-aligned aggregation unavailable.
+// Match-derived orientation supplies numeric IDs and aggregation. Configured labels attach only after a unique
+// alignment; unresolved labels remain null without making otherwise-resolved totals unavailable.
 export const seriesDetailSchema = z.object({
   seriesId: z.string().min(1),
   matches: seriesMatchDetailBatchSchema,

@@ -61,18 +61,32 @@ export class SeriesDetailStatsViewModelPresenter {
   present(
     response: SeriesDetailResponse,
     analyticsByMatchId: SeriesMatchAnalyticsById = new Map(),
-    { teamColors = [], teamNameOverrides = [] }: SeriesStatsPresentationOptions = {},
+    { teamColors = [], teamNameOverrides = [], teamColorTeamNames }: SeriesStatsPresentationOptions = {},
   ): SeriesStatsViewModel {
     const resolvedMatches = response.matches.results.filter(
       (result): result is ResolvedMatchResult => result.status === "resolved",
     );
     const aggregation = response.aggregation.status === "resolved" ? response.aggregation : null;
     const teamNamesBySeriesTeamId = this.getTeamNamesBySeriesTeamId(response, aggregation, teamNameOverrides);
+    const genericStableNames =
+      teamColorTeamNames != null &&
+      (teamColorTeamNames.some((name) => !name.trim()) ||
+        aggregation?.teams.some(({ name }) => name == null || name.trim().length === 0) === true) &&
+      hasStableSeriesTeamMapping(response);
+    const displayTeamColors = genericStableNames ? [] : teamColors;
+    const colorTeamNames = genericStableNames ? undefined : teamColorTeamNames;
     const seriesScore = aggregation == null ? UNAVAILABLE_SCORE : this.formatSeriesScore(aggregation);
     const seriesStatsWarning =
       response.aggregation.status === "unavailable" ? AGGREGATION_WARNINGS[response.aggregation.reason] : null;
     const matchDetails = response.matches.results.map((result, index) =>
-      this.presentMatch(result, index, analyticsByMatchId.get(result.matchId), teamColors, teamNamesBySeriesTeamId),
+      this.presentMatch(
+        result,
+        index,
+        analyticsByMatchId.get(result.matchId),
+        displayTeamColors,
+        teamNamesBySeriesTeamId,
+        colorTeamNames,
+      ),
     );
     const summaryDetails = response.matches.results.map((result) =>
       result.status === "resolved" ? result.detail : null,
@@ -83,8 +97,17 @@ export class SeriesDetailStatsViewModelPresenter {
       title: this.presentLabel(response.context?.title, "Series stats"),
       subtitle: this.presentLabel(response.context?.subtitle, "Series details unavailable"),
       seriesScore,
-      matchSummaries: response.matches.results.map((result) => this.presentMatchSummary(result, teamColors)),
-      teams: this.presentTeams(resolvedMatches, aggregation, teamColors, teamNamesBySeriesTeamId),
+      matchSummaries: response.matches.results.map((result) =>
+        this.presentMatchSummary(result, displayTeamColors, colorTeamNames),
+      ),
+      teams: this.presentTeams(
+        resolvedMatches,
+        aggregation,
+        displayTeamColors,
+        teamNamesBySeriesTeamId,
+        colorTeamNames,
+        genericStableNames,
+      ),
       seriesStats:
         aggregation == null
           ? null
@@ -94,7 +117,8 @@ export class SeriesDetailStatsViewModelPresenter {
               response.matches.matchIds,
               analyticsByMatchId,
               this.getLatestMatch(resolvedMatches),
-              teamColors,
+              displayTeamColors,
+              colorTeamNames,
             ),
       seriesStatsWarning,
       matchDetails,
@@ -107,6 +131,7 @@ export class SeriesDetailStatsViewModelPresenter {
     analyticsState: SeriesMatchAnalyticsState | undefined,
     colorOverrides: readonly TeamColor[],
     teamNamesBySeriesTeamId: ReadonlyMap<number, string>,
+    teamColorTeamNames?: readonly string[],
   ): SeriesMatchDetail {
     if (result.status === "unavailable") {
       return this.presentUnavailableMatch(result, index);
@@ -115,7 +140,7 @@ export class SeriesDetailStatsViewModelPresenter {
     const { detail } = result;
     const labels = this.presentMatchLabels(detail);
     const data = this.statsDetailController.mapMatchDetailToStats(detail);
-    const teamColors = this.presentMatchTeamColors(detail, colorOverrides);
+    const teamColors = this.presentMatchTeamColors(detail, colorOverrides, teamColorTeamNames);
     const teamNameByMatchTeamId = this.getTeamNamesByMatchTeamId(detail, teamNamesBySeriesTeamId);
     return {
       matchId: result.matchId,
@@ -163,7 +188,11 @@ export class SeriesDetailStatsViewModelPresenter {
     };
   }
 
-  private presentMatchSummary(result: MatchDetailResult, colorOverrides: readonly TeamColor[]): SeriesMatchSummary {
+  private presentMatchSummary(
+    result: MatchDetailResult,
+    colorOverrides: readonly TeamColor[],
+    teamColorTeamNames?: readonly string[],
+  ): SeriesMatchSummary {
     if (result.status === "unavailable") {
       return {
         matchId: result.matchId,
@@ -181,7 +210,7 @@ export class SeriesDetailStatsViewModelPresenter {
     const labels = this.presentMatchLabels(detail);
     const scores = this.presentMatchScores(detail);
     const winner = detail.teams.find((team) => team.outcome === "Win");
-    const teamColors = this.presentMatchTeamColors(detail, colorOverrides);
+    const teamColors = this.presentMatchTeamColors(detail, colorOverrides, teamColorTeamNames);
     const winnerColor = winner == null ? null : teamColors[winner.matchTeamId];
 
     return {
@@ -236,17 +265,41 @@ export class SeriesDetailStatsViewModelPresenter {
       .join(":");
   }
 
-  private presentMatchTeamColors(detail: MatchDetail, colorOverrides: readonly TeamColor[]): TeamColor[] {
+  private presentMatchTeamColors(
+    detail: MatchDetail,
+    colorOverrides: readonly TeamColor[],
+    teamColorTeamNames?: readonly string[],
+  ): TeamColor[] {
     const teamColors: TeamColor[] = [];
     const teams = [...detail.teams].sort((left, right) => this.getStableTeamId(left) - this.getStableTeamId(right));
     for (const [index, team] of teams.entries()) {
-      teamColors[team.matchTeamId] = this.presentTeamColor(index, colorOverrides);
+      teamColors[team.matchTeamId] = this.presentTeamColor(index, colorOverrides, team.name, teamColorTeamNames);
     }
     return teamColors;
   }
 
-  private presentTeamColor(teamIndex: number, colorOverrides: readonly TeamColor[]): TeamColor {
-    return colorOverrides[teamIndex] ?? getTeamColorOrDefault(undefined, teamIndex);
+  private presentTeamColor(
+    teamIndex: number,
+    colorOverrides: readonly TeamColor[],
+    alignedTeamName?: string | null,
+    teamColorTeamNames?: readonly string[],
+  ): TeamColor {
+    const colorIndex =
+      teamColorTeamNames == null ? teamIndex : this.getUniqueConfiguredTeamIndex(alignedTeamName, teamColorTeamNames);
+    return (colorIndex == null ? undefined : colorOverrides[colorIndex]) ?? getTeamColorOrDefault(undefined, teamIndex);
+  }
+
+  private getUniqueConfiguredTeamIndex(
+    teamName: string | null | undefined,
+    configuredNames: readonly string[],
+  ): number | undefined {
+    if (teamName == null || teamName.trim().length === 0) {
+      return undefined;
+    }
+    const matches = configuredNames.flatMap((name, index) =>
+      name.trim().length > 0 && name === teamName ? [index] : [],
+    );
+    return matches.length === 1 ? matches[0] : undefined;
   }
 
   private presentTeams(
@@ -254,6 +307,8 @@ export class SeriesDetailStatsViewModelPresenter {
     aggregation: ResolvedAggregation | null,
     colorOverrides: readonly TeamColor[],
     teamNamesBySeriesTeamId: ReadonlyMap<number, string>,
+    teamColorTeamNames?: readonly string[],
+    genericStableNames = false,
   ): SeriesTeamCard[] {
     const latestMatch = this.getLatestMatch(resolvedResults);
     if (latestMatch == null) {
@@ -285,12 +340,14 @@ export class SeriesDetailStatsViewModelPresenter {
 
       return {
         seriesTeamId: team.seriesTeamId,
-        name: this.presentLabel(
-          teamNamesBySeriesTeamId.get(stableTeamId),
-          this.presentLabel(seriesTeam?.name, this.presentLabel(team.name, getTeamName(stableTeamId))),
-        ),
+        name: genericStableNames
+          ? `Team ${(index + 1).toString()}`
+          : this.presentLabel(
+              teamNamesBySeriesTeamId.get(stableTeamId),
+              this.presentLabel(seriesTeam?.name, this.presentLabel(team.name, getTeamName(stableTeamId))),
+            ),
         players,
-        teamColorHex: this.presentTeamColor(index, colorOverrides).hex,
+        teamColorHex: this.presentTeamColor(index, colorOverrides, seriesTeam?.name, teamColorTeamNames).hex,
       };
     });
   }
@@ -370,12 +427,13 @@ export class SeriesDetailStatsViewModelPresenter {
     analyticsByMatchId: SeriesMatchAnalyticsById,
     latestMatch: MatchDetail | null,
     colorOverrides: readonly TeamColor[],
+    teamColorTeamNames?: readonly string[],
   ): SeriesStatsSummary {
     const data = this.statsDetailController.mapSeriesAggregationToStats(aggregation);
     const teamColors: TeamColor[] = [];
     const teams = [...aggregation.teams].sort((left, right) => left.seriesTeamId - right.seriesTeamId);
     for (const [index, team] of teams.entries()) {
-      teamColors[team.seriesTeamId] = this.presentTeamColor(index, colorOverrides);
+      teamColors[team.seriesTeamId] = this.presentTeamColor(index, colorOverrides, team.name, teamColorTeamNames);
     }
     const historicalPlayers = this.getSeriesKillMatrixPlayers(aggregation);
     const hasTeamChanges = historicalPlayers.some((player) => player.teamId == null);

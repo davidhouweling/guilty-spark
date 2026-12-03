@@ -162,8 +162,8 @@ describe("LiveTracker", () => {
         matchId: "m1",
         teamCount: 2,
         teams: [
-          aFakeTeamWith({ matchTeamId: 1, seriesTeamId: 0 }),
-          aFakeTeamWith({ matchTeamId: 0, seriesTeamId: 1, outcome: "Loss", playerIds: [] }),
+          aFakeTeamWith({ matchTeamId: 1, seriesTeamId: 0, name: "Team 1" }),
+          aFakeTeamWith({ matchTeamId: 0, seriesTeamId: 1, name: "Team 2", outcome: "Loss", playerIds: [] }),
         ],
         players: [
           aFakePlayerWith({
@@ -190,8 +190,8 @@ describe("LiveTracker", () => {
           completedGameCount: 1,
           players: [],
           teams: [
-            aFakeSeriesTeamWith({ gamesWon: 1 }),
-            aFakeSeriesTeamWith({ seriesTeamId: 1, gamesWon: 0, outcome: "Loss", playerIds: [] }),
+            aFakeSeriesTeamWith({ name: "Team 1", gamesWon: 1 }),
+            aFakeSeriesTeamWith({ seriesTeamId: 1, name: "Team 2", gamesWon: 0, outcome: "Loss", playerIds: [] }),
           ],
         },
       });
@@ -219,9 +219,13 @@ describe("LiveTracker", () => {
       );
       connection.step();
       if (viewMode === "normal") {
-        expect(await screen.findByRole("heading", { name: "Series scores" })).toHaveTextContent("0:1");
+        expect(await screen.findByRole("heading", { name: "Series scores" })).toHaveTextContent("Unavailable");
+        expect(
+          within(screen.getByRole("list", { name: "Series score tiles" })).getByRole("listitem"),
+        ).toHaveTextContent("Unavailable");
       } else {
-        expect(await screen.findByRole("button", { name: /Series score/ })).toHaveTextContent("0:1");
+        expect(await screen.findByRole("button", { name: /Series score/ })).toHaveTextContent("Unavailable");
+        expect(screen.getByRole("button", { name: /Aquarius/ })).toHaveTextContent("Unavailable");
       }
       Preconditions.checkExists(releaseDetail)(response);
       if (viewMode === "normal") {
@@ -305,7 +309,7 @@ describe("LiveTracker", () => {
 
     const scores = await screen.findByRole("list", { name: "Series score tiles" });
     const [played, upcoming] = within(scores).getAllByRole("listitem");
-    expect(played).toHaveTextContent("50:49");
+    expect(played).toHaveTextContent("Unavailable");
     expect(played).toHaveTextContent("Aquarius");
     expect(played.querySelector("img")).toHaveAttribute("alt", "Slayer");
     expect(upcoming).toHaveTextContent("Strongholds: Recharge");

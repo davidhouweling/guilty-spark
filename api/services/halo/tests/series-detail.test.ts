@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { MatchOutcome } from "halo-infinite-api";
 import type { MatchStats } from "halo-infinite-api";
 import { Preconditions } from "@guilty-spark/shared/base/preconditions";
 import { seriesDetailContract } from "@guilty-spark/shared/contracts/stats/detail";
 import type { MatchDetail, MatchDetailResult, SeriesDetailResponse } from "@guilty-spark/shared/contracts/stats/detail";
 import { aFakeCoreStatsWith } from "@guilty-spark/shared/halo/fakes/data";
-import { getMatchStats } from "../fakes/data";
+import { aMatchWithSwappableRosters, getMatchStats } from "../fakes/data";
 import { aFakeSeriesDetailMatchWith } from "../fakes/series-detail.fake";
 import { mapMatchDetail } from "../match-detail";
 import { mapSeriesDetail } from "../series-detail";
@@ -43,6 +44,20 @@ function assemble(matches: MatchStats[], options: SeriesDetailOptions = {}): Ser
     matches,
     options,
   );
+}
+
+function rosterMatch(index: number, left: string[], right: string[]): MatchStats {
+  const template = aFakeSeriesDetailMatchWith(index);
+  const match = aMatchWithSwappableRosters({
+    matchId: template.MatchId,
+    startTime: template.MatchInfo.StartTime,
+    mapAssetId: `map-${String(index)}`,
+    team0PlayerIds: left,
+    team1PlayerIds: right,
+    team0Outcome: MatchOutcome.Win,
+    team1Outcome: MatchOutcome.Loss,
+  });
+  return { ...match, MatchInfo: { ...match.MatchInfo, EndTime: template.MatchInfo.EndTime } };
 }
 
 describe("aFakeSeriesDetailMatchWith", () => {
@@ -111,7 +126,7 @@ describe("mapSeriesDetail", () => {
     );
     expect(aggregate(response).gamesPlayed).toBe(1);
   });
-  it("uses chronological exact anchors and actual IDs while preserving caller order and raw details", () => {
+  it("uses chronological anchors and actual IDs while preserving caller order and raw details", () => {
     const anchor = aFakeSeriesDetailMatchWith(0);
     const swapped = aFakeSeriesDetailMatchWith(1, true);
     const matches = [swapped, anchor];
@@ -160,62 +175,133 @@ describe("mapSeriesDetail", () => {
     expect(json).not.toContain("PlayerTeamStats");
   });
 
-  it("allows substitutions only with explicit source manual status", () => {
-    const matches = [aFakeSeriesDetailMatchWith(0), aFakeSeriesDetailMatchWith(1, true, true)];
-    expect(assemble(matches).aggregation).toEqual({ status: "unavailable", reason: "ambiguous-team-mapping" });
-    const response = assemble(matches, { isManualSeries: true });
-    expect(detailAt(response, 1).teams.map((team) => team.seriesTeamId)).toEqual([3, 7]);
+  it.each<SeriesDetailOptions>([
+    {},
+    { isManualSeries: true },
+    { teamMappingMode: "exact-roster" },
+    {
+      teamMappingMode: "substitution-aware",
+    },
+  ])("aggregates a replacement and tie for non-configured consumers (%o)", (options) => {
+    const matches = [
+      aFakeSeriesDetailMatchWith(0),
+      aFakeSeriesDetailMatchWith(1),
+      aFakeSeriesDetailMatchWith(2),
+      aFakeSeriesDetailMatchWith(3, true, true),
+    ];
+    matches[1] = {
+      ...Preconditions.checkExists(matches[1]),
+      Teams: Preconditions.checkExists(matches[1]).Teams.map((team): MatchStats["Teams"][number] => ({
+        ...team,
+        Outcome: MatchOutcome.Tie,
+      })),
+    };
+    const response = assemble(matches, options);
+    expect(detailAt(response, 3).teams.map((team) => team.seriesTeamId)).toEqual([3, 7]);
+    expect(aggregate(response)).toMatchObject({
+      gamesPlayed: 4,
+      completedGameCount: 4,
+      teams: [
+        { seriesTeamId: 3, gamesWon: 0 },
+        { seriesTeamId: 7, gamesWon: 3 },
+      ],
+    });
     expect(aggregate(response).players.find((player) => player.playerId === "0900000000000000")).toMatchObject({
       gamesPlayed: 1,
       teamStats: [{ seriesTeamId: 7, gamesPlayed: 1 }],
     });
-    expect(aggregate(response).players.find((player) => player.playerId === "0200000000000000")?.gamesPlayed).toBe(1);
+    expect(aggregate(response).players.find((player) => player.playerId === "0200000000000000")?.gamesPlayed).toBe(3);
   });
 
-  it("supports substitutions and side switches only in the explicitly selected mapping mode", () => {
-    const matches = [aFakeSeriesDetailMatchWith(0), aFakeSeriesDetailMatchWith(1, true, true)];
-    expect(assemble(matches, { teamMappingMode: "exact-roster" }).aggregation).toEqual({
-      status: "unavailable",
-      reason: "ambiguous-team-mapping",
+  it("maps trades, side swaps and every player team-stat row consistently", () => {
+    const first = rosterMatch(0, ["1", "2", "3", "4"], ["5", "6", "7", "8"]);
+    const traded = rosterMatch(1, ["1", "2", "3", "5"], ["4", "6", "7", "8"]);
+    const swapped = rosterMatch(2, ["4", "6", "7", "8"], ["1", "2", "3", "5"]);
+    const player = Preconditions.checkExists(swapped.Players.find((entry) => entry.PlayerId === "5"));
+    player.PlayerTeamStats.push({ ...Preconditions.checkExists(player.PlayerTeamStats[0]), TeamId: 0 });
+    const response = assemble([swapped, first, traded]);
+    expect(detailAt(response, 0).teams.map((team) => team.seriesTeamId)).toEqual([1, 0]);
+    expect(detailAt(response, 0).players.find((entry) => entry.playerId === "5")?.teamStats).toMatchObject([
+      { matchTeamId: 0, seriesTeamId: 1 },
+      { matchTeamId: 1, seriesTeamId: 0 },
+    ]);
+    expect(aggregate(response).players.find((entry) => entry.playerId === "5")).toMatchObject({
+      gamesPlayed: 3,
+      teamStats: [
+        { seriesTeamId: 0, gamesPlayed: 2 },
+        { seriesTeamId: 1, gamesPlayed: 2 },
+      ],
     });
-    const response = assemble(matches, { teamMappingMode: "substitution-aware" });
-    expect(detailAt(response, 1).teams.map((team) => team.seriesTeamId)).toEqual([3, 7]);
-    expect(aggregate(response).players.find((player) => player.playerId === "0900000000000000")).toMatchObject({
-      gamesPlayed: 1,
-      teamStats: [{ seriesTeamId: 7, gamesPlayed: 1 }],
+    expect(aggregate(response).teams.map((team) => [team.seriesTeamId, team.gamesWon])).toEqual([
+      [0, 2],
+      [1, 1],
+    ]);
+  });
+
+  it("follows gradual turnover and collapses mapped resumed games", () => {
+    const matches = [
+      rosterMatch(0, ["1", "2"], ["3", "4"]),
+      rosterMatch(1, ["1", "5"], ["3", "6"]),
+      rosterMatch(2, ["5", "7"], ["6", "8"]),
+      rosterMatch(3, ["6", "8"], ["5", "7"]),
+    ];
+    const previous = Preconditions.checkExists(matches[2]);
+    const resumed = Preconditions.checkExists(matches[3]);
+    resumed.MatchInfo.MapVariant = previous.MatchInfo.MapVariant;
+    const response = assemble(matches);
+    expect(detailAt(response, 3).teams.map((team) => team.seriesTeamId)).toEqual([1, 0]);
+    expect(aggregate(response)).toMatchObject({
+      gamesPlayed: 4,
+      completedGameCount: 3,
+      teams: [
+        { seriesTeamId: 0, gamesWon: 2 },
+        { seriesTeamId: 1, gamesWon: 1 },
+      ],
     });
   });
 
-  it("declines crossed or conflicting substitution-aware mappings", () => {
-    expect.assertions(4);
+  it("declines balanced crossed rosters without discarding match details", () => {
     const anchor = aFakeSeriesDetailMatchWith(0);
     const crossed = aFakeSeriesDetailMatchWith(1);
     crossed.Players[0] = { ...Preconditions.checkExists(crossed.Players[0]), PlayerId: "0400000000000000" };
     crossed.Players[2] = { ...Preconditions.checkExists(crossed.Players[2]), PlayerId: "0100000000000000" };
-    const substitution = aFakeSeriesDetailMatchWith(1, false, true);
-    const conflicting = aFakeSeriesDetailMatchWith(2);
-    conflicting.Players[3] = { ...Preconditions.checkExists(conflicting.Players[3]), PlayerId: "0900000000000000" };
-    for (const matches of [
-      [anchor, crossed],
-      [anchor, substitution, conflicting],
-    ]) {
-      const response = assemble(matches, { teamMappingMode: "substitution-aware" });
-      expect(response.aggregation).toEqual({ status: "unavailable", reason: "ambiguous-team-mapping" });
-      expect(detailAt(response, 0).teams.map((team) => team.seriesTeamId)).toEqual([null, null]);
+    const response = assemble([anchor, crossed], { teamMappingMode: "substitution-aware" });
+    expect(response.aggregation).toEqual({ status: "unavailable", reason: "ambiguous-team-mapping" });
+    expect(detailAt(response, 0).teams.map((team) => team.seriesTeamId)).toEqual([null, null]);
+  });
+
+  it.each(["disconnected rosters", "coincident starts"])("retains details but declines totals for %s", (scenario) => {
+    const anchor = rosterMatch(0, ["1", "2"], ["3", "4"]);
+    const later =
+      scenario === "disconnected rosters"
+        ? rosterMatch(1, ["5", "6"], ["7", "8"])
+        : rosterMatch(1, ["1", "2"], ["3", "4"]);
+    if (scenario === "coincident starts") {
+      later.MatchInfo.StartTime = anchor.MatchInfo.StartTime;
     }
+    const response = assemble([anchor, later]);
+    expect(response.aggregation).toEqual({ status: "unavailable", reason: "ambiguous-team-mapping" });
+    expect(detailAt(response, 0).teams.map((team) => team.seriesTeamId)).toEqual([null, null]);
+    expect(detailAt(response, 1).teams.map((team) => team.seriesTeamId)).toEqual([null, null]);
+    expect(detailAt(response, 1).players).toEqual(
+      mapMatchDetail(later, { mapName: null, modeName: null, mapThumbnailUrl: null }).players,
+    );
   });
 
   it("preserves duplicates in the response without duplicating aggregate counts", () => {
     const match = aFakeSeriesDetailMatchWith(0);
+    const swapped = aFakeSeriesDetailMatchWith(1, true, true);
     const response = mapSeriesDetail(
       "series",
-      [match.MatchId, match.MatchId],
-      [resolved(match), resolved(match)],
-      [match],
+      [swapped.MatchId, match.MatchId, swapped.MatchId],
+      [resolved(swapped), resolved(match), resolved(swapped)],
+      [match, swapped],
     );
-    expect(response.matches.results).toHaveLength(2);
-    expect(aggregate(response).gamesPlayed).toBe(1);
-    expect(aggregate(response).players.map((player) => player.gamesPlayed)).toEqual([1, 1, 1, 1]);
+    expect(response.matches.results.map((result) => result.matchId)).toEqual(["match-1", "match-0", "match-1"]);
+    expect(detailAt(response, 0).teams.map((team) => team.seriesTeamId)).toEqual([3, 7]);
+    expect(detailAt(response, 2)).toEqual(detailAt(response, 0));
+    expect(aggregate(response).gamesPlayed).toBe(2);
+    expect(aggregate(response).players.find((player) => player.playerId === "0900000000000000")?.gamesPlayed).toBe(1);
   });
 
   it("preserves partial failures and duplicate order without success-shaped totals", () => {
@@ -266,6 +352,16 @@ describe("mapSeriesDetail", () => {
     expect(assemble([oneTeam]).aggregation).toEqual({ status: "unavailable", reason: "ambiguous-team-mapping" });
     const unknownTeam = { ...match, Players: match.Players.map((player) => ({ ...player, LastTeamId: 99 })) };
     expect(assemble([unknownTeam]).aggregation).toEqual({ status: "unavailable", reason: "ambiguous-team-mapping" });
+    const unknownStats = structuredClone(match);
+    Preconditions.checkExists(unknownStats.Players[0]).PlayerTeamStats.push({
+      ...Preconditions.checkExists(unknownStats.Players[0]?.PlayerTeamStats[0]),
+      TeamId: 99,
+    });
+    const response = assemble([unknownStats]);
+    expect(response.aggregation).toEqual({ status: "unavailable", reason: "ambiguous-team-mapping" });
+    expect(detailAt(response, 0).players).toEqual(
+      mapMatchDetail(unknownStats, { mapName: null, modeName: null, mapThumbnailUrl: null }).players,
+    );
   });
 
   it("rejects extra, duplicate, missing or incorrectly identified raw input and unordered results", () => {
