@@ -36,6 +36,7 @@ import type { LogService } from "../log/types";
 import { EndUserError, EndUserErrorType } from "../../base/end-user-error";
 import { MapsFormatType, MapsPlaylistType } from "../database/types/guild_config";
 import type { XboxService } from "../xbox/xbox";
+import { resolveMatchDerivedSeriesTeams } from "./match-derived-series-team-mapping";
 import type { IPlayerMatchesRateLimiter } from "./player-matches-rate-limiter";
 import { skillRankCombined } from "./skill-helpers";
 import type {
@@ -218,15 +219,14 @@ export class HaloService {
     }
   }
 
-  // `seriesMatches` anchors column order to the series' first match roster (falls back to
-  // `[match]`, i.e. the match's own raw order, when no wider series context is available), so a
-  // team swapping sides mid-series is displayed under the same column as its other games.
+  // Match-local raw fallback keeps a usable score when stable series ordering is unavailable;
+  // it does not guarantee that raw columns represent the same teams across matches.
   getMatchScore(
     match: MatchStats,
     locale: string,
     seriesMatches: MatchStats[] = [match],
   ): { gameScore: string; gameSubScore: string | null } {
-    const teams = this.getCanonicalTeams(seriesMatches, match);
+    const teams = this.getMatchDerivedTeams(seriesMatches, match);
     const scoreCompare = teams.map((team) => team.Stats.CoreStats.Score);
     const scoreString = scoreCompare.map((value) => value.toLocaleString(locale)).join(":");
 
@@ -240,6 +240,26 @@ export class HaloService {
     }
 
     return { gameScore: scoreString, gameSubScore: null };
+  }
+
+  private getMatchDerivedTeams(matches: MatchStats[], match: MatchStats): MatchStats["Teams"] {
+    if (matches.length < 2 || match.Teams.length !== 2) {
+      return match.Teams;
+    }
+    const matchIndex = matches.findIndex((seriesMatch) => seriesMatch.MatchId === match.MatchId);
+    if (matchIndex < 0) {
+      return match.Teams;
+    }
+    const result = resolveMatchDerivedSeriesTeams(matches)[matchIndex];
+    if (result?.status !== "resolved") {
+      return match.Teams;
+    }
+
+    const teamsByTeamId = new Map(match.Teams.map((team) => [team.TeamId, team]));
+    const orderedTeams = [...result.matchTeamIdToSeriesTeamId.entries()]
+      .sort(([, leftId], [, rightId]) => leftId - rightId)
+      .map(([teamId]) => teamsByTeamId.get(teamId));
+    return orderedTeams.length === 2 && orderedTeams.every((team) => team != null) ? orderedTeams : match.Teams;
   }
 
   getSeriesScore(matches: MatchStats[], locale: string, includeEmojis = false): string {
