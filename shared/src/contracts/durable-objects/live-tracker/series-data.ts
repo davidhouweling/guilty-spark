@@ -9,7 +9,7 @@ export const liveTrackerSeriesDataContract = defineContract(
       queueNumber: z.number(),
     }),
     teams: z.array(teamMappingSchema),
-    seriesScore: z.string(),
+    seriesScore: z.string().nullable(),
     matchIds: z.array(z.string()),
     discoveredMatches: z.record(z.string(), z.unknown()),
     rawMatches: z.array(z.unknown()),

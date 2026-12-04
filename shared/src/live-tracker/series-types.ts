@@ -25,7 +25,7 @@ export interface SeriesId {
 export interface SeriesData {
   readonly seriesId: SeriesId;
   readonly teams: readonly TeamMapping[];
-  readonly seriesScore: string;
+  readonly seriesScore: string | null;
   readonly matchIds: readonly string[];
   readonly discoveredMatches: ReadonlyMap<string, LiveTrackerMatchSummary>;
   readonly playersAssociationData: Record<string, PlayerAssociationData>;

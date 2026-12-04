@@ -43,7 +43,7 @@ export interface LiveTrackerState {
   };
   discoveredMatches: Record<string, LiveTrackerMatchSummary>;
   matchIds: string[];
-  seriesScore: string;
+  seriesScore: string | null;
   lastMessageState: {
     matchCount: number;
     substitutionCount: number;

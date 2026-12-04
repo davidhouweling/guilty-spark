@@ -46,7 +46,7 @@ export function aFakeSeriesViewModelArgsWith(
     series: {
       title: `Queue #${state.queueNumber.toString()} Series Stats`,
       subtitle: state.guildName,
-      score: state.seriesScore,
+      score: state.seriesScore ?? "Unavailable",
     },
     matches,
     rawMatches,

@@ -47,9 +47,11 @@ export class LiveTrackerEmbed extends BaseTableEmbed {
     const userDisplay = `<@${userId}>`;
     const statusText = this.getStatusText(status, isPaused);
     const embedColor = this.getEmbedColor(status, isPaused);
+    const displaySeriesScore =
+      seriesData != null ? seriesData.seriesScore : seriesScore === undefined ? "🦅 0:0 🐍" : seriesScore;
 
     const titles = hasMatches
-      ? ["Game", "Duration", `Score${seriesScore?.includes("🦅") === true ? " (🦅:🐍)" : ""}`]
+      ? ["Game", "Duration", `Score${displaySeriesScore?.includes("🦅") === true ? " (🦅:🐍)" : ""}`]
       : ["Status"];
 
     // Build all table data rows
@@ -116,7 +118,7 @@ export class LiveTrackerEmbed extends BaseTableEmbed {
     })();
 
     const postTableFieldsContent = [
-      seriesData?.seriesScore ?? seriesScore ?? "🦅 0:0 🐍",
+      displaySeriesScore ?? "",
       hasMatches
         ? discordService.getTimestamp(
             this.toISOString(Preconditions.checkExists(enrichedMatches[enrichedMatches.length - 1]).endTime),
@@ -214,15 +216,13 @@ export class LiveTrackerEmbed extends BaseTableEmbed {
       if (currentRowIndex >= dataRows.length) {
         this.addSeparatorField(embed);
 
-        // Use series data if available, otherwise fall back to local series score
-        const displaySeriesScore = seriesData?.seriesScore ?? seriesScore ?? "🦅 0:0 🐍";
-        const seriesScoreLabel = seriesData != null ? "NeatQueue Series Score" : "Series score";
-
-        embed.fields.push({
-          name: seriesScoreLabel,
-          value: displaySeriesScore,
-          inline: true,
-        });
+        if (displaySeriesScore !== null) {
+          embed.fields.push({
+            name: seriesData != null ? "NeatQueue Series Score" : "Series score",
+            value: displaySeriesScore,
+            inline: true,
+          });
+        }
         embed.fields.push({
           name: "Last game completed",
           value: hasMatches
