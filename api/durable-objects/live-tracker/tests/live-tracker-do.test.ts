@@ -3687,6 +3687,39 @@ describe("LiveTrackerDO", () => {
       );
     });
 
+    it("clears the channel score when a paused tracker loses history during substitution", async () => {
+      const trackerState = createTrackerStateWithPlayer("player1");
+      trackerState.status = "paused";
+      trackerState.isPaused = true;
+      trackerState.matchIds = ["expired-match"];
+      trackerState.seriesScore = "2:1";
+      trackerState.channelManagePermissionCache = true;
+      storageGetSpy.mockResolvedValue(trackerState);
+
+      const newPlayer = createTestPlayer("newplayer", "newplayer", "0003", "New Player");
+      vi.spyOn(services.discordService, "getGuildMember").mockResolvedValue(newPlayer);
+      vi.spyOn(services.haloService, "getSeriesFromDiscordQueue").mockResolvedValue([]);
+      const kvGetSpy: MockInstance = vi.spyOn(env.APP_DATA, "get");
+      kvGetSpy.mockResolvedValue(null);
+      vi.spyOn(services.databaseService, "getGuildConfig").mockResolvedValue(
+        aFakeGuildConfigRow({ NeatQueueInformerLiveTrackingChannelName: "Y" }),
+      );
+      const channel: APIChannel = {
+        id: trackerState.channelId,
+        name: "queue┊2﹕1",
+        position: 0,
+        type: ChannelType.GuildText,
+      };
+      vi.spyOn(services.discordService, "getChannel").mockResolvedValue(channel);
+      const updateChannelSpy = vi.spyOn(services.discordService, "updateChannel").mockResolvedValue(channel);
+
+      const response = await liveTrackerDO.fetch(createSubstitutionRequest("player1", "newplayer"));
+
+      expect(response.status).toBe(200);
+      expect(trackerState.seriesScore).toBeNull();
+      expect(updateChannelSpy).toHaveBeenCalledWith(trackerState.channelId, expect.objectContaining({ name: "queue" }));
+    });
+
     it("swaps teams when the subbed in player is already on another team", async () => {
       const trackerState = createTrackerStateWithPlayer("player1");
       storageGetSpy.mockResolvedValue(trackerState);

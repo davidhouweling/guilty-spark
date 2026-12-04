@@ -608,7 +608,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       await this.fetchAndMergeSeriesData(trackerState);
       const previousSeriesScore = trackerState.seriesScore;
       const score = await this.computeAndUpdateSeriesScore(trackerState);
-      const scoreRecovered = previousSeriesScore == null && score.seriesScore != null;
+      const scoreAvailabilityChanged = (previousSeriesScore == null) !== (score.seriesScore == null);
 
       const rosters = trackerState.teams.map((team) => team.playerIds);
       const { teamIndex, isSwap } = applyRosterSubstitution(rosters, {
@@ -655,7 +655,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       });
 
       await this.setState(trackerState);
-      if (scoreRecovered) {
+      if (scoreAvailabilityChanged) {
         await this.updateChannelName(trackerState, score.seriesScoreWithEmoji, true);
       }
 
