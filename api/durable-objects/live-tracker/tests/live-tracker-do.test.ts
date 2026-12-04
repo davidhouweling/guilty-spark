@@ -2985,6 +2985,70 @@ describe("LiveTrackerDO", () => {
         },
       );
 
+      it("restores the channel score when retained history resolves without new matches", async () => {
+        const trackerState = aFakeStateWith({
+          searchStartTime: subMinutes(new Date(), 1).toISOString(),
+          matchIds: ["restored"],
+          discoveredMatches: { restored: aMatchSummaryWith({ matchId: "restored" }) },
+          lastMessageState: { matchCount: 1, substitutionCount: 0 },
+          seriesScore: null,
+          channelManagePermissionCache: true,
+        });
+        storageGetSpy.mockResolvedValue(trackerState);
+        const sourceMatch = Preconditions.checkExists(getMatchStats("9535b946-f30c-4a43-b852-000000slayer"));
+        const match: MatchStats = {
+          ...sourceMatch,
+          MatchId: "restored",
+          MatchInfo: {
+            ...sourceMatch.MatchInfo,
+            StartTime: new Date().toISOString(),
+            EndTime: new Date().toISOString(),
+          },
+        };
+        let historyAvailable = false;
+        const kvGetSpy: MockInstance = vi.spyOn(env.APP_DATA, "get");
+        kvGetSpy.mockImplementation(async (key: string) =>
+          Promise.resolve(historyAvailable ? { ...match, MatchId: key.replace("live-tracker-match:", "") } : null),
+        );
+        vi.spyOn(services.haloService, "getSeriesFromDiscordQueue").mockResolvedValue([]);
+        vi.spyOn(services.haloService, "getSeriesScore").mockReturnValue("2:1");
+        vi.spyOn(services.discordService, "editMessage").mockResolvedValue(apiMessage);
+        const channel: APIChannel = {
+          id: trackerState.channelId,
+          name: "queue┊🦅2﹕1🐍",
+          position: 0,
+          type: ChannelType.GuildText,
+        };
+        let channelName = channel.name;
+        vi.spyOn(services.discordService, "getChannel").mockImplementation(async () =>
+          Promise.resolve({ ...channel, name: channelName }),
+        );
+        const updateChannelSpy = vi
+          .spyOn(services.discordService, "updateChannel")
+          .mockImplementation(async (_channelId, data) => {
+            channelName = data.name ?? channelName;
+            return Promise.resolve({ ...channel, name: channelName });
+          });
+
+        await liveTrackerDO.alarm();
+        expect(channelName).toBe("queue");
+        expect(trackerState.seriesScore).toBeNull();
+        trackerState.refreshInProgress = false;
+        trackerState.refreshStartedAt = undefined;
+
+        historyAvailable = true;
+        await liveTrackerDO.alarm();
+
+        expect(trackerState.seriesScore).toBe("2:1");
+        expect(updateChannelSpy).toHaveBeenCalledTimes(2);
+        expect(channelName).toBe("queue┊2﹕1");
+        expect(updateChannelSpy).toHaveBeenNthCalledWith(
+          2,
+          trackerState.channelId,
+          expect.objectContaining({ name: "queue┊2﹕1" }),
+        );
+      });
+
       it("updates channel name with emoji series score when enabled", async (): Promise<void> => {
         const trackerState = aFakeStateWith({
           guildId: "test-guild-id",

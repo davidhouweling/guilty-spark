@@ -606,7 +606,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     try {
       // sync any matches that just completed prior to the substitution
       await this.fetchAndMergeSeriesData(trackerState);
-      await this.computeAndUpdateSeriesScore(trackerState);
+      const previousSeriesScore = trackerState.seriesScore;
+      const score = await this.computeAndUpdateSeriesScore(trackerState);
+      const scoreRecovered = previousSeriesScore == null && score.seriesScore != null;
 
       const rosters = trackerState.teams.map((team) => team.playerIds);
       const { teamIndex, isSwap } = applyRosterSubstitution(rosters, {
@@ -653,6 +655,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       });
 
       await this.setState(trackerState);
+      if (scoreRecovered) {
+        await this.updateChannelName(trackerState, score.seriesScoreWithEmoji, true);
+      }
 
       this.logService.info(
         `LiveTracker: Processed substitution for queue ${trackerState.queueNumber.toString()}`,
@@ -982,7 +987,12 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
   ): Promise<LiveTrackerEmbedData> {
     const currentTime = new Date();
     await this.fetchAndMergeSeriesData(trackerState);
-    const { seriesScore, completedGameCount } = await this.computeAndUpdateSeriesScore(trackerState);
+    const previousSeriesScore = trackerState.seriesScore;
+    const { seriesScore, seriesScoreWithEmoji, completedGameCount } =
+      await this.computeAndUpdateSeriesScore(trackerState);
+    if (previousSeriesScore == null && seriesScore != null) {
+      await this.updateChannelName(trackerState, seriesScoreWithEmoji, true);
+    }
     const enrichedMatches = Object.values(trackerState.discoveredMatches);
     const showGenerateMapsButton = await this.shouldShowGenerateMapsButton(trackerState);
     const plannedMaps = await this.getPlannedMaps();
@@ -1231,6 +1241,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     const currentTime = new Date();
     trackerState.lastUpdateTime = currentTime.toISOString();
 
+    const previousSeriesScore = trackerState.seriesScore;
     const { seriesScore, seriesScoreWithEmoji, completedGameCount } =
       await this.computeAndUpdateSeriesScore(trackerState);
     if (enrichedMatches.length > 0) {
@@ -1267,7 +1278,11 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       },
     );
 
-    await this.updateChannelName(trackerState, seriesScoreWithEmoji, false);
+    await this.updateChannelName(
+      trackerState,
+      seriesScoreWithEmoji,
+      previousSeriesScore == null && seriesScore != null,
+    );
     await this.updateLiveTrackerMessage(trackerState, liveTrackerEmbed);
   }
 
