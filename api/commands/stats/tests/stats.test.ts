@@ -3312,6 +3312,51 @@ describe("StatsCommand", () => {
         expect(getLastManualMetadata()).toMatchObject({ queueNumber: 42, queueChannelId: "queue-a" });
       });
 
+      it("preserves an unset result when refreshing only the queue number", async () => {
+        vi.spyOn(services.discordService, "getInteractionMetadata").mockResolvedValue({
+          ...previewMetadata,
+          selectedSeriesOutcome: undefined,
+        });
+        vi.spyOn(services.databaseService, "findNeatQueueConfig").mockResolvedValue([
+          aFakeNeatQueueConfigRow({ ChannelId: "queue-a" }),
+        ]);
+
+        const { jobToComplete } = statsCommand.execute(aQueueNumberModalSubmitWith("42"));
+        await jobToComplete?.();
+
+        const payload = Preconditions.checkExists(updateDeferredReplySpy.mock.calls[0]?.[1]);
+        expect(payload.embeds?.[0]?.description).toContain("Final result: Select a final result");
+        expect(payload.embeds?.[0]?.description).not.toContain("Final result: Eagle wins");
+        expect(getLastManualMetadata()).toMatchObject({ selectedSeriesOutcome: undefined });
+      });
+
+      it("keeps matching empty completion rosters from triggering reconfirmation", async () => {
+        const ctf = Preconditions.checkExists(getMatchStats(ctfMatchId));
+        const final = Preconditions.checkExists(getMatchStats(slayerMatchId));
+        const emptyTeamId = Preconditions.checkExists(final.Teams[0]).TeamId;
+        const finalWithoutSide = {
+          ...final,
+          Players: final.Players.filter((player) => player.LastTeamId !== emptyTeamId),
+        };
+        vi.spyOn(services.haloService, "getMatchDetails").mockResolvedValue([ctf, finalWithoutSide]);
+        vi.spyOn(services.discordService, "getInteractionMetadata").mockResolvedValue({
+          ...previewMetadata,
+          teams: deriveManualSeriesTeams(finalWithoutSide, new Map(), new Map()),
+          selectedSeriesOutcome: "TEAM_0",
+        });
+        vi.spyOn(services.databaseService, "findNeatQueueConfig").mockResolvedValue([
+          aFakeNeatQueueConfigRow({ ChannelId: "queue-a" }),
+        ]);
+
+        const { jobToComplete } = statsCommand.execute(aQueueNumberModalSubmitWith("42"));
+        await jobToComplete?.();
+
+        expect(updateDeferredReplySpy.mock.calls[0]?.[1].embeds?.[0]?.description).not.toContain(
+          "Displayed teams changed",
+        );
+        expect(getLastManualMetadata()).toMatchObject({ selectedSeriesOutcome: "TEAM_0" });
+      });
+
       it("asks for the queue channel when several queues are configured, then returns to the preview", async () => {
         vi.spyOn(services.discordService, "getInteractionMetadata").mockResolvedValue(previewMetadata);
         vi.spyOn(services.databaseService, "findNeatQueueConfig").mockResolvedValue([

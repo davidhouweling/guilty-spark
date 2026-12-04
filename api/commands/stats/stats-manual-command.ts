@@ -921,10 +921,10 @@ export class StatsManualHandler {
       const previousXuids = previous?.players.map((player) => player.xuid).sort() ?? [];
       return (
         previous?.name === team.name &&
-        xuids.length > 0 &&
         xuids.length === previousXuids.length &&
         new Set(xuids).size === xuids.length &&
-        xuids.every((xuid, playerIndex) => /^\d+$/.test(xuid) && xuid === previousXuids[playerIndex])
+        (xuids.length === 0 ||
+          xuids.every((xuid, playerIndex) => /^\d+$/.test(xuid) && xuid === previousXuids[playerIndex]))
       );
     });
   }
@@ -961,7 +961,9 @@ export class StatsManualHandler {
     const previousOutcome = selectedMatchIds == null ? previewMetadata.selectedSeriesOutcome : undefined;
     const selectedSeriesOutcome = binding.needsReconfirmation
       ? undefined
-      : (previousOutcome ?? derivedSeriesOutcome ?? undefined);
+      : selectedMatchIds != null
+        ? (previousOutcome ?? derivedSeriesOutcome ?? undefined)
+        : (previousOutcome ?? undefined);
     const derivedResultLabel =
       derivedSeriesOutcome == null
         ? "Could not determine automatically"
