@@ -448,6 +448,44 @@ describe("LiveTrackerPresenter live detail integration", () => {
     expect(model.state?.matches[0]?.gameScore).toBe("50:40");
   });
 
+  it("preserves an explicitly unavailable live series score when matching detail is loaded", () => {
+    const summary = Preconditions.checkExists(sampleLiveTrackerStateMessage.data.matchSummaries[0]);
+    const detail = aFakeMatchDetailWith({
+      matchId: summary.matchId,
+      teams: [aFakeTeamWith({ name: "Cobra" }), aFakeTeamWith({ matchTeamId: 19, seriesTeamId: 1, name: "Eagle" })],
+    });
+    const model = presentSnapshot({
+      ...new MockLiveTrackerStore().getSnapshot(),
+      lastStateMessage: {
+        ...sampleLiveTrackerStateMessage,
+        data: {
+          ...sampleLiveTrackerStateMessage.data,
+          seriesScore: null,
+          teams: sampleLiveTrackerStateMessage.data.teams.map((team, index) => ({
+            ...team,
+            name: index === 0 ? "Cobra" : "Eagle",
+          })),
+          matchSummaries: [{ ...summary, gameScore: "40:50", gameSubScore: "2:1" }],
+        },
+      },
+      seriesDetail: aFakeSeriesDetailResponseWith({
+        matches: { matchIds: [summary.matchId], results: [{ status: "resolved", matchId: summary.matchId, detail }] },
+        aggregation: {
+          status: "resolved",
+          gamesPlayed: 1,
+          completedGameCount: 1,
+          teams: [
+            aFakeSeriesTeamWith({ name: "Cobra" }),
+            aFakeSeriesTeamWith({ seriesTeamId: 1, gamesWon: 0, name: "Eagle" }),
+          ],
+          players: [],
+        },
+      }),
+    });
+    expect(model.state?.seriesScore).toBe("Unavailable");
+    expect(model.state?.matches[0]?.gameScore).toBe("50:40");
+  });
+
   it("loads condensed detail with the configured live display context and no credential hint", async (): Promise<void> => {
     const mockStore = new MockLiveTrackerStore();
     const createdConnections: MockLiveTrackerConnection[] = [];

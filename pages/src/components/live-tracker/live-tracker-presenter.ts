@@ -205,6 +205,7 @@ function withDetailScores(
   state: LiveTrackerStateRenderModel | null,
   detail: SeriesStatsViewModel | null,
   response: SeriesDetailResponse | null,
+  hasExplicitUnavailableSeriesScore: boolean,
 ): LiveTrackerStateRenderModel | null {
   if (state == null || state.matches.length === 0) {
     return state;
@@ -238,7 +239,7 @@ function withDetailScores(
   const configuredSeriesScore = getConfiguredSeriesScore(state, response);
   return {
     ...state,
-    seriesScore: configuredSeriesScore ?? detail.seriesScore,
+    seriesScore: hasExplicitUnavailableSeriesScore ? state.seriesScore : (configuredSeriesScore ?? detail.seriesScore),
     matches: state.matches.map((match) => {
       const score = scores.get(match.matchId);
       return {
@@ -383,10 +384,13 @@ export class LiveTrackerPresenter {
     }
 
     const medalMetadata = getMedalMetadata(snapshot.seriesDetail);
+    const hasExplicitUnavailableSeriesScore =
+      lastStateMessage?.type === "state" && lastStateMessage.data.seriesScore === null;
     const state = withDetailScores(
       lastStateMessage?.type === "state" ? toLiveTrackerStateRenderModel(lastStateMessage, medalMetadata) : null,
       detailModel,
       snapshot.seriesDetail,
+      hasExplicitUnavailableSeriesScore,
     );
     const substitutions = state?.type === "neatqueue" ? state.substitutions : [];
     const renderedMatchIds = new Set(detailModel?.matchDetails.map((match) => match.matchId));
