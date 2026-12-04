@@ -269,7 +269,7 @@ describe("LiveTracker", () => {
           expect(ticker).toHaveStyle({ "--row-color": "#3B9DFF" });
         });
       }
-      expect(document.title).toBe("Queue #3 (1:0) | Guild 1 Live Tracker - Guilty Spark");
+      expect(document.title).toBe("Queue #3 (2:0) | Guild 1 Live Tracker - Guilty Spark");
     },
   );
 

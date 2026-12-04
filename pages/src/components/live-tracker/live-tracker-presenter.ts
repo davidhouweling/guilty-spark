@@ -236,9 +236,7 @@ function withDetailScores(
   const configuredSeriesScore = getConfiguredSeriesScore(state, response);
   return {
     ...state,
-    seriesScore: hasExplicitUnavailableSeriesScore
-      ? state.seriesScore
-      : (configuredSeriesScore ?? UNAVAILABLE_SCORE),
+    seriesScore: hasExplicitUnavailableSeriesScore ? state.seriesScore : (configuredSeriesScore ?? UNAVAILABLE_SCORE),
     matches: state.matches.map((match) => {
       const score = scores.get(match.matchId);
       return {
