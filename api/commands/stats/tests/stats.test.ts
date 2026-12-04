@@ -37,6 +37,9 @@ import {
 } from "@guilty-spark/shared/halo/leaderboard";
 import { LeaderboardPlayerRelationshipMetric } from "@guilty-spark/shared/halo/leaderboard-formatting";
 import { StatsCommand } from "../stats";
+import { deriveManualSeriesTeams, getManualSeriesFinalMatch } from "../manual-series";
+import type { ManualFlowMetadata } from "../stats-flow-types";
+import { resolveMatchDerivedSeriesTeams } from "../../../services/halo/match-derived-series-team-mapping";
 import type { Services } from "../../../services/install";
 import { installFakeServicesWith } from "../../../services/fakes/services";
 import {
@@ -1621,6 +1624,40 @@ describe("StatsCommand", () => {
     const ctfMatchId = "d81554d7-ddfe-44da-a6cb-000000000ctf";
     let setInteractionMetadataSpy: MockInstance<typeof services.discordService.setInteractionMetadata>;
 
+    function teamsForMatches(matches: MatchStats[]): ManualFlowMetadata["teams"] {
+      const final = Preconditions.checkExists(getManualSeriesFinalMatch(matches));
+      const result = resolveMatchDerivedSeriesTeams(matches).find((entry) => entry.matchId === final.MatchId);
+      return deriveManualSeriesTeams(
+        final,
+        new Map(),
+        new Map(),
+        result?.status === "resolved" ? result.matchTeamIdToSeriesTeamId : undefined,
+      );
+    }
+
+    function tradedMatches(): MatchStats[] {
+      return [
+        aMatchWithSwappableRosters({
+          matchId: "trade-anchor",
+          startTime: "2026-10-03T10:00:00Z",
+          mapAssetId: "trade-map-1",
+          team0PlayerIds: ["1", "2", "3", "4"],
+          team1PlayerIds: ["5", "6", "7", "8"],
+          team0Outcome: MatchOutcome.Win,
+          team1Outcome: MatchOutcome.Loss,
+        }),
+        aMatchWithSwappableRosters({
+          matchId: "trade-final",
+          startTime: "2026-10-03T10:15:00Z",
+          mapAssetId: "trade-map-2",
+          team0PlayerIds: ["5", "6", "1", "9"],
+          team1PlayerIds: ["2", "3", "4", "7"],
+          team0Outcome: MatchOutcome.Loss,
+          team1Outcome: MatchOutcome.Win,
+        }),
+      ];
+    }
+
     function mockLinkedPlayerWithRecentGames(): void {
       vi.spyOn(services.databaseService, "getDiscordAssociations").mockResolvedValue([
         aFakeDiscordAssociationsRow({ DiscordId: "invoker-id", XboxId: "xuid-1" }),
@@ -1959,10 +1996,7 @@ describe("StatsCommand", () => {
         queueChannelId: null,
         selectedPlayerId: "invoker-id",
       };
-      const teams = [
-        { name: "Eagle", players: [{ xuid: "0100000000000000", gamertag: "gamertag01", discordId: "discord-1" }] },
-        { name: "Cobra", players: [{ xuid: "0400000000000000", gamertag: "gamertag04", discordId: "discord-4" }] },
-      ];
+      const teams = teamsForMatches([Preconditions.checkExists(getMatchStats(slayerMatchId))]);
       let searchGuildMembersSpy: MockInstance<typeof services.discordService.searchGuildMembers>;
 
       beforeEach(() => {
@@ -2245,6 +2279,78 @@ describe("StatsCommand", () => {
         expect(payload.embeds?.[1]?.description).toContain("**Cobra:** <@discord-4> <@discord-8>");
       });
 
+      it("aligns final teams, score and winner after a swap with a trade and substitute", async () => {
+        const matches = tradedMatches();
+        vi.spyOn(services.discordService, "getInteractionMetadata").mockResolvedValue(baseMetadata);
+        vi.spyOn(services.haloService, "getMatchDetails").mockResolvedValue(matches);
+        vi.spyOn(services.haloService, "getPlayerXuidsToGametags").mockResolvedValue(new Map());
+        vi.spyOn(services.databaseService, "getDiscordAssociationsByXboxId").mockResolvedValue([]);
+
+        const { jobToComplete } = statsCommand.execute(
+          aManualSelectInteractionWith(ComponentType.StringSelect, "btn_stats_manual_games_select", [
+            "trade-anchor",
+            "trade-final",
+          ]),
+        );
+        await jobToComplete?.();
+
+        const payload = Preconditions.checkExists(updateDeferredReplySpy.mock.calls[0]?.[1]);
+        expect(payload.embeds?.[0]?.description).toContain("Derived result: Eagle wins (🦅 2:0 🐍)");
+        expect(payload.embeds?.[1]?.title).toContain("(🦅 2:0 🐍)");
+        expect(payload.embeds?.[1]?.description).toContain("**Eagle:** 2 3 4 7");
+        expect(payload.embeds?.[1]?.description).toContain("**Cobra:** 5 6 1 9");
+        expect(getLastManualMetadata()).toMatchObject({ selectedSeriesOutcome: "TEAM_0" });
+      });
+
+      it("recalculates the result when selecting different games with the same displayed teams", async () => {
+        const match = Preconditions.checkExists(tradedMatches()[0]);
+        const matches = [match];
+        vi.spyOn(services.haloService, "getMatchDetails").mockResolvedValue(matches);
+        vi.spyOn(services.discordService, "getInteractionMetadata").mockResolvedValue({
+          ...baseMetadata,
+          selectedMatchIds: ["previous-selection"],
+          teams: teamsForMatches(matches),
+          selectedSeriesOutcome: "TEAM_1",
+        });
+
+        const { jobToComplete } = statsCommand.execute(
+          aManualSelectInteractionWith(ComponentType.StringSelect, "btn_stats_manual_games_select", [match.MatchId]),
+        );
+        await jobToComplete?.();
+
+        const payload = Preconditions.checkExists(updateDeferredReplySpy.mock.calls[0]?.[1]);
+        expect(payload.embeds?.[0]?.description).toContain("Final result: Eagle wins");
+        expect(getLastManualMetadata()).toMatchObject({ selectedSeriesOutcome: "TEAM_0" });
+      });
+
+      it("clears and explains previous edits when game selection reverses displayed teams", async () => {
+        const matches = tradedMatches();
+        const final = Preconditions.checkExists(matches[1]);
+        vi.spyOn(services.haloService, "getMatchDetails").mockResolvedValue(matches);
+        vi.spyOn(services.discordService, "getInteractionMetadata").mockResolvedValue({
+          ...baseMetadata,
+          selectedMatchIds: ["trade-final"],
+          teams: deriveManualSeriesTeams(final, new Map(), new Map()),
+          seriesScore: { team0: 3, team1: 1 },
+          selectedSeriesOutcome: "TEAM_0",
+        });
+
+        const { jobToComplete } = statsCommand.execute(
+          aManualSelectInteractionWith(ComponentType.StringSelect, "btn_stats_manual_games_select", [
+            "trade-anchor",
+            "trade-final",
+          ]),
+        );
+        await jobToComplete?.();
+
+        const payload = Preconditions.checkExists(updateDeferredReplySpy.mock.calls[0]?.[1]);
+        expect(payload.embeds?.[0]?.description).toContain(
+          "Displayed teams changed; previous score and result were cleared",
+        );
+        expect(payload.embeds?.[0]?.description).toContain("Final result: Select a final result");
+        expect(getLastManualMetadata()).toMatchObject({ seriesScore: undefined, selectedSeriesOutcome: undefined });
+      });
+
       it("derives the default outcome after a substitute joins the team that swapped sides", async () => {
         vi.spyOn(services.discordService, "getInteractionMetadata").mockResolvedValue(baseMetadata);
         const matches = [
@@ -2330,6 +2436,8 @@ describe("StatsCommand", () => {
         const payload = Preconditions.checkExists(updateDeferredReplySpy.mock.calls[0]?.[1]);
         expect(payload.embeds?.[0]?.description).toContain("Derived result: Could not determine automatically");
         expect(payload.embeds?.[0]?.description).toContain("Final result: Select a final result");
+        expect(payload.embeds?.[0]?.description).not.toContain("null");
+        expect(payload.embeds?.[1]?.title).toBe("Series stats for queue #42");
         expect(payload.components?.[0]).toMatchObject({
           type: ComponentType.ActionRow,
           components: [
@@ -2382,13 +2490,13 @@ describe("StatsCommand", () => {
 
         expect(updateDeferredReplyWithErrorSpy).not.toHaveBeenCalled();
         expect(Preconditions.checkExists(updateDeferredReplySpy.mock.calls[0]?.[1]).embeds?.[0]?.description).toContain(
-          "Derived result: Could not determine automatically",
+          "Derived result: Eagle wins",
         );
 
         vi.spyOn(services.discordService, "getInteractionMetadata").mockResolvedValue({
           ...baseMetadata,
           selectedMatchIds: [ctfMatchId, slayerMatchId],
-          teams,
+          teams: teamsForMatches([incompleteFirstMatch, secondMatch]),
         });
         const { jobToComplete: selectOutcomeJob } = statsCommand.execute(
           aManualSelectInteractionWith(ComponentType.StringSelect, "btn_stats_manual_outcome_select", ["TEAM_0"]),
@@ -2403,6 +2511,9 @@ describe("StatsCommand", () => {
       });
 
       it("stores the adjusted outcome and marks it as the final result in the preview", async () => {
+        const associationsSpy = vi.spyOn(services.databaseService, "getDiscordAssociationsByXboxId");
+        const gamertagsSpy = vi.spyOn(services.haloService, "getPlayerXuidsToGametags");
+        const memberSearchSpy = vi.spyOn(services.discordService, "searchGuildMembers");
         vi.spyOn(services.discordService, "getInteractionMetadata").mockResolvedValue({
           ...baseMetadata,
           selectedMatchIds: [ctfMatchId, slayerMatchId],
@@ -2418,7 +2529,10 @@ describe("StatsCommand", () => {
         expect(updateDeferredReplyWithErrorSpy).not.toHaveBeenCalled();
         const payload = Preconditions.checkExists(updateDeferredReplySpy.mock.calls[0]?.[1]);
         expect(payload.embeds?.[0]?.description).toContain("Final result: Tie");
-        expect(getLastManualMetadata()).toMatchObject({ selectedSeriesOutcome: "TIE", teams });
+        expect(getLastManualMetadata()).toMatchObject({ selectedSeriesOutcome: "TIE" });
+        expect(associationsSpy).not.toHaveBeenCalled();
+        expect(gamertagsSpy).not.toHaveBeenCalled();
+        expect(memberSearchSpy).not.toHaveBeenCalled();
       });
     });
 
@@ -2452,6 +2566,14 @@ describe("StatsCommand", () => {
       let persistReconciledSeriesDataSpy: MockInstance<typeof services.leaderboardService.persistReconciledSeriesData>;
 
       async function confirm(): Promise<void> {
+        const metadata = await services.discordService.getInteractionMetadata<ManualFlowMetadata>("test");
+        if (metadata != null) {
+          const matches = await services.haloService.getMatchDetails(metadata.selectedMatchIds ?? []);
+          vi.spyOn(services.discordService, "getInteractionMetadata").mockResolvedValue({
+            ...metadata,
+            teams: teamsForMatches(matches),
+          });
+        }
         const { response, jobToComplete } = statsCommand.execute(confirmInteraction);
         expect(response).toMatchObject({ type: InteractionResponseType.UpdateMessage });
         await jobToComplete?.();
@@ -2486,6 +2608,55 @@ describe("StatsCommand", () => {
           .spyOn(services.leaderboardService, "persistReconciledSeriesData")
           .mockResolvedValue();
       });
+
+      it.each([
+        { scenario: "edited raw-side teams", edited: true, reversedLabels: false },
+        { scenario: "unedited raw-side teams", edited: false, reversedLabels: false },
+        { scenario: "reversed labels", edited: true, reversedLabels: true },
+      ])(
+        "refreshes $scenario without publishing until a fresh result is confirmed",
+        async ({ edited, reversedLabels }) => {
+          const matches = tradedMatches();
+          const final = Preconditions.checkExists(matches[1]);
+          vi.spyOn(services.haloService, "getMatchDetails").mockResolvedValue(matches);
+          const metadataSpy = vi.spyOn(services.discordService, "getInteractionMetadata").mockResolvedValue({
+            ...confirmedMetadata,
+            selectedMatchIds: ["trade-anchor", "trade-final"],
+            teams: reversedLabels
+              ? teamsForMatches(matches)?.map((team) => ({
+                  ...team,
+                  name: team.name === "Eagle" ? "Cobra" : "Eagle",
+                }))
+              : deriveManualSeriesTeams(final, new Map(), new Map()),
+            seriesScore: edited ? { team0: 3, team1: 1 } : undefined,
+            selectedSeriesOutcome: edited ? "TEAM_0" : undefined,
+          });
+
+          const { jobToComplete } = statsCommand.execute(confirmInteraction);
+          await jobToComplete?.();
+
+          expect(createMessageSpy).not.toHaveBeenCalled();
+          expect(cacheDiscordSeriesMatchIdsSpy).not.toHaveBeenCalled();
+          expect(updateDeferredReplySpy.mock.calls[0]?.[1].embeds?.[0]?.description).toContain(
+            "Displayed teams changed; previous score and result were cleared",
+          );
+          expect(getLastManualMetadata()).toMatchObject({ seriesScore: undefined, selectedSeriesOutcome: undefined });
+          metadataSpy.mockResolvedValue(getLastManualMetadata());
+
+          const { jobToComplete: selectResult } = statsCommand.execute(
+            aManualSelectInteractionWith(ComponentType.StringSelect, "btn_stats_manual_outcome_select", ["TEAM_1"]),
+          );
+          await selectResult?.();
+          metadataSpy.mockResolvedValue(getLastManualMetadata());
+          const { jobToComplete: confirmAgain } = statsCommand.execute(confirmInteraction);
+          await confirmAgain?.();
+
+          expect(createMessageSpy).toHaveBeenCalled();
+          expect(createMessageSpy.mock.calls[0]?.[1].embeds?.[0]?.fields).toContainEqual(
+            expect.objectContaining({ name: "Final series result", value: "Cobra wins" }),
+          );
+        },
+      );
 
       it("posts the overview to the command channel, threads the stats and skips the leaderboard without a queue channel", async () => {
         vi.spyOn(services.discordService, "getInteractionMetadata").mockResolvedValue(confirmedMetadata);
@@ -2602,18 +2773,11 @@ describe("StatsCommand", () => {
         expect(persistReconciledSeriesDataSpy).toHaveBeenCalledWith(expect.objectContaining({ seriesScore: "2:0" }));
       });
 
-      it.each([
-        { names: ["Eagle", "Cobra"], score: "3:1" },
-        { names: ["Cobra", "Eagle"], score: "1:1" },
-      ])("verifies manual score labels before naming the published thread: $names", async ({ names, score }) => {
+      it("preserves a verified manual score when the displayed teams are unchanged", async () => {
         vi.spyOn(services.discordService, "getInteractionMetadata").mockResolvedValue({
           ...confirmedMetadata,
           seriesScore: { team0: 3, team1: 1 },
           selectedSeriesOutcome: "TEAM_0",
-          teams: confirmedMetadata.teams.map((team, index) => ({
-            ...team,
-            name: Preconditions.checkExists(names[index]),
-          })),
         });
 
         await confirm();
@@ -2622,9 +2786,9 @@ describe("StatsCommand", () => {
         expect(startThreadFromMessageSpy).toHaveBeenCalledWith(
           "command-channel-id",
           "overview-message-id",
-          `Queue #20261003050709 series stats (🦅 ${score} 🐍)`,
+          "Queue #20261003050709 series stats (🦅 3:1 🐍)",
         );
-        expect(createMessageSpy.mock.calls[0]?.[1].embeds?.[0]?.title).toContain(`(🦅 ${score} 🐍)`);
+        expect(createMessageSpy.mock.calls[0]?.[1].embeds?.[0]?.title).toContain("(🦅 3:1 🐍)");
       });
 
       it("does not publish the overview when persisting manual-series match ids fails", async () => {
@@ -3068,10 +3232,7 @@ describe("StatsCommand", () => {
       const previewMetadata = {
         ...timestampMetadata,
         selectedMatchIds: [ctfMatchId, slayerMatchId],
-        teams: [
-          { name: "Eagle", players: [{ xuid: "0100000000000000", gamertag: "gamertag01", discordId: "discord-1" }] },
-          { name: "Cobra", players: [{ xuid: "0400000000000000", gamertag: "gamertag04", discordId: "discord-4" }] },
-        ],
+        teams: teamsForMatches([Preconditions.checkExists(getMatchStats(slayerMatchId))]),
         selectedSeriesOutcome: "TEAM_1",
       };
 
@@ -3151,6 +3312,51 @@ describe("StatsCommand", () => {
         expect(getLastManualMetadata()).toMatchObject({ queueNumber: 42, queueChannelId: "queue-a" });
       });
 
+      it("preserves an unset result when refreshing only the queue number", async () => {
+        vi.spyOn(services.discordService, "getInteractionMetadata").mockResolvedValue({
+          ...previewMetadata,
+          selectedSeriesOutcome: undefined,
+        });
+        vi.spyOn(services.databaseService, "findNeatQueueConfig").mockResolvedValue([
+          aFakeNeatQueueConfigRow({ ChannelId: "queue-a" }),
+        ]);
+
+        const { jobToComplete } = statsCommand.execute(aQueueNumberModalSubmitWith("42"));
+        await jobToComplete?.();
+
+        const payload = Preconditions.checkExists(updateDeferredReplySpy.mock.calls[0]?.[1]);
+        expect(payload.embeds?.[0]?.description).toContain("Final result: Select a final result");
+        expect(payload.embeds?.[0]?.description).not.toContain("Final result: Eagle wins");
+        expect(getLastManualMetadata()).toMatchObject({ selectedSeriesOutcome: undefined });
+      });
+
+      it("keeps matching empty completion rosters from triggering reconfirmation", async () => {
+        const ctf = Preconditions.checkExists(getMatchStats(ctfMatchId));
+        const final = Preconditions.checkExists(getMatchStats(slayerMatchId));
+        const emptyTeamId = Preconditions.checkExists(final.Teams[0]).TeamId;
+        const finalWithoutSide = {
+          ...final,
+          Players: final.Players.filter((player) => player.LastTeamId !== emptyTeamId),
+        };
+        vi.spyOn(services.haloService, "getMatchDetails").mockResolvedValue([ctf, finalWithoutSide]);
+        vi.spyOn(services.discordService, "getInteractionMetadata").mockResolvedValue({
+          ...previewMetadata,
+          teams: deriveManualSeriesTeams(finalWithoutSide, new Map(), new Map()),
+          selectedSeriesOutcome: "TEAM_0",
+        });
+        vi.spyOn(services.databaseService, "findNeatQueueConfig").mockResolvedValue([
+          aFakeNeatQueueConfigRow({ ChannelId: "queue-a" }),
+        ]);
+
+        const { jobToComplete } = statsCommand.execute(aQueueNumberModalSubmitWith("42"));
+        await jobToComplete?.();
+
+        expect(updateDeferredReplySpy.mock.calls[0]?.[1].embeds?.[0]?.description).not.toContain(
+          "Displayed teams changed",
+        );
+        expect(getLastManualMetadata()).toMatchObject({ selectedSeriesOutcome: "TEAM_0" });
+      });
+
       it("asks for the queue channel when several queues are configured, then returns to the preview", async () => {
         vi.spyOn(services.discordService, "getInteractionMetadata").mockResolvedValue(previewMetadata);
         vi.spyOn(services.databaseService, "findNeatQueueConfig").mockResolvedValue([
@@ -3202,10 +3408,7 @@ describe("StatsCommand", () => {
         queueChannelId: null,
         selectedPlayerId: "invoker-id",
         selectedMatchIds: [ctfMatchId, slayerMatchId],
-        teams: [
-          { name: "Eagle", players: [{ xuid: "0100000000000000", gamertag: "gamertag01", discordId: "discord-1" }] },
-          { name: "Cobra", players: [{ xuid: "0400000000000000", gamertag: "gamertag04", discordId: "discord-4" }] },
-        ],
+        teams: teamsForMatches([Preconditions.checkExists(getMatchStats(slayerMatchId))]),
         selectedSeriesOutcome: "TEAM_1",
       };
 
@@ -3283,6 +3486,25 @@ describe("StatsCommand", () => {
           seriesScore: { team0: 3, team1: 1 },
           selectedSeriesOutcome: "TEAM_0",
         });
+      });
+
+      it("does not apply a score submitted from a stale preview", async () => {
+        const matches = tradedMatches();
+        vi.spyOn(services.haloService, "getMatchDetails").mockResolvedValue(matches);
+        vi.spyOn(services.discordService, "getInteractionMetadata").mockResolvedValue({
+          ...previewMetadata,
+          selectedMatchIds: ["trade-anchor", "trade-final"],
+          teams: deriveManualSeriesTeams(Preconditions.checkExists(matches[1]), new Map(), new Map()),
+          selectedSeriesOutcome: undefined,
+        });
+
+        const { jobToComplete } = statsCommand.execute(aScoreModalSubmitWith("3", "1"));
+        await jobToComplete?.();
+
+        expect(updateDeferredReplySpy.mock.calls[0]?.[1].embeds?.[0]?.description).toContain(
+          "Displayed teams changed; previous score and result were cleared",
+        );
+        expect(getLastManualMetadata()).toMatchObject({ seriesScore: undefined, selectedSeriesOutcome: undefined });
       });
 
       it("keeps the adjusted score when the selected result still matches it", async () => {

@@ -40,6 +40,8 @@ import type { GuildConfigRow } from "../../services/database/types/guild_config"
 import { toMissingPermissionsError } from "../../base/missing-permissions-error";
 import { getSeriesStatsThreadName } from "../../services/discord/series-stats-thread-name";
 import { getDiscordSeriesScore, getVerifiedManualScore } from "../../services/discord/discord-series-score";
+import { resolveMatchDerivedSeriesTeams } from "../../services/halo/match-derived-series-team-mapping";
+import { resolveMatchDerivedSeriesScore } from "../../services/halo/match-derived-series-score";
 import {
   MANUAL_QUEUE_NUMBER_MIN,
   allocateManualQueueNumber,
@@ -63,7 +65,6 @@ export interface StatsManualCapabilities {
   createFixCancelActionRow(): APIMessageTopLevelComponent;
   getManualMetadataWithRetry(messageId: string): Promise<ManualFlowMetadata>;
   setManualMetadata(messageId: string, metadata: ManualFlowMetadata): Promise<void>;
-  deriveFixSeriesOutcome(series: MatchStats[]): FixSeriesOutcome;
   parseFixSeriesOutcome(value: string): FixSeriesOutcome;
   getFixSeriesOutcomeLabel(outcome: FixSeriesOutcome, teams: readonly { name: string }[]): string;
   getFixSeriesOutcomeOptions(
@@ -245,10 +246,6 @@ export class StatsManualHandler {
 
   private async setManualMetadata(messageId: string, metadata: ManualFlowMetadata): Promise<void> {
     await this.capabilities.setManualMetadata(messageId, metadata);
-  }
-
-  private deriveFixSeriesOutcome(series: MatchStats[]): FixSeriesOutcome {
-    return this.capabilities.deriveFixSeriesOutcome(series);
   }
 
   private parseFixSeriesOutcome(value: string): FixSeriesOutcome {
@@ -495,7 +492,6 @@ export class StatsManualHandler {
     await this.showManualSeriesPreview(interactionToken, locale, {
       metadata,
       series,
-      derivedSeriesOutcome: this.deriveManualSeriesOutcome(series),
     });
   }
 
@@ -668,12 +664,10 @@ export class StatsManualHandler {
         throw new EndUserError("Manual series stats only support games between two teams.");
       }
 
-      const teams = await this.resolveManualSeriesTeams(metadata.guildId, series);
-      const derivedSeriesOutcome = this.deriveManualSeriesOutcome(series);
       await this.showManualSeriesPreview(interaction.token, interaction.guild_locale ?? interaction.locale, {
-        metadata: { ...metadata, selectedMatchIds, teams, selectedSeriesOutcome: derivedSeriesOutcome ?? undefined },
+        metadata,
         series,
-        derivedSeriesOutcome,
+        selectedMatchIds,
       });
     } catch (error) {
       await discordService.updateDeferredReplyWithError(interaction.token, error);
@@ -695,9 +689,9 @@ export class StatsManualHandler {
           : undefined;
 
       await this.showManualSeriesPreview(interaction.token, interaction.guild_locale ?? interaction.locale, {
-        metadata: { ...metadata, selectedSeriesOutcome, seriesScore },
+        metadata,
         series,
-        derivedSeriesOutcome: this.deriveManualSeriesOutcome(series),
+        edits: { selectedSeriesOutcome, seriesScore },
       });
     } catch (error) {
       await discordService.updateDeferredReplyWithError(interaction.token, error);
@@ -772,9 +766,9 @@ export class StatsManualHandler {
       const series = await this.getManualSeriesMatches(metadata.selectedMatchIds ?? []);
 
       await this.showManualSeriesPreview(interaction.token, interaction.guild_locale ?? interaction.locale, {
-        metadata: { ...metadata, seriesScore, selectedSeriesOutcome: getOutcomeForManualSeriesScore(seriesScore) },
+        metadata,
         series,
-        derivedSeriesOutcome: this.deriveManualSeriesOutcome(series),
+        edits: { seriesScore, selectedSeriesOutcome: getOutcomeForManualSeriesScore(seriesScore) },
       });
     } catch (error) {
       await discordService.updateDeferredReplyWithError(interaction.token, error);
@@ -791,11 +785,23 @@ export class StatsManualHandler {
       : formatManualSeriesScore(metadata.seriesScore, locale, includeEmojis);
   }
 
-  private async resolveManualSeriesTeams(guildId: string, series: MatchStats[]): Promise<ManualSeriesTeam[]> {
+  private async resolveManualSeriesTeams(
+    metadata: ManualFlowMetadata,
+    series: MatchStats[],
+  ): Promise<ManualSeriesTeam[]> {
     const { databaseService, haloService } = this.services;
-    const mappings = resolveManualSeriesTeamMappings(series);
-    const displaySeries = mappings == null ? series : mapManualSeriesToStableTeams(series, mappings);
-    const finalMatch = Preconditions.checkExists(getManualSeriesFinalMatch(displaySeries), "Expected a final match");
+    const finalMatch = Preconditions.checkExists(getManualSeriesFinalMatch(series), "Expected a final match");
+    const result = resolveMatchDerivedSeriesTeams(series).find((entry) => entry.matchId === finalMatch.MatchId);
+    const teamMapping = result?.status === "resolved" ? result.matchTeamIdToSeriesTeamId : undefined;
+    const bindingTeams = deriveManualSeriesTeams(
+      finalMatch,
+      new Map<string, string>(),
+      new Map<string, string>(),
+      teamMapping,
+    );
+    if (this.hasSameManualTeamBinding(metadata, bindingTeams)) {
+      return Preconditions.checkExists(metadata.teams, "Expected existing manual series teams");
+    }
     const xuids = getManualSeriesPlayerXuids(finalMatch);
     const [associations, xuidToGamertag] = await Promise.all([
       databaseService.getDiscordAssociationsByXboxId(xuids),
@@ -812,7 +818,7 @@ export class StatsManualHandler {
         continue;
       }
 
-      const discordId = await this.findGuildMemberIdForGamertag(guildId, gamertag);
+      const discordId = await this.findGuildMemberIdForGamertag(metadata.guildId, gamertag);
       if (discordId == null) {
         continue;
       }
@@ -832,7 +838,7 @@ export class StatsManualHandler {
       assignedDiscordIds.add(discordId);
     }
 
-    return deriveManualSeriesTeams(finalMatch, xuidToGamertag, xuidToDiscordId);
+    return deriveManualSeriesTeams(finalMatch, xuidToGamertag, xuidToDiscordId, teamMapping);
   }
 
   private async findGuildMemberIdForGamertag(guildId: string, gamertag: string): Promise<string | undefined> {
@@ -869,14 +875,58 @@ export class StatsManualHandler {
   }
 
   private deriveManualSeriesOutcome(series: MatchStats[]): FixSeriesOutcome | null {
-    const orderedSeries = [...series].sort((left, right) =>
-      left.MatchInfo.StartTime.localeCompare(right.MatchInfo.StartTime),
-    );
-    const mappings = resolveManualSeriesTeamMappings(orderedSeries);
-    if (mappings == null) {
+    const score = resolveMatchDerivedSeriesScore(series);
+    if (score.status === "unavailable") {
       return null;
     }
-    return this.deriveFixSeriesOutcome(mapManualSeriesToStableTeams(orderedSeries, mappings));
+    return getOutcomeForManualSeriesScore({ team0: score.teams[0].wins, team1: score.teams[1].wins });
+  }
+
+  private async refreshManualTeams(
+    metadata: ManualFlowMetadata,
+    series: MatchStats[],
+    selectedMatchIds: string[],
+    hasPendingEdits = false,
+  ): Promise<{ metadata: ManualFlowMetadata; needsReconfirmation: boolean }> {
+    const teams = await this.resolveManualSeriesTeams(metadata, series);
+    const hasEdits = hasPendingEdits || metadata.seriesScore != null || metadata.selectedSeriesOutcome != null;
+    const needsReconfirmation = (metadata.teams != null || hasEdits) && !this.hasSameManualTeamBinding(metadata, teams);
+    return {
+      metadata: {
+        ...metadata,
+        selectedMatchIds,
+        teams,
+        ...(needsReconfirmation ? { seriesScore: undefined, selectedSeriesOutcome: undefined } : {}),
+      },
+      needsReconfirmation,
+    };
+  }
+
+  private hasSameManualTeamBinding(metadata: ManualFlowMetadata, teams: ManualSeriesTeam[]): boolean {
+    if (
+      metadata.selectedMatchIds == null ||
+      metadata.selectedMatchIds.length === 0 ||
+      metadata.teams?.length !== 2 ||
+      teams.length !== 2
+    ) {
+      return false;
+    }
+    const allXuids = teams.flatMap((team) => team.players.map((player) => player.xuid));
+    if (new Set(allXuids).size !== allXuids.length) {
+      return false;
+    }
+    return teams.every((team, index) => {
+      const previous = metadata.teams?.[index];
+      const xuids = team.players.map((player) => player.xuid).sort();
+      const previousXuids = previous?.players.map((player) => player.xuid).sort() ?? [];
+      return (
+        previous?.name === team.name &&
+        xuids.length === previousXuids.length &&
+        new Set(xuids).size === xuids.length &&
+        (xuids.length === 0 ||
+          xuids.every((xuid, playerIndex) => /^\d+$/.test(xuid) && xuid === previousXuids[playerIndex]))
+      );
+    });
   }
 
   private async showManualSeriesPreview(
@@ -885,12 +935,35 @@ export class StatsManualHandler {
     {
       metadata,
       series,
-      derivedSeriesOutcome,
-    }: { metadata: ManualFlowMetadata; series: MatchStats[]; derivedSeriesOutcome: FixSeriesOutcome | null },
+      selectedMatchIds,
+      edits,
+      refreshed,
+    }: {
+      metadata: ManualFlowMetadata;
+      series: MatchStats[];
+      selectedMatchIds?: string[] | undefined;
+      edits?: Pick<ManualFlowMetadata, "seriesScore" | "selectedSeriesOutcome"> | undefined;
+      refreshed?: { metadata: ManualFlowMetadata; needsReconfirmation: boolean } | undefined;
+    },
   ): Promise<void> {
     const { discordService, haloService } = this.services;
-    const teams = Preconditions.checkExists(metadata.teams, "Expected manual series teams");
-    const selectedSeriesOutcome = metadata.selectedSeriesOutcome ?? derivedSeriesOutcome ?? undefined;
+    const binding =
+      refreshed ??
+      (await this.refreshManualTeams(
+        metadata,
+        series,
+        selectedMatchIds ?? metadata.selectedMatchIds ?? [],
+        edits != null,
+      ));
+    const previewMetadata = { ...binding.metadata, ...(binding.needsReconfirmation ? {} : edits) };
+    const teams = Preconditions.checkExists(previewMetadata.teams, "Expected manual series teams");
+    const derivedSeriesOutcome = this.deriveManualSeriesOutcome(series);
+    const previousOutcome = selectedMatchIds == null ? previewMetadata.selectedSeriesOutcome : undefined;
+    const selectedSeriesOutcome = binding.needsReconfirmation
+      ? undefined
+      : selectedMatchIds != null
+        ? (previousOutcome ?? derivedSeriesOutcome ?? undefined)
+        : (previousOutcome ?? undefined);
     const derivedResultLabel =
       derivedSeriesOutcome == null
         ? "Could not determine automatically"
@@ -899,16 +972,19 @@ export class StatsManualHandler {
       selectedSeriesOutcome == null
         ? "Select a final result"
         : this.getFixSeriesOutcomeLabel(selectedSeriesOutcome, teams);
-    const teamMappings = resolveManualSeriesTeamMappings(series);
-    const displaySeries = teamMappings == null ? series : mapManualSeriesToStableTeams(series, teamMappings);
-    const seriesEmbed = await this.createManualSeriesEmbed(metadata, displaySeries, locale);
-    const derivedScore = haloService.getSeriesScore(displaySeries, locale, true);
-    const finalScore = this.getManualSeriesScoreOverride(metadata, locale, true) ?? derivedScore;
+    const seriesEmbed = await this.createManualSeriesEmbed(previewMetadata, series, locale);
+    const derivedScore = getDiscordSeriesScore(series, haloService, locale, true);
+    const finalScore =
+      getVerifiedManualScore(
+        this.getManualSeriesScoreOverride(previewMetadata, locale, true),
+        teams.map((team) => team.name),
+      ) ?? derivedScore;
+    const scoreSuffix = (score: string | null): string => (score == null ? "" : ` (${score})`);
 
     const message = await discordService.updateDeferredReply(interactionToken, {
       embeds: [
         this.createStatusEmbed(
-          `Preview generated. Adjust the final result or score if needed, then confirm to post the series stats.\nDerived result: ${derivedResultLabel} (${derivedScore})\nFinal result: ${selectedResultLabel} (${finalScore})`,
+          `${binding.needsReconfirmation ? "Displayed teams changed; previous score and result were cleared. Review the teams and select a final result again.\n" : ""}Preview generated. Adjust the final result or score if needed, then confirm to post the series stats.\nDerived result: ${derivedResultLabel}${scoreSuffix(derivedScore)}\nFinal result: ${selectedResultLabel}${scoreSuffix(finalScore)}`,
         ),
         ...seriesEmbed.embeds,
       ],
@@ -925,7 +1001,7 @@ export class StatsManualHandler {
             },
           ],
         },
-        this.createManualActionRow(metadata, [
+        this.createManualActionRow(previewMetadata, [
           {
             type: ComponentType.Button,
             custom_id: InteractionButton.ManualConfirm,
@@ -942,7 +1018,7 @@ export class StatsManualHandler {
       ],
     });
 
-    await this.setManualMetadata(message.id, { ...metadata, selectedSeriesOutcome });
+    await this.setManualMetadata(message.id, { ...previewMetadata, selectedSeriesOutcome });
   }
 
   private async createManualSeriesEmbed(
@@ -974,18 +1050,22 @@ export class StatsManualHandler {
 
     try {
       const metadata = await this.getManualMetadataWithRetry(interaction.message.id);
+      const locale = interaction.guild_locale ?? interaction.locale;
+      const series = await this.getManualSeriesMatches(metadata.selectedMatchIds ?? []);
+      const refreshed = await this.refreshManualTeams(metadata, series, metadata.selectedMatchIds ?? []);
+      if (refreshed.needsReconfirmation) {
+        await this.showManualSeriesPreview(interaction.token, locale, { metadata, series, refreshed });
+        return;
+      }
       if (metadata.selectedSeriesOutcome == null) {
         throw new EndUserError("No final series result was selected. Please run /stats manual again.");
       }
 
-      const locale = interaction.guild_locale ?? interaction.locale;
-      const [guildConfig, series, queueConfig] = await Promise.all([
+      const [guildConfig, queueConfig] = await Promise.all([
         databaseService.getGuildConfig(metadata.guildId),
-        this.getManualSeriesMatches(metadata.selectedMatchIds ?? []),
         this.findManualQueueConfig(metadata),
       ]);
       const teamMappings = resolveManualSeriesTeamMappings(series);
-      const displaySeries = teamMappings == null ? series : mapManualSeriesToStableTeams(series, teamMappings);
 
       await discordService.cacheDiscordSeriesMatchIds(
         metadata.guildId,
@@ -993,7 +1073,7 @@ export class StatsManualHandler {
         series.map((match) => match.MatchId),
       );
 
-      const seriesEmbed = await this.createManualSeriesEmbed(metadata, displaySeries, locale, queueConfig?.ChannelId);
+      const seriesEmbed = await this.createManualSeriesEmbed(metadata, series, locale, queueConfig?.ChannelId);
       const overviewEmbed = Preconditions.checkExists(seriesEmbed.embeds[0]);
       overviewEmbed.fields ??= [];
       overviewEmbed.fields.push({
@@ -1017,7 +1097,7 @@ export class StatsManualHandler {
           getVerifiedManualScore(
             this.getManualSeriesScoreOverride(metadata, locale, true),
             Preconditions.checkExists(metadata.teams, "Expected manual series teams").map((team) => team.name),
-          ) ?? getDiscordSeriesScore(displaySeries, haloService, locale, true),
+          ) ?? getDiscordSeriesScore(series, haloService, locale, true),
         ),
       });
       try {
