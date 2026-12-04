@@ -2947,13 +2947,51 @@ describe("LiveTrackerDO", () => {
 
     describe("during alarm processing", (): void => {
       it.each([
-        { ageMinutes: 1, expectedStatus: "active", channelName: "queue┊🦅2﹕1🐍" },
-        { ageMinutes: 1, expectedStatus: "active", channelName: "queue (2:1)" },
-        { ageMinutes: 1500, expectedStatus: "stopped", channelName: "queue┊🦅2﹕1🐍" },
-        { ageMinutes: 1500, expectedStatus: "stopped", channelName: "queue (2:1)" },
+        {
+          ageMinutes: 1,
+          expectedStatus: "active",
+          channelName: "queue┊🦅2﹕1🐍",
+          expectedChannelName: "queue",
+          shouldUpdateChannel: true,
+        },
+        {
+          ageMinutes: 1,
+          expectedStatus: "active",
+          channelName: "queue (2:1)",
+          expectedChannelName: "queue",
+          shouldUpdateChannel: true,
+        },
+        {
+          ageMinutes: 1,
+          expectedStatus: "active",
+          channelName: "queue (EU) (2:1)┊🦅2﹕1🐍",
+          expectedChannelName: "queue (EU)",
+          shouldUpdateChannel: true,
+        },
+        {
+          ageMinutes: 1,
+          expectedStatus: "active",
+          channelName: "queue (EU)",
+          expectedChannelName: "queue (EU)",
+          shouldUpdateChannel: false,
+        },
+        {
+          ageMinutes: 1500,
+          expectedStatus: "stopped",
+          channelName: "queue┊🦅2﹕1🐍",
+          expectedChannelName: "queue",
+          shouldUpdateChannel: true,
+        },
+        {
+          ageMinutes: 1500,
+          expectedStatus: "stopped",
+          channelName: "queue (2:1)",
+          expectedChannelName: "queue",
+          shouldUpdateChannel: true,
+        },
       ])(
-        "removes an expired-history score suffix for an $expectedStatus tracker",
-        async ({ ageMinutes, expectedStatus, channelName }) => {
+        "removes an expired-history score suffix without changing labels for an $expectedStatus tracker",
+        async ({ ageMinutes, expectedStatus, channelName, expectedChannelName, shouldUpdateChannel }) => {
           const trackerState = aFakeStateWith({
             searchStartTime: subMinutes(new Date(), ageMinutes).toISOString(),
             matchIds: ["expired"],
@@ -2978,10 +3016,14 @@ describe("LiveTrackerDO", () => {
           await liveTrackerDO.alarm();
 
           expect(trackerState.status).toBe(expectedStatus);
-          expect(updateChannelSpy).toHaveBeenCalledWith(
-            trackerState.channelId,
-            expect.objectContaining({ name: "queue" }),
-          );
+          if (shouldUpdateChannel) {
+            expect(updateChannelSpy).toHaveBeenCalledWith(
+              trackerState.channelId,
+              expect.objectContaining({ name: expectedChannelName }),
+            );
+          } else {
+            expect(updateChannelSpy).not.toHaveBeenCalled();
+          }
         },
       );
 
@@ -3541,7 +3583,7 @@ describe("LiveTrackerDO", () => {
 
         const mockChannel: APIChannel = {
           id: "test-channel-id",
-          name: "my-queue-channel (2:1)┊🦅2﹕1🐍",
+          name: "my-queue-channel (EU) (2:1)┊🦅2﹕1🐍",
           position: 0,
           type: ChannelType.GuildText,
         };
@@ -3553,7 +3595,7 @@ describe("LiveTrackerDO", () => {
         expect(response.status).toBe(200);
         expect(getChannelSpy).toHaveBeenCalledWith("test-channel-id");
         expect(updateChannelSpy).toHaveBeenCalledWith("test-channel-id", {
-          name: "my-queue-channel",
+          name: "my-queue-channel (EU)",
           reason: "Live Tracker: Stopped - removed series score",
         });
       });
@@ -3568,7 +3610,7 @@ describe("LiveTrackerDO", () => {
 
         const mockChannel: APIChannel = {
           id: "test-channel-id",
-          name: "my-queue-channel",
+          name: "my-queue-channel (EU)",
           position: 0,
           type: ChannelType.GuildText,
         };

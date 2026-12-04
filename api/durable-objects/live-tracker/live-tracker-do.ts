@@ -73,7 +73,7 @@ const CONSECUTIVE_ERROR_INTERVAL_MINUTES = 5;
 const MAX_BACKOFF_INTERVAL_MINUTES = 10;
 const ERROR_THRESHOLD_MINUTES = 10;
 
-const CHANNEL_NAME_SCORE_SUFFIX_PATTERN = /(?:┊.+| \([^)]+\))+$/;
+const CHANNEL_NAME_SCORE_SUFFIX_PATTERN = /(?:┊.+| \(\p{Decimal_Number}+:\p{Decimal_Number}+\))+$/u;
 const REFRESH_COOLDOWN_MS = 30 * 1000;
 const REFRESH_STALE_TIMEOUT_MS = 1 * 60 * 1000;
 const CONDENSED_WEBSOCKET_TAG = "live-tracker:format:condensed";
