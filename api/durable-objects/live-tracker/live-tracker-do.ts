@@ -57,6 +57,7 @@ import { DiscordError } from "../../services/discord/discord-error";
 import { MapsPostType } from "../../services/database/types/guild_config";
 import type { SeriesData } from "../../services/halo/types";
 import type { LiveTrackerState } from "./types";
+import { getConfiguredScores } from "./configured-scores";
 
 // Production: 3 minutes for live tracking (user-facing display)
 const DISPLAY_INTERVAL_MS = 3 * 60 * 1000; // 3 minutes shown to users
@@ -1906,10 +1907,19 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
 
   private async stateToContractData(state: LiveTrackerState, includeRawMatches = true): Promise<LiveTrackerStateData> {
     const guild = await this.discordService.getGuild(state.guildId);
-    const rawMatches = includeRawMatches ? await this.loadMatchesFromKV(state.matchIds) : {};
+    let rawMatches: Record<string, MatchStats>;
+    try {
+      rawMatches = await this.loadMatchesFromKV(state.matchIds);
+    } catch (error) {
+      if (includeRawMatches) {
+        throw error;
+      }
+      Sentry.captureException(error);
+      rawMatches = {};
+    }
     const matchSummaries = includeRawMatches
       ? Object.values(state.discoveredMatches)
-      : await this.matchSummariesWithGameInfo(state);
+      : await this.matchSummariesWithGameInfo(state, rawMatches);
 
     return {
       type: "neatqueue",
@@ -1934,21 +1944,27 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       matchSummaries,
       plannedMaps: await this.getPlannedMaps(),
       seriesScore: state.seriesScore,
+      configuredScores: getConfiguredScores(state, rawMatches),
       lastUpdateTime: state.lastUpdateTime,
       seriesStartedAt: state.startTime,
       playersAssociationData: state.playersAssociationData,
-      rawMatches: rawMatches,
+      rawMatches: includeRawMatches ? rawMatches : {},
     };
   }
 
-  private async matchSummariesWithGameInfo(state: LiveTrackerState): Promise<LiveTrackerMatchSummary[]> {
+  private async matchSummariesWithGameInfo(
+    state: LiveTrackerState,
+    rawMatches: Record<string, MatchStats>,
+  ): Promise<LiveTrackerMatchSummary[]> {
     return await Promise.all(
       Object.values(state.discoveredMatches).map(async (summary) => {
         if (summary.gameInfo != null) {
           return summary;
         }
 
-        const match = await this.env.APP_DATA.get<MatchStats>(`live-tracker-match:${summary.matchId}`, "json");
+        const match =
+          rawMatches[summary.matchId] ??
+          (await this.env.APP_DATA.get<MatchStats>(`live-tracker-match:${summary.matchId}`, "json"));
         if (match == null) {
           return summary;
         }

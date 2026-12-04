@@ -413,7 +413,104 @@ describe("LiveTrackerPresenter live detail integration", () => {
     vi.useRealTimers();
   });
 
-  it.each([null, "", "  "])("keeps web scores numeric when configured labels are unavailable: %j", (label) => {
+  it.each([null, "🦅 2:0 🐍", "-", "2:0"])("does not trust a legacy snapshot score (%s)", (seriesScore) => {
+    const summary = Preconditions.checkExists(sampleLiveTrackerStateMessage.data.matchSummaries[0]);
+    const model = presentSnapshot({
+      ...new MockLiveTrackerStore().getSnapshot(),
+      lastStateMessage: {
+        ...sampleLiveTrackerStateMessage,
+        data: {
+          ...sampleLiveTrackerStateMessage.data,
+          seriesScore,
+          matchSummaries: [{ ...summary, gameScore: "40:50" }],
+        },
+      },
+      seriesDetailStatus: ComponentLoaderStatus.LOADING,
+    });
+    expect(model.state?.seriesScore).toBe("Unavailable");
+    expect(model.state?.matches[0]?.gameScore).toBe("Unavailable");
+  });
+
+  it.each([
+    ComponentLoaderStatus.PENDING,
+    ComponentLoaderStatus.LOADING,
+    ComponentLoaderStatus.ERROR,
+    ComponentLoaderStatus.LOADED,
+  ])("uses configured projection instead of detail scores (%s)", (seriesDetailStatus) => {
+    const summary = Preconditions.checkExists(sampleLiveTrackerStateMessage.data.matchSummaries[0]);
+    const response = aFakeSeriesDetailResponseWith({
+      matches: {
+        matchIds: [summary.matchId],
+        results: [{ status: "resolved", matchId: summary.matchId, detail: aFakeMatchDetailWith() }],
+      },
+    });
+    const model = presentSnapshot({
+      ...new MockLiveTrackerStore().getSnapshot(),
+      lastStateMessage: {
+        ...sampleLiveTrackerStateMessage,
+        data: {
+          ...sampleLiveTrackerStateMessage.data,
+          seriesScore: "2:0",
+          configuredScores: {
+            seriesScore: [2, 0],
+            matches: { [summary.matchId]: { gameScore: [40, 50], gameSubScore: [2, 1] } },
+          },
+          matchSummaries: [{ ...summary, gameScore: "40:50", gameSubScore: "2:1" }],
+        },
+      },
+      seriesDetail: response,
+      seriesDetailStatus,
+    });
+    expect(model.state?.seriesScore).toBe("2:0");
+    expect(model.state?.matches[0]?.gameScore).toBe("40:50");
+    expect(model.state?.matches[0]?.gameSubScore).toBe("2:1");
+  });
+
+  it("rejects a configured projection for a different match list", () => {
+    const summary = Preconditions.checkExists(sampleLiveTrackerStateMessage.data.matchSummaries[0]);
+    const model = presentSnapshot({
+      ...new MockLiveTrackerStore().getSnapshot(),
+      lastStateMessage: {
+        ...sampleLiveTrackerStateMessage,
+        data: {
+          ...sampleLiveTrackerStateMessage.data,
+          matchSummaries: [summary],
+          configuredScores: { seriesScore: [2, 0], matches: { stale: { gameScore: [40, 50], gameSubScore: null } } },
+        },
+      },
+    });
+    expect(model.state?.seriesScore).toBe("Unavailable");
+    expect(model.state?.matches[0]?.gameScore).toBe("Unavailable");
+  });
+
+  it("keeps a known failed mapping unavailable when details are loaded", () => {
+    const summary = Preconditions.checkExists(sampleLiveTrackerStateMessage.data.matchSummaries[0]);
+    const response = aFakeSeriesDetailResponseWith({
+      matches: {
+        matchIds: [summary.matchId],
+        results: [{ status: "resolved", matchId: summary.matchId, detail: aFakeMatchDetailWith() }],
+      },
+      aggregation: { status: "unavailable", reason: "incomplete-matches" },
+    });
+    const model = presentSnapshot({
+      ...new MockLiveTrackerStore().getSnapshot(),
+      lastStateMessage: {
+        ...sampleLiveTrackerStateMessage,
+        data: {
+          ...sampleLiveTrackerStateMessage.data,
+          seriesScore: "2:0",
+          configuredScores: null,
+          matchSummaries: [summary],
+        },
+      },
+      seriesDetail: response,
+      seriesDetailStatus: ComponentLoaderStatus.LOADED,
+    });
+    expect(model.state?.seriesScore).toBe("Unavailable");
+    expect(model.state?.matches[0]?.gameScore).toBe("Unavailable");
+  });
+
+  it.each([null, "", "  "])("does not use generic scores when configured labels are unavailable", (label) => {
     const summary = Preconditions.checkExists(sampleLiveTrackerStateMessage.data.matchSummaries[0]);
     const detail = aFakeMatchDetailWith({
       matchId: summary.matchId,
@@ -444,8 +541,8 @@ describe("LiveTrackerPresenter live detail integration", () => {
         },
       }),
     });
-    expect(model.state?.seriesScore).toBe("2:0");
-    expect(model.state?.matches[0]?.gameScore).toBe("50:40");
+    expect(model.state?.seriesScore).toBe("Unavailable");
+    expect(model.state?.matches[0]?.gameScore).toBe("Unavailable");
   });
 
   it("preserves an explicitly unavailable live series score when matching detail is loaded", () => {
@@ -698,7 +795,7 @@ describe("LiveTrackerPresenter live detail integration", () => {
     presenter.dispose();
   });
 
-  it("does not reuse retained scores for a newer match list while append detail is pending or failed", async () => {
+  it("uses snapshot scores while append detail loads and rejects stale detail after failure", async () => {
     const store = new MockLiveTrackerStore();
     const connection = new MockLiveTrackerConnection();
     const liveTrackerService = new MockLiveTrackerService();
@@ -775,24 +872,42 @@ describe("LiveTrackerPresenter live detail integration", () => {
       data: { ...message.data, matchSummaries: [summary] },
     });
     await vi.runAllTimersAsync();
-    expect(presentSnapshot(store.getSnapshot()).state?.seriesScore).toBe("1:0");
+    expect(presentSnapshot(store.getSnapshot()).state?.seriesScore).toBe("Unavailable");
     connection.emitMessage({
       ...message,
-      data: { ...message.data, seriesScore: "2:0", matchSummaries: [summary, laterSummary] },
+      data: {
+        ...message.data,
+        seriesScore: "2:0",
+        configuredScores: {
+          seriesScore: [2, 0],
+          matches: {
+            [summary.matchId]: { gameScore: [40, 50], gameSubScore: null },
+            [laterSummary.matchId]: { gameScore: [40, 50], gameSubScore: null },
+          },
+        },
+        matchSummaries: [
+          { ...summary, gameScore: "40:50" },
+          { ...laterSummary, gameScore: "40:50" },
+        ],
+      },
     });
     expect(store.getSnapshot().seriesDetailStatus).toBe(ComponentLoaderStatus.LOADING);
     expect(store.getSnapshot().seriesDetail).toEqual(retainedDetail);
     const pendingModel = presentSnapshot(store.getSnapshot());
     expect(pendingModel.seriesDetail).toEqual(retainedDetail);
     expect(pendingModel.detailViewModel).not.toBeNull();
-    expect(pendingModel.state?.seriesScore).toBe("Unavailable");
-    expect(pendingModel.state?.matches.map((match) => match.gameScore)).toEqual(["Unavailable", "Unavailable"]);
+    expect(pendingModel.state?.seriesScore).toBe("2:0");
+    expect(pendingModel.state?.matches.map((match) => match.gameScore)).toEqual(["40:50", "40:50"]);
     expect(presentSnapshot(store.getSnapshot()).matchSubstitutions.trailing).toHaveLength(1);
     Preconditions.checkExists(rejectRefresh)(new Error("append refresh failed"));
     await vi.runAllTimersAsync();
     expect(store.getSnapshot().seriesDetailStatus).toBe(ComponentLoaderStatus.ERROR);
     expect(store.getSnapshot().seriesDetail).toEqual(retainedDetail);
-    expect(presentSnapshot(store.getSnapshot()).state?.seriesScore).toBe("Unavailable");
+    expect(presentSnapshot(store.getSnapshot()).state?.seriesScore).toBe("2:0");
+    expect(presentSnapshot(store.getSnapshot()).state?.matches.map((match) => match.gameScore)).toEqual([
+      "40:50",
+      "40:50",
+    ]);
     expect(presentSnapshot(store.getSnapshot()).matchSubstitutions.trailing).toHaveLength(1);
     presenter.dispose();
   });
