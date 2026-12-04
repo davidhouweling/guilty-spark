@@ -424,6 +424,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     if (Object.keys(trackerState.discoveredMatches).length > 0) {
       try {
         const embedData = await this.buildEnrichedEmbedData(trackerState);
+        if (embedData.seriesScore == null) {
+          await this.updateChannelName(trackerState, null, false);
+        }
         await this.setState(trackerState);
 
         return this.createPauseResponse(trackerState, embedData);
