@@ -273,7 +273,7 @@ export async function buildDiscordSeriesRenderDataFromMatches({
   const derivedScore = getDiscordSeriesScore(sortedMatches, haloService, resolvedLocale);
   const rawLastMatch = Preconditions.checkExists(sortedMatches[sortedMatches.length - 1]);
   const finalMapping = resolveMatchDerivedSeriesTeams(sortedMatches)[sortedMatches.length - 1];
-  const useDerivedTeams = derivedScore != null && finalMapping?.status === "resolved";
+  const useDerivedTeams = finalMapping?.status === "resolved" && (override != null || derivedScore != null);
   const teamMatch = useDerivedTeams ? rawLastMatch : lastMatch;
   const teamSlots = teamMatch.Teams.map((team) => ({
     teamId: team.TeamId,

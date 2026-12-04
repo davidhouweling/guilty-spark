@@ -324,6 +324,53 @@ describe("buildDiscordSeriesRenderDataFromMatches()", () => {
       { name: "Cobra", players: ["gamertag5", "gamertag6", "gamertag1", "gamertag9"] },
     ]);
   });
+
+  it("preserves match-derived team orientation for a manual override when a middle match is disconnected", async () => {
+    const anchor = aMatchWithSwappableRosters({
+      matchId: "trade-anchor",
+      startTime: "2026-10-03T10:00:00Z",
+      mapAssetId: "trade-map-1",
+      team0PlayerIds: ["1", "2", "3", "4"],
+      team1PlayerIds: ["5", "6", "7", "8"],
+      team0Outcome: MatchOutcome.Win,
+      team1Outcome: MatchOutcome.Loss,
+    });
+    const disconnected = aMatchWithSwappableRosters({
+      matchId: "disconnected-middle",
+      startTime: "2026-10-03T10:10:00Z",
+      mapAssetId: "trade-map-middle",
+      team0PlayerIds: ["50", "51", "52", "53"],
+      team1PlayerIds: ["54", "55", "56", "57"],
+      team0Outcome: MatchOutcome.Win,
+      team1Outcome: MatchOutcome.Loss,
+    });
+    const final = aMatchWithSwappableRosters({
+      matchId: "trade-final",
+      startTime: "2026-10-03T10:15:00Z",
+      mapAssetId: "trade-map-2",
+      team0PlayerIds: ["5", "6", "1", "9"],
+      team1PlayerIds: ["2", "3", "4", "7"],
+      team0Outcome: MatchOutcome.Loss,
+      team1Outcome: MatchOutcome.Win,
+    });
+    const result = await buildDiscordSeriesRenderDataFromMatches({
+      discordService: aFakeDiscordServiceWith(),
+      logService: aFakeLogServiceWith(),
+      haloService: aFakeHaloServiceWith(),
+      guildId: "guild",
+      queueNumber: 42,
+      locale: "en-US",
+      matches: [anchor, disconnected, final],
+      isManualSeries: true,
+      seriesScore: "3:1",
+    });
+
+    expect(result.seriesScore).toBe("3:1");
+    expect(result.teams).toMatchObject([
+      { name: "Eagle", players: ["gamertag2", "gamertag3", "gamertag4", "gamertag7"] },
+      { name: "Cobra", players: ["gamertag5", "gamertag6", "gamertag1", "gamertag9"] },
+    ]);
+  });
 });
 
 describe("getDiscordSeriesStatsCacheKey()", () => {
