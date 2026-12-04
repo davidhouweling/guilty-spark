@@ -40,17 +40,6 @@ function hasState(state: LiveTrackerStateRenderModel | null): state is LiveTrack
   return state !== null;
 }
 
-function emojifySeriesScore(seriesScore: string): string {
-  if (seriesScore.startsWith("Team 1 ")) {
-    return seriesScore;
-  }
-  const teamScores = seriesScore.split(":").map((s) => s.trim());
-  if (teamScores.length !== 2) {
-    return seriesScore;
-  }
-  return `🦅${teamScores[0]}:${teamScores[1]}🐍`;
-}
-
 function gameModeIconSrc(_gameMode: string, gameVariantCategory?: number): string {
   return gameModeIconFromVariantCategory(gameVariantCategory ?? 0);
 }
@@ -268,7 +257,7 @@ export function LiveTrackerView(): React.ReactElement {
   const title: string[] = [];
   if (hasState(state)) {
     title.push(`Queue #${state.queueNumber.toString()}`);
-    title.push(`(${emojifySeriesScore(state.seriesScore)})`);
+    title.push(`(${state.seriesScore})`);
   }
   if (displayTitle !== "") {
     title.push("|");
