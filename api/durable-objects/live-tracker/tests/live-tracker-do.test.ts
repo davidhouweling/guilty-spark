@@ -3541,7 +3541,7 @@ describe("LiveTrackerDO", () => {
 
         const mockChannel: APIChannel = {
           id: "test-channel-id",
-          name: "my-queue-channel (2:1)",
+          name: "my-queue-channel (2:1)┊🦅2﹕1🐍",
           position: 0,
           type: ChannelType.GuildText,
         };
@@ -3706,7 +3706,7 @@ describe("LiveTrackerDO", () => {
       );
       const channel: APIChannel = {
         id: trackerState.channelId,
-        name: "queue┊2﹕1",
+        name: "queue (2:1)┊🦅2﹕1🐍",
         position: 0,
         type: ChannelType.GuildText,
       };

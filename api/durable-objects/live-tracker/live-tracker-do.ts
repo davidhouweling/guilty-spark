@@ -73,6 +73,7 @@ const CONSECUTIVE_ERROR_INTERVAL_MINUTES = 5;
 const MAX_BACKOFF_INTERVAL_MINUTES = 10;
 const ERROR_THRESHOLD_MINUTES = 10;
 
+const CHANNEL_NAME_SCORE_SUFFIX_PATTERN = /(?:┊.+| \([^)]+\))+$/;
 const REFRESH_COOLDOWN_MS = 30 * 1000;
 const REFRESH_STALE_TIMEOUT_MS = 1 * 60 * 1000;
 const CONDENSED_WEBSOCKET_TAG = "live-tracker:format:condensed";
@@ -1630,7 +1631,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       }
 
       const { name } = channel;
-      const baseChannelName = name.replace(/(┊.+| \([^)]+\))$/, "");
+      const baseChannelName = name.replace(CHANNEL_NAME_SCORE_SUFFIX_PATTERN, "");
       // discord does not like spaces, and colons, so we replace them with special characters
       const newChannelName =
         seriesScore == null
@@ -1694,7 +1695,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       }
 
       const { name } = channel;
-      const baseChannelName = name.replace(/(┊.+| \([^)]+\))$/, "");
+      const baseChannelName = name.replace(CHANNEL_NAME_SCORE_SUFFIX_PATTERN, "");
       if (name !== baseChannelName) {
         await this.discordService.updateChannel(trackerState.channelId, {
           name: baseChannelName,
