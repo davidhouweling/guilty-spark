@@ -1420,6 +1420,82 @@ describe("LiveTrackerDO", () => {
     });
   });
 
+  describe("state refresh after pause and resume", () => {
+    const scenarios = [
+      {
+        action: "pause",
+        startingStatus: "active",
+        startingPaused: false,
+        expectedStatus: "paused",
+        expectedPaused: true,
+      },
+      {
+        action: "resume",
+        startingStatus: "paused",
+        startingPaused: true,
+        expectedStatus: "active",
+        expectedPaused: false,
+      },
+    ] satisfies {
+      action: "pause" | "resume";
+      startingStatus: LiveTrackerState["status"];
+      startingPaused: boolean;
+      expectedStatus: LiveTrackerState["status"];
+      expectedPaused: boolean;
+    }[];
+
+    it.each(scenarios)("persists and broadcasts refreshed scores when using $action", async (scenario) => {
+      const trackerState = createMockTrackerStateWithMatches();
+      trackerState.status = scenario.startingStatus;
+      trackerState.isPaused = scenario.startingPaused;
+      storageGetSpy.mockImplementation(async (key) => Promise.resolve(key === "trackerState" ? trackerState : null));
+      const match = Preconditions.checkExists(getMatchStats("9535b946-f30c-4a43-b852-000000slayer"));
+      const kvGetSpy: MockInstance = vi.spyOn(env.APP_DATA, "get");
+      kvGetSpy.mockImplementation(async (key: string) =>
+        Promise.resolve({ ...match, MatchId: key.replace("live-tracker-match:", "") }),
+      );
+      vi.spyOn(services.haloService, "getSeriesFromDiscordQueue").mockResolvedValue([]);
+      vi.spyOn(services.haloService, "getSeriesScore").mockReturnValue("2:1");
+      vi.spyOn(services.haloService, "getMatchScores").mockReturnValue([
+        { gameScore: "44:50", gameSubScore: null },
+        { gameScore: "45:50", gameSubScore: null },
+      ]);
+      vi.spyOn(services.discordService, "getGuild").mockResolvedValue(guild);
+      configureWebSocketRecipients([aFakeWebSocket()], []);
+      const logErrorSpy = vi.spyOn(services.logService, "error");
+
+      const response = await liveTrackerDO.fetch(new Request(`http://do/${scenario.action}`, { method: "POST" }));
+
+      expect(logErrorSpy.mock.calls).toEqual([]);
+      expect(response.status).toBe(200);
+      const persistedStates = storagePutSpy.mock.calls
+        .filter(([key]) => key === "trackerState")
+        .map(([, state]) => state);
+      expect(persistedStates.at(-1)).toMatchObject({
+        status: scenario.expectedStatus,
+        isPaused: scenario.expectedPaused,
+        seriesScore: "2:1",
+        discoveredMatches: {
+          match1: { gameScore: "44:50" },
+          match2: { gameScore: "45:50" },
+        },
+      });
+
+      const message = tryParseLiveTrackerMessage(Preconditions.checkExists(fakeWebSocketAdapter.broadcasts.at(-1)));
+      if (message?.type !== "state") {
+        throw new Error("Expected a broadcast state message");
+      }
+      expect(message.data.status).toBe(scenario.expectedStatus);
+      expect(message.data.seriesScore).toBe("2:1");
+      expect(message.data.matchSummaries).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ matchId: "match1", gameScore: "44:50" }),
+          expect.objectContaining({ matchId: "match2", gameScore: "45:50" }),
+        ]),
+      );
+    });
+  });
+
   describe("handleStop()", () => {
     it("stops active tracker", async () => {
       const trackerState = createMockTrackerState();
@@ -2842,11 +2918,13 @@ describe("LiveTrackerDO", () => {
 
     describe("during alarm processing", (): void => {
       it.each([
-        { ageMinutes: 1, expectedStatus: "active" },
-        { ageMinutes: 1500, expectedStatus: "stopped" },
+        { ageMinutes: 1, expectedStatus: "active", channelName: "queue┊🦅2﹕1🐍" },
+        { ageMinutes: 1, expectedStatus: "active", channelName: "queue (2:1)" },
+        { ageMinutes: 1500, expectedStatus: "stopped", channelName: "queue┊🦅2﹕1🐍" },
+        { ageMinutes: 1500, expectedStatus: "stopped", channelName: "queue (2:1)" },
       ])(
         "removes an expired-history score suffix for an $expectedStatus tracker",
-        async ({ ageMinutes, expectedStatus }) => {
+        async ({ ageMinutes, expectedStatus, channelName }) => {
           const trackerState = aFakeStateWith({
             searchStartTime: subMinutes(new Date(), ageMinutes).toISOString(),
             matchIds: ["expired"],
@@ -2861,7 +2939,7 @@ describe("LiveTrackerDO", () => {
           vi.spyOn(services.discordService, "editMessage").mockResolvedValue(apiMessage);
           const channel: APIChannel = {
             id: trackerState.channelId,
-            name: "queue┊🦅2﹕1🐍",
+            name: channelName,
             position: 0,
             type: ChannelType.GuildText,
           };

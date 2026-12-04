@@ -424,6 +424,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     if (Object.keys(trackerState.discoveredMatches).length > 0) {
       try {
         const embedData = await this.buildEnrichedEmbedData(trackerState);
+        await this.setState(trackerState);
 
         return this.createPauseResponse(trackerState, embedData);
       } catch (error) {
@@ -460,6 +461,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
         const embedData = await this.buildEnrichedEmbedData(trackerState, {
           nextCheck: nextCheckTime,
         });
+        await this.setState(trackerState);
 
         return this.createResumeResponse(trackerState, embedData);
       } catch (error) {
@@ -937,10 +939,14 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
   }
 
   private updateMatchSummaryScores(trackerState: LiveTrackerState, matches: MatchStats[], locale: string): void {
-    for (const match of matches) {
+    const scores = this.haloService.getMatchScores(matches, locale);
+    for (const [index, match] of matches.entries()) {
       const summary = trackerState.discoveredMatches[match.MatchId];
       if (summary != null) {
-        const { gameScore, gameSubScore } = this.haloService.getMatchScore(match, locale, matches);
+        const { gameScore, gameSubScore } = Preconditions.checkExists(
+          scores[index],
+          `Missing score for match ${match.MatchId}`,
+        );
         trackerState.discoveredMatches[match.MatchId] = { ...summary, gameScore, gameSubScore };
       }
     }
@@ -1606,7 +1612,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       }
 
       const { name } = channel;
-      const baseChannelName = name.replace(/(┊.+)$/, "");
+      const baseChannelName = name.replace(/(┊.+| \([^)]+\))$/, "");
       // discord does not like spaces, and colons, so we replace them with special characters
       const newChannelName =
         seriesScore == null

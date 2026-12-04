@@ -2000,6 +2000,30 @@ describe("Halo service", () => {
       }
     });
 
+    it("resolves shared team ordering once for a batch of game scores", () => {
+      const anchor = aMatchWithRosterScores({
+        matchId: "series-score-game-1",
+        startTime: "2024-11-26T10:00:00.000Z",
+        team0PlayerIds: ["1", "2", "3", "4"],
+        team1PlayerIds: ["5", "6", "7", "8"],
+        team0Score: 50,
+        team1Score: 30,
+      });
+      const swapped = aMatchWithRosterScores({
+        matchId: "series-score-game-2",
+        startTime: "2024-11-26T11:00:00.000Z",
+        team0PlayerIds: ["5", "6", "1", "9"],
+        team1PlayerIds: ["2", "3", "4", "7"],
+        team0Score: 40,
+        team1Score: 20,
+      });
+
+      expect(haloService.getMatchScores([anchor, swapped], "en-US")).toEqual([
+        { gameScore: "50:30", gameSubScore: null },
+        { gameScore: "20:40", gameSubScore: null },
+      ]);
+    });
+
     it("uses bridge matches for continuity and falls back to raw order when continuity is ambiguous", () => {
       const first = aMatchWithRosterScores({
         matchId: "turnover-game-1",
@@ -2038,6 +2062,10 @@ describe("Halo service", () => {
       expect(haloService.getMatchScore(later, "en-US", [first, later]).gameScore).toBe("29:17");
       expect(haloService.getMatchScore(later, "en-US", [first, later, later]).gameScore).toBe("29:17");
       expect(haloService.getMatchScore(later, "en-US", [first, bridge]).gameScore).toBe("29:17");
+      expect(haloService.getMatchScores([first, later], "en-US")).toEqual([
+        { gameScore: "10:20", gameSubScore: null },
+        { gameScore: "29:17", gameSubScore: null },
+      ]);
       const invalid = {
         ...later,
         MatchId: "invalid-score-game",

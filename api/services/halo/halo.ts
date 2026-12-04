@@ -227,6 +227,32 @@ export class HaloService {
     seriesMatches: MatchStats[] = [match],
   ): { gameScore: string; gameSubScore: string | null } {
     const teams = this.getMatchDerivedTeams(seriesMatches, match);
+    return this.formatMatchScore(match, locale, teams);
+  }
+
+  getMatchScores(matches: MatchStats[], locale: string): { gameScore: string; gameSubScore: string | null }[] {
+    const teamResolutions = matches.length < 2 ? [] : resolveMatchDerivedSeriesTeams(matches);
+    const matchIndexById = new Map<string, number>();
+    for (const [index, match] of matches.entries()) {
+      if (!matchIndexById.has(match.MatchId)) {
+        matchIndexById.set(match.MatchId, index);
+      }
+    }
+
+    return matches.map((match) =>
+      this.formatMatchScore(
+        match,
+        locale,
+        this.getMatchDerivedTeams(matches, match, matchIndexById.get(match.MatchId), teamResolutions),
+      ),
+    );
+  }
+
+  private formatMatchScore(
+    match: MatchStats,
+    locale: string,
+    teams: MatchStats["Teams"],
+  ): { gameScore: string; gameSubScore: string | null } {
     const scoreCompare = teams.map((team) => team.Stats.CoreStats.Score);
     const scoreString = scoreCompare.map((value) => value.toLocaleString(locale)).join(":");
 
@@ -242,15 +268,20 @@ export class HaloService {
     return { gameScore: scoreString, gameSubScore: null };
   }
 
-  private getMatchDerivedTeams(matches: MatchStats[], match: MatchStats): MatchStats["Teams"] {
+  private getMatchDerivedTeams(
+    matches: MatchStats[],
+    match: MatchStats,
+    matchIndex?: number,
+    teamResolutions?: ReturnType<typeof resolveMatchDerivedSeriesTeams>,
+  ): MatchStats["Teams"] {
     if (matches.length < 2 || match.Teams.length !== 2) {
       return match.Teams;
     }
-    const matchIndex = matches.findIndex((seriesMatch) => seriesMatch.MatchId === match.MatchId);
-    if (matchIndex < 0) {
+    const resolvedMatchIndex = matchIndex ?? matches.findIndex((seriesMatch) => seriesMatch.MatchId === match.MatchId);
+    if (resolvedMatchIndex < 0) {
       return match.Teams;
     }
-    const result = resolveMatchDerivedSeriesTeams(matches)[matchIndex];
+    const result = (teamResolutions ?? resolveMatchDerivedSeriesTeams(matches))[resolvedMatchIndex];
     if (result?.status !== "resolved") {
       return match.Teams;
     }
