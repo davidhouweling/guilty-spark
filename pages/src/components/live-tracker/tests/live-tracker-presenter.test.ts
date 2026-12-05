@@ -2,6 +2,7 @@ import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { GameVariantCategory } from "halo-infinite-api";
 import { addMilliseconds, parseISO } from "date-fns";
 import type { LiveTrackerMessage } from "@guilty-spark/shared/live-tracker/types";
+import type { LiveTrackerConfiguredScores } from "@guilty-spark/shared/live-tracker/configured-scores";
 import { Preconditions } from "@guilty-spark/shared/base/preconditions";
 import {
   aFakePlayerAssociationDataWith,
@@ -406,6 +407,107 @@ describe("LiveTrackerPresenter captured pre-series data", () => {
 describe("LiveTrackerPresenter live detail integration", () => {
   beforeEach((): void => {
     vi.useFakeTimers();
+  });
+
+  it("updates projected scores on connection messages without refetching unchanged details", async () => {
+    const store = new MockLiveTrackerStore();
+    const connection = new MockLiveTrackerConnection();
+    const liveTrackerService = new MockLiveTrackerService();
+    vi.spyOn(liveTrackerService, "connect").mockResolvedValue(connection);
+    const seriesMatchesService = aFakeSeriesMatchesServiceWith();
+    const detailSpy = vi.spyOn(seriesMatchesService, "getSeriesDetail");
+    const summary = Preconditions.checkExists(sampleLiveTrackerStateMessage.data.matchSummaries[0]);
+    const first = {
+      ...sampleLiveTrackerStateMessage,
+      data: { ...sampleLiveTrackerStateMessage.data, matchSummaries: [summary], configuredScores: null },
+    };
+    const scores: LiveTrackerConfiguredScores = {
+      seriesScore: [2, 0],
+      matches: { [summary.matchId]: { gameScore: [40, 50], gameSubScore: null } },
+    };
+    const presenter = createPresenter({
+      getUrl: () => new URL("http://localhost/tracker?server=1&queue=3"),
+      liveTrackerService,
+      store,
+      seriesMatchesService,
+    });
+    presenter.start();
+    await vi.runAllTimersAsync();
+    connection.emitMessage(first);
+    await vi.runAllTimersAsync();
+    expect(presentSnapshot(store.getSnapshot()).state?.seriesScore).toBe("Unavailable");
+
+    connection.emitMessage({ ...first, data: { ...first.data, configuredScores: scores } });
+    expect(presentSnapshot(store.getSnapshot()).state?.seriesScore).toBe("2:0");
+    expect(presentSnapshot(store.getSnapshot()).state?.matches[0]?.gameScore).toBe("40:50");
+
+    const changedSeries: LiveTrackerConfiguredScores = { ...scores, seriesScore: [1, 1] };
+    connection.emitMessage({ ...first, data: { ...first.data, configuredScores: changedSeries } });
+    expect(presentSnapshot(store.getSnapshot()).state?.seriesScore).toBe("1:1");
+
+    const changedGame: LiveTrackerConfiguredScores = {
+      ...changedSeries,
+      matches: { [summary.matchId]: { gameScore: [50, 40], gameSubScore: null } },
+    };
+    connection.emitMessage({ ...first, data: { ...first.data, configuredScores: changedGame } });
+    expect(presentSnapshot(store.getSnapshot()).state?.matches[0]?.gameScore).toBe("50:40");
+
+    const changedSubScore: LiveTrackerConfiguredScores = {
+      ...changedGame,
+      matches: { [summary.matchId]: { gameScore: [50, 40], gameSubScore: [2, 1] } },
+    };
+    connection.emitMessage({ ...first, data: { ...first.data, configuredScores: changedSubScore } });
+    expect(presentSnapshot(store.getSnapshot()).state?.matches[0]?.gameSubScore).toBe("2:1");
+
+    const updatedSubScore: LiveTrackerConfiguredScores = {
+      ...changedGame,
+      matches: { [summary.matchId]: { gameScore: [50, 40], gameSubScore: [1, 2] } },
+    };
+    connection.emitMessage({ ...first, data: { ...first.data, configuredScores: updatedSubScore } });
+    expect(presentSnapshot(store.getSnapshot()).state?.matches[0]?.gameSubScore).toBe("1:2");
+
+    const snapshot = store.getSnapshot();
+    connection.emitMessage({
+      ...first,
+      data: {
+        ...first.data,
+        configuredScores: {
+          seriesScore: [1, 1],
+          matches: { [summary.matchId]: { gameScore: [50, 40], gameSubScore: [1, 2] } },
+        },
+      },
+    });
+    expect(store.getSnapshot()).toBe(snapshot);
+
+    connection.emitMessage({ ...first, data: { ...first.data, configuredScores: changedGame } });
+    expect(presentSnapshot(store.getSnapshot()).state?.matches[0]?.gameSubScore).toBeNull();
+
+    const extraMatch: LiveTrackerConfiguredScores = {
+      ...changedGame,
+      matches: { ...changedGame.matches, another: { gameScore: [30, 20], gameSubScore: null } },
+    };
+    connection.emitMessage({ ...first, data: { ...first.data, configuredScores: extraMatch } });
+    expect(presentSnapshot(store.getSnapshot()).state?.seriesScore).toBe("Unavailable");
+
+    const differentMatch: LiveTrackerConfiguredScores = {
+      ...changedGame,
+      matches: { another: { gameScore: [50, 40], gameSubScore: null } },
+    };
+    connection.emitMessage({ ...first, data: { ...first.data, configuredScores: changedGame } });
+    expect(presentSnapshot(store.getSnapshot()).state?.seriesScore).toBe("1:1");
+    connection.emitMessage({ ...first, data: { ...first.data, configuredScores: differentMatch } });
+    expect(presentSnapshot(store.getSnapshot()).state?.seriesScore).toBe("Unavailable");
+
+    connection.emitMessage({ ...first, data: { ...first.data, configuredScores: updatedSubScore } });
+    expect(presentSnapshot(store.getSnapshot()).state?.seriesScore).toBe("1:1");
+
+    connection.emitMessage(first);
+    const unavailable = presentSnapshot(store.getSnapshot()).state;
+    expect(unavailable?.seriesScore).toBe("Unavailable");
+    expect(unavailable?.matches[0]?.gameScore).toBe("Unavailable");
+    expect(unavailable?.matches[0]?.gameSubScore).toBeNull();
+    expect(detailSpy).toHaveBeenCalledTimes(1);
+    presenter.dispose();
   });
 
   afterEach((): void => {

@@ -108,6 +108,39 @@ function getMedalMetadata(detail: SeriesDetailResponse | null): MedalMetadata {
   return metadata;
 }
 
+function areScorePairsEqual(left: readonly [number, number], right: readonly [number, number]): boolean {
+  return left[0] === right[0] && left[1] === right[1];
+}
+
+function areConfiguredScoresEqual(
+  left: LiveTrackerConfiguredScores | null,
+  right: LiveTrackerConfiguredScores | null,
+): boolean {
+  if (left === null || right === null) {
+    return left === right;
+  }
+  if (!areScorePairsEqual(left.seriesScore, right.seriesScore)) {
+    return false;
+  }
+  const matchIds = Object.keys(left.matches);
+  if (matchIds.length !== Object.keys(right.matches).length) {
+    return false;
+  }
+  return matchIds.every((matchId) => {
+    if (!Object.hasOwn(right.matches, matchId)) {
+      return false;
+    }
+    const previous = left.matches[matchId];
+    const current = right.matches[matchId];
+    if (!areScorePairsEqual(previous.gameScore, current.gameScore)) {
+      return false;
+    }
+    return previous.gameSubScore === null || current.gameSubScore === null
+      ? previous.gameSubScore === current.gameSubScore
+      : areScorePairsEqual(previous.gameSubScore, current.gameSubScore);
+  });
+}
+
 function withConfiguredScores(
   state: LiveTrackerStateRenderModel | null,
   configuredScores: LiveTrackerConfiguredScores | null,
@@ -443,6 +476,7 @@ export class LiveTrackerPresenter {
       prevData.channelId !== currData.channelId ||
       prevData.guildName !== currData.guildName ||
       prevData.seriesScore !== currData.seriesScore ||
+      !areConfiguredScoresEqual(prevData.configuredScores, currData.configuredScores) ||
       prevData.players.length !== currData.players.length ||
       prevData.teams.length !== currData.teams.length ||
       prevData.substitutions.length !== currData.substitutions.length ||
