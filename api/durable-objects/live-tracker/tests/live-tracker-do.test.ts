@@ -3,10 +3,11 @@ import type { MockInstance } from "vitest";
 import type { APIEmbedField, APIGroupDMChannel, APIChannel, APIGuildMember } from "discord-api-types/v10";
 import { ChannelType, Locale } from "discord-api-types/v10";
 import type { MatchStats } from "halo-infinite-api";
-import { MatchOutcome } from "halo-infinite-api";
+import { GameVariantCategory, MatchOutcome } from "halo-infinite-api";
 import { subMinutes } from "date-fns";
 import { Preconditions } from "@guilty-spark/shared/base/preconditions";
 import { tryParseLiveTrackerMessage } from "@guilty-spark/shared/live-tracker/parse";
+import { aFakePlayerAssociationDataWith } from "@guilty-spark/shared/live-tracker/fakes/data";
 import * as haloDuration from "@guilty-spark/shared/halo/duration";
 import type { LiveTrackerStartRequest } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/lifecycle";
 import {
@@ -23,6 +24,10 @@ import { aGuildMemberWith, apiMessage, guild } from "../../../services/discord/f
 import { aFakeGuildConfigRow } from "../../../services/database/fakes/database.fake";
 import { MapsPostType } from "../../../services/database/types/guild_config";
 import { getMatchStats } from "../../../services/halo/fakes/data";
+import {
+  aFakeConfiguredTeamContextWith,
+  aFakeSeriesDetailMatchWith,
+} from "../../../services/halo/fakes/series-detail.fake";
 import type { LiveTrackerState } from "../types";
 import { aFakeDurableObjectId, aFakeWebSocket } from "../../../base/fakes/do.fake";
 import { aFakeWebSocketHibernationAdapter } from "../../../base/fakes/websocket-hibernation-adapter.fake";
@@ -4912,11 +4917,85 @@ describe("LiveTrackerDO", () => {
       expect(condensed.type).toBe("state");
       expect(condensed.data.rawMatches).toEqual({});
       expect(fakeWebSocketAdapter.acceptedTags).toEqual([undefined, ["live-tracker:format:condensed"]]);
-      expect(kvGetSpy).toHaveBeenCalledTimes(1);
+      expect(kvGetSpy).toHaveBeenCalledTimes(2);
       const legacyBytes = new TextEncoder().encode(legacyMessage ?? "").byteLength;
       const condensedBytes = new TextEncoder().encode(condensedMessage ?? "").byteLength;
       expect(legacyBytes - condensedBytes).toBeGreaterThan(100);
     });
+
+    it.each(["resolved", "missing match", "unlinked team", "ambiguous continuity"])(
+      "projects configured numeric scores in compact snapshots (%s)",
+      async (scenario) => {
+        const first = aFakeSeriesDetailMatchWith(0);
+        const second = aFakeSeriesDetailMatchWith(1, true, true);
+        second.MatchInfo.GameVariantCategory = GameVariantCategory.MultiplayerOddball;
+        for (const team of second.Teams) {
+          team.Stats.CoreStats.RoundsWon = team.TeamId === 7 ? 2 : 1;
+        }
+        if (scenario === "ambiguous continuity") {
+          for (const player of second.Players) {
+            player.PlayerId = player.LastTeamId === 7 ? "xuid(40)" : "xuid(41)";
+          }
+        }
+        const context = aFakeConfiguredTeamContextWith();
+        const associations = Object.fromEntries(
+          Object.entries(context.playersAssociationData).map(([id, value]) => [
+            id,
+            aFakePlayerAssociationDataWith({ discordId: id, xboxId: value.xboxId }),
+          ]),
+        );
+        if (scenario === "unlinked team") {
+          for (const id of Preconditions.checkExists(context.teams[0]).playerIds) {
+            associations[id] = aFakePlayerAssociationDataWith({ discordId: id, xboxId: null });
+          }
+        }
+        const matches = [first, second];
+        const trackerState = aFakeStateWith({
+          teams: context.teams,
+          substitutions: context.substitutions.map((sub) => ({
+            ...sub,
+            timestamp: sub.timestamp ?? "2024-01-01T00:30:00Z",
+            teamName: Preconditions.checkExists(context.teams[sub.teamIndex]).name,
+          })),
+          playersAssociationData: associations,
+          matchIds: matches.map((match) => match.MatchId),
+          discoveredMatches: Object.fromEntries(
+            matches.map((match) => [match.MatchId, aMatchSummaryWith({ matchId: match.MatchId })]),
+          ),
+        });
+        storageGetSpy.mockImplementation(
+          async (key) => await Promise.resolve(key === "trackerState" ? trackerState : null),
+        );
+        vi.spyOn(services.discordService, "getGuild").mockResolvedValue(guild);
+        const kvGetSpy: MockInstance = vi.spyOn(env.APP_DATA, "get");
+        kvGetSpy.mockImplementation(
+          async (key: string) =>
+            await Promise.resolve(
+              scenario === "missing match" && key.endsWith(second.MatchId)
+                ? null
+                : (matches.find((match) => key.endsWith(match.MatchId)) ?? null),
+            ),
+        );
+        await liveTrackerDO.fetch(
+          new Request("http://do/websocket?format=condensed", { headers: { Upgrade: "websocket" } }),
+        );
+        const message = Preconditions.checkExists(
+          tryParseLiveTrackerMessage(Preconditions.checkExists(fakeWebSocketAdapter.initialMessages[0])),
+        );
+        expect(message.data.rawMatches).toEqual({});
+        expect(message.data.configuredScores).toEqual(
+          scenario === "resolved"
+            ? {
+                seriesScore: [0, 2],
+                matches: {
+                  [first.MatchId]: { gameScore: [40, 50], gameSubScore: null },
+                  [second.MatchId]: { gameScore: [2, 1], gameSubScore: [50, 40] },
+                },
+              }
+            : null,
+        );
+      },
+    );
 
     it("restores gameInfo for compact legacy summaries only when the match remains in KV", async () => {
       const matchId = "9535b946-f30c-4a43-b852-000000slayer";

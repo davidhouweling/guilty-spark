@@ -514,6 +514,7 @@ describe("tryParseLiveTrackerMessage", () => {
         matchSummaries: [],
         rawMatches: {},
         seriesScore: "0:0",
+        configuredScores: null,
         playersAssociationData: {},
       },
     } satisfies LiveTrackerStateMessage);
@@ -548,6 +549,7 @@ describe("tryParseLiveTrackerMessage", () => {
         matchSummaries: [],
         rawMatches: {},
         seriesScore: "0:0",
+        configuredScores: null,
         playersAssociationData: {},
       },
     } satisfies LiveTrackerStateMessage);
@@ -629,6 +631,7 @@ describe("tryParseLiveTrackerMessage", () => {
         matchSummaries: [],
         rawMatches: {},
         seriesScore: "0:0",
+        configuredScores: null,
         playersAssociationData: {},
       },
       // missing timestamp
@@ -662,6 +665,7 @@ describe("tryParseLiveTrackerMessage", () => {
           matchSummaries: [],
           rawMatches: {},
           seriesScore: "0:0",
+          configuredScores: null,
           playersAssociationData: {},
         },
       } satisfies LiveTrackerStateMessage);

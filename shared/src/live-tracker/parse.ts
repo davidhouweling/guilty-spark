@@ -10,6 +10,7 @@ import {
 } from "../base/json-readers";
 import type { JsonValue } from "../base/json";
 import { liveTrackerMapSchema } from "../contracts/durable-objects/live-tracker/maps";
+import { liveTrackerConfiguredScoresSchema } from "./configured-scores";
 import type {
   LiveTrackerPlayer,
   LiveTrackerMatchSummary,
@@ -196,6 +197,8 @@ export function parseLiveTrackerStateData(value: JsonValue): LiveTrackerNeatQueu
     data["plannedMaps"] === undefined ? undefined : liveTrackerMapSchema.array().safeParse(data["plannedMaps"]);
   const rawMatches = readRecord<string, MatchStats>(data["rawMatches"] ?? null);
   const { seriesScore } = data;
+  const configuredScores =
+    data["configuredScores"] == null ? null : liveTrackerConfiguredScoresSchema.safeParse(data["configuredScores"]);
   const playersAssociationDataValue = data["playersAssociationData"] ?? null;
 
   if (
@@ -208,6 +211,8 @@ export function parseLiveTrackerStateData(value: JsonValue): LiveTrackerNeatQueu
     seriesStartedAt === null ||
     (seriesStartedAt !== undefined && !isValid(parseISO(seriesStartedAt))) ||
     plannedMapsResult?.success === false ||
+    data["configuredScores"] === undefined ||
+    configuredScores?.success === false ||
     playersArray === null ||
     teamsArray === null ||
     substitutionsArray === null ||
@@ -284,6 +289,7 @@ export function parseLiveTrackerStateData(value: JsonValue): LiveTrackerNeatQueu
     ...(plannedMapsResult?.success === true ? { plannedMaps: plannedMapsResult.data } : {}),
     rawMatches,
     seriesScore,
+    configuredScores: configuredScores?.success === true ? configuredScores.data : null,
     lastUpdateTime,
     ...(seriesStartedAt === undefined ? {} : { seriesStartedAt }),
     playersAssociationData,

@@ -65,6 +65,7 @@ export const sampleLiveTrackerStateMessage: LiveTrackerStateMessage = {
     ],
     rawMatches: sampleRawMatches,
     seriesScore: stateData.seriesScore,
+    configuredScores: null,
     lastUpdateTime: stateData.lastUpdateTime,
     playersAssociationData,
   },

@@ -4,12 +4,9 @@ import type {
   LiveTrackerStateMessage,
   PlayerAssociationData,
 } from "@guilty-spark/shared/live-tracker/types";
+import type { LiveTrackerConfiguredScores } from "@guilty-spark/shared/live-tracker/configured-scores";
 import type { AnalyticsModule } from "@guilty-spark/shared/contracts/stats/match-analytics";
-import type {
-  ConfiguredTeamContext,
-  MatchDetail,
-  SeriesDetailResponse,
-} from "@guilty-spark/shared/contracts/stats/detail";
+import type { ConfiguredTeamContext, SeriesDetailResponse } from "@guilty-spark/shared/contracts/stats/detail";
 import type { LivePreSeriesResponse } from "@guilty-spark/shared/contracts/stats/pre-series";
 import { Preconditions } from "@guilty-spark/shared/base/preconditions";
 import type { MedalMetadata } from "@guilty-spark/shared/halo/medals";
@@ -27,7 +24,6 @@ import type { SeriesMatchesService } from "../../services/series-matches/types";
 import type { LivePreSeriesCache } from "../../services/live-pre-series/cache";
 import type { LivePreSeriesScope } from "../../services/live-pre-series/types";
 import { ComponentLoaderStatus } from "../component-loader/component-loader";
-import { hasStableSeriesTeamMapping } from "../series-stats/stable-team-mapping";
 import type { LiveTrackerParams, LiveTrackerSnapshot, LiveTrackerStoreApi } from "./live-tracker-store";
 import type {
   LiveTrackerViewModel,
@@ -112,142 +108,41 @@ function getMedalMetadata(detail: SeriesDetailResponse | null): MedalMetadata {
   return metadata;
 }
 
-function getConfiguredSeriesScore(state: LiveTrackerStateRenderModel, response: SeriesDetailResponse): string | null {
-  if (
-    response.aggregation.status !== "resolved" ||
-    response.aggregation.teams.length !== 2 ||
-    response.aggregation.teams.some((team) => team.name?.trim().length === 0) ||
-    state.teams.length !== 2
-  ) {
-    return null;
-  }
-  const [firstName, secondName] = state.teams.map((team) => team.name);
-  const first = response.aggregation.teams.find((team) => team.name === firstName);
-  const second = response.aggregation.teams.find((team) => team.name === secondName);
-  return first == null || second == null || first === second
-    ? null
-    : `${first.gamesWon.toLocaleString()}:${second.gamesWon.toLocaleString()}`;
-}
-
-function getConfiguredScoreSection(
-  detail: MatchDetail,
-  section: NonNullable<MatchDetail["score"]["primary"]>,
-  teamNames: readonly [string, string],
-): string | null {
-  if (detail.teams.length !== 2 || section.teams.length !== 2) {
-    return null;
-  }
-  const namesByTeamId = new Map<number, string | null>();
-  for (const team of detail.teams) {
-    if (team.seriesTeamId != null) {
-      namesByTeamId.set(team.seriesTeamId, team.name);
-    }
-  }
-  const valuesByName = new Map<string, number>();
-  for (const team of section.teams) {
-    const name = team.seriesTeamId == null ? undefined : namesByTeamId.get(team.seriesTeamId);
-    if (name == null || valuesByName.has(name)) {
-      return null;
-    }
-    valuesByName.set(name, team.value);
-  }
-  const first = valuesByName.get(teamNames[0]);
-  const second = valuesByName.get(teamNames[1]);
-  return first == null || second == null ? null : `${first.toLocaleString()}:${second.toLocaleString()}`;
-}
-
-function getConfiguredMatchScore(
-  detail: MatchDetail,
-  teamNames: readonly string[],
-): { readonly gameScore: string; readonly gameSubScore: string | null } | null {
-  const hasBlankName = teamNames.some((name) => name.trim().length === 0);
-  if (teamNames.length !== 2 || hasBlankName || teamNames[0] === teamNames[1] || detail.score.primary == null) {
-    return null;
-  }
-  const configuredNames: readonly [string, string] = [teamNames[0], teamNames[1]];
-  const primary = getConfiguredScoreSection(detail, detail.score.primary, configuredNames);
-  const secondary =
-    detail.score.secondary == null ? null : getConfiguredScoreSection(detail, detail.score.secondary, configuredNames);
-  if (primary == null || (detail.score.secondary != null && secondary == null)) {
-    return null;
-  }
-  return {
-    gameScore: primary,
-    gameSubScore: secondary,
-  };
-}
-
-function getGenericMatchScore(
-  detail: MatchDetail,
-): { readonly gameScore: string; readonly gameSubScore: string | null } | null {
-  const [firstTeamId, secondTeamId] = detail.teams.map((team) => team.seriesTeamId);
-  if (detail.teams.length !== 2 || firstTeamId == null || secondTeamId == null || firstTeamId === secondTeamId) {
-    return null;
-  }
-  const firstId = Math.min(firstTeamId, secondTeamId);
-  const secondId = Math.max(firstTeamId, secondTeamId);
-  const formatScore = (section: NonNullable<MatchDetail["score"]["primary"]> | null): string | null => {
-    if (section?.teams.length !== 2) {
-      return null;
-    }
-    const first = section.teams.find((team) => team.seriesTeamId === firstId)?.value;
-    const second = section.teams.find((team) => team.seriesTeamId === secondId)?.value;
-    return first == null || second == null ? null : `${first.toLocaleString()}:${second.toLocaleString()}`;
-  };
-  const gameScore = formatScore(detail.score.primary);
-  const gameSubScore = formatScore(detail.score.secondary);
-  return gameScore == null || (detail.score.secondary?.teams != null && gameSubScore == null)
-    ? null
-    : { gameScore, gameSubScore };
-}
-
-function withDetailScores(
+function withConfiguredScores(
   state: LiveTrackerStateRenderModel | null,
-  detail: SeriesStatsViewModel | null,
-  response: SeriesDetailResponse | null,
-  hasExplicitUnavailableSeriesScore: boolean,
+  configuredScores: LiveTrackerConfiguredScores | null,
 ): LiveTrackerStateRenderModel | null {
   if (state == null || state.matches.length === 0) {
     return state;
   }
-  const hasCurrentMatches =
-    response?.matches.matchIds.length === state.matches.length &&
-    response.matches.matchIds.every((matchId, index) => state.matches[index]?.matchId === matchId);
-  if (!hasCurrentMatches || detail == null || !hasStableSeriesTeamMapping(response)) {
+  if (
+    configuredScores != null &&
+    Object.keys(configuredScores.matches).length === state.matches.length &&
+    state.matches.every((match) => Object.hasOwn(configuredScores.matches, match.matchId))
+  ) {
+    const format = (score: readonly [number, number]): string =>
+      `${score[0].toLocaleString()}:${score[1].toLocaleString()}`;
     return {
       ...state,
-      seriesScore: UNAVAILABLE_SCORE,
-      matches: state.matches.map((match) => ({
-        ...match,
-        gameScore: UNAVAILABLE_SCORE,
-        gameSubScore: null,
-      })),
+      seriesScore: format(configuredScores.seriesScore),
+      matches: state.matches.map((match) => {
+        const score = Preconditions.checkExists(configuredScores.matches[match.matchId]);
+        return {
+          ...match,
+          gameScore: format(score.gameScore),
+          gameSubScore: score.gameSubScore == null ? null : format(score.gameSubScore),
+        };
+      }),
     };
   }
-
-  const configuredTeamNames = state.teams.map((team) => team.name);
-  const scores = new Map<string, NonNullable<ReturnType<typeof getConfiguredMatchScore>>>();
-  for (const result of response.matches.results) {
-    if (result.status === "resolved") {
-      const configuredScore = getConfiguredMatchScore(result.detail, configuredTeamNames);
-      const score = configuredScore ?? getGenericMatchScore(result.detail);
-      if (score != null) {
-        scores.set(result.matchId, score);
-      }
-    }
-  }
-  const configuredSeriesScore = getConfiguredSeriesScore(state, response);
   return {
     ...state,
-    seriesScore: hasExplicitUnavailableSeriesScore ? state.seriesScore : (configuredSeriesScore ?? detail.seriesScore),
-    matches: state.matches.map((match) => {
-      const score = scores.get(match.matchId);
-      return {
-        ...match,
-        gameScore: score?.gameScore ?? UNAVAILABLE_SCORE,
-        gameSubScore: score?.gameSubScore ?? null,
-      };
-    }),
+    seriesScore: UNAVAILABLE_SCORE,
+    matches: state.matches.map((match) => ({
+      ...match,
+      gameScore: UNAVAILABLE_SCORE,
+      gameSubScore: null,
+    })),
   };
 }
 
@@ -384,13 +279,9 @@ export class LiveTrackerPresenter {
     }
 
     const medalMetadata = getMedalMetadata(snapshot.seriesDetail);
-    const hasExplicitUnavailableSeriesScore =
-      lastStateMessage?.type === "state" && lastStateMessage.data.seriesScore === null;
-    const state = withDetailScores(
+    const state = withConfiguredScores(
       lastStateMessage?.type === "state" ? toLiveTrackerStateRenderModel(lastStateMessage, medalMetadata) : null,
-      detailModel,
-      snapshot.seriesDetail,
-      hasExplicitUnavailableSeriesScore,
+      lastStateMessage?.type === "state" ? lastStateMessage.data.configuredScores : null,
     );
     const substitutions = state?.type === "neatqueue" ? state.substitutions : [];
     const renderedMatchIds = new Set(detailModel?.matchDetails.map((match) => match.matchId));
