@@ -421,6 +421,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     const currentTime = new Date();
     trackerState.lastUpdateTime = currentTime.toISOString();
     await this.setState(trackerState);
+    const stateSnapshot = this.serializeStateSnapshot(trackerState);
 
     if (Object.keys(trackerState.discoveredMatches).length > 0) {
       try {
@@ -428,7 +429,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
         if (embedData.seriesScore == null) {
           await this.updateChannelName(trackerState, null, false);
         }
-        await this.setState(trackerState);
+        await this.persistStateIfUnchanged(stateSnapshot, trackerState);
 
         return this.createPauseResponse(trackerState, embedData);
       } catch (error) {
@@ -454,6 +455,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     const currentTime = new Date();
     trackerState.lastUpdateTime = currentTime.toISOString();
     await this.setState(trackerState);
+    const stateSnapshot = this.serializeStateSnapshot(trackerState);
 
     await this.state.storage.setAlarm(addMilliseconds(new Date(), ALARM_INTERVAL_MS).getTime());
 
@@ -465,7 +467,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
         const embedData = await this.buildEnrichedEmbedData(trackerState, {
           nextCheck: nextCheckTime,
         });
-        await this.setState(trackerState);
+        await this.persistStateIfUnchanged(stateSnapshot, trackerState);
 
         return this.createResumeResponse(trackerState, embedData);
       } catch (error) {
@@ -896,6 +898,32 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     }
     await this.state.storage.put("trackerState", state);
     // Broadcast state update to all connected WebSocket clients
+    await this.broadcastStateUpdate(state);
+  }
+
+  private serializeStateSnapshot(state: LiveTrackerState): string {
+    return Preconditions.checkExists(JSON.stringify(state), "Live tracker state must be serializable");
+  }
+
+  private async persistStateIfUnchanged(expectedSnapshot: string, state: LiveTrackerState): Promise<void> {
+    if (this.disposed) {
+      return;
+    }
+
+    const persisted = await this.state.storage.transaction(async (transaction) => {
+      const currentState = await transaction.get<LiveTrackerState>("trackerState");
+      if (currentState == null || this.serializeStateSnapshot(currentState) !== expectedSnapshot) {
+        return false;
+      }
+
+      await transaction.put("trackerState", state);
+      return true;
+    });
+    if (!persisted) {
+      this.logService.debug("LiveTracker: Skipped stale enriched state update");
+      return;
+    }
+
     await this.broadcastStateUpdate(state);
   }
 
