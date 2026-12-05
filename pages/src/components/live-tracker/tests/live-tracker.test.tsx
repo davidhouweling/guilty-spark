@@ -209,7 +209,11 @@ describe("LiveTracker", () => {
           ...message,
           data: {
             ...message.data,
-            seriesScore: "0:1",
+            seriesScore: "2:0",
+            configuredScores: {
+              seriesScore: [2, 0],
+              matches: { m1: { gameScore: [40, 50], gameSubScore: null } },
+            },
             matchSummaries: message.data.matchSummaries.map((match) => ({ ...match, gameScore: "40:50" })),
           },
         },
@@ -219,28 +223,32 @@ describe("LiveTracker", () => {
       );
       connection.step();
       if (viewMode === "normal") {
-        expect(await screen.findByRole("heading", { name: "Series scores" })).toHaveTextContent("Unavailable");
+        expect(await screen.findByRole("heading", { name: "Series scores" })).toHaveTextContent("2:0");
         expect(
           within(screen.getByRole("list", { name: "Series score tiles" })).getByRole("listitem"),
-        ).toHaveTextContent("Unavailable");
+        ).toHaveTextContent("40:50");
       } else {
-        expect(await screen.findByRole("button", { name: /Series score/ })).toHaveTextContent("Unavailable");
-        expect(screen.getByRole("button", { name: /Aquarius/ })).toHaveTextContent("Unavailable");
+        expect(await screen.findByRole("button", { name: /Series score/ })).toHaveTextContent("2:0");
+        expect(screen.getByRole("button", { name: /Aquarius/ })).toHaveTextContent("40:50");
       }
+      await waitFor(() => {
+        expect(document.title).toContain("(2:0)");
+      });
+      expect(document.title).not.toMatch(/[🦅🐍]/u);
       Preconditions.checkExists(releaseDetail)(response);
       if (viewMode === "normal") {
         await waitFor(() => {
-          expect(screen.getByRole("heading", { name: "Series scores" })).toHaveTextContent("1:0");
+          expect(screen.getByRole("heading", { name: "Series scores" })).toHaveTextContent("2:0");
         });
         const tile = within(screen.getByRole("list", { name: "Series score tiles" })).getByRole("listitem");
-        expect(tile).toHaveTextContent("50:40");
+        expect(tile).toHaveTextContent("40:50");
         expect(tile).toHaveStyle({ "--team-color": "#3B9DFF" });
       } else {
         await waitFor(() => {
-          expect(screen.getByRole("button", { name: /Series score/ })).toHaveTextContent("1:0");
+          expect(screen.getByRole("button", { name: /Series score/ })).toHaveTextContent("2:0");
         });
         const matchTab = screen.getByRole("button", { name: /Aquarius/ });
-        expect(matchTab).toHaveTextContent("50:40");
+        expect(matchTab).toHaveTextContent("40:50");
         expect(matchTab).toHaveStyle({ "--tab-team-color": "#3B9DFF" });
         fireEvent.click(matchTab);
         const panel = Preconditions.checkExists(document.getElementById("m1"));
@@ -261,7 +269,7 @@ describe("LiveTracker", () => {
           expect(ticker).toHaveStyle({ "--row-color": "#3B9DFF" });
         });
       }
-      expect(document.title).toBe("Queue #3 (1:0) | Guild 1 Live Tracker - Guilty Spark");
+      expect(document.title).toBe("Queue #3 (2:0) | Guild 1 Live Tracker - Guilty Spark");
     },
   );
 

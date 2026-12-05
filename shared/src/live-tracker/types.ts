@@ -1,4 +1,5 @@
 import type { LiveTrackerMap } from "../contracts/durable-objects/live-tracker/maps";
+import type { LiveTrackerConfiguredScores } from "./configured-scores";
 
 export interface LiveTrackerIdentity {
   readonly type: "team";
@@ -74,6 +75,8 @@ export interface LiveTrackerNeatQueueSeriesData {
     timestamp: string;
   }[];
   readonly seriesScore: string | null;
+  /** Null means configured alignment was unavailable; absence indicates a legacy payload. */
+  readonly configuredScores?: LiveTrackerConfiguredScores | null | undefined;
   readonly matchSummaries: readonly LiveTrackerMatchSummary[];
   readonly plannedMaps?: readonly LiveTrackerMap[] | undefined;
   readonly seriesData?: {

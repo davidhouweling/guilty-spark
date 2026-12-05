@@ -9,26 +9,26 @@ import type { MatchDetailOptions } from "./types";
 
 function mapScoreSection(
   match: MatchStats,
-  options: MatchDetailOptions,
+  mapping: ReadonlyMap<number, number | null> | undefined,
   metric: "score" | "rounds-won",
 ): NonNullable<MatchDetail["score"]["primary"]> {
   return {
     metric,
     teams: match.Teams.map((team) => ({
       matchTeamId: team.TeamId,
-      seriesTeamId: options.matchTeamIdToSeriesTeamId?.get(team.TeamId) ?? null,
+      seriesTeamId: mapping?.get(team.TeamId) ?? null,
       value: metric === "rounds-won" ? team.Stats.CoreStats.RoundsWon : team.Stats.CoreStats.Score,
     })),
   };
 }
 
-function mapScore(match: MatchStats, options: MatchDetailOptions): MatchDetail["score"] {
+export function mapMatchScore(match: MatchStats, mapping?: ReadonlyMap<number, number | null>): MatchDetail["score"] {
   if (match.Teams.length === 0) {
     return { primary: null, secondary: null };
   }
-  const score = mapScoreSection(match, options, "score");
+  const score = mapScoreSection(match, mapping, "score");
   if (match.MatchInfo.GameVariantCategory === GameVariantCategory.MultiplayerOddball) {
-    return { primary: mapScoreSection(match, options, "rounds-won"), secondary: score };
+    return { primary: mapScoreSection(match, mapping, "rounds-won"), secondary: score };
   }
   return { primary: score, secondary: null };
 }
@@ -58,7 +58,7 @@ export function mapMatchDetail(match: MatchStats, options: MatchDetailOptions): 
     teamsEnabled: info.TeamsEnabled,
     teamScoringEnabled: info.TeamScoringEnabled,
     teamCount: rosters.teams.length,
-    score: mapScore(match, options),
+    score: mapMatchScore(match, options.matchTeamIdToSeriesTeamId),
     plannedMapIndex: options.plannedMapIndex,
     ...rosters,
   });

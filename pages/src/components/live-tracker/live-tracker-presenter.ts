@@ -4,6 +4,7 @@ import type {
   LiveTrackerStateMessage,
   PlayerAssociationData,
 } from "@guilty-spark/shared/live-tracker/types";
+import type { LiveTrackerConfiguredScores } from "@guilty-spark/shared/live-tracker/configured-scores";
 import type { AnalyticsModule } from "@guilty-spark/shared/contracts/stats/match-analytics";
 import type {
   ConfiguredTeamContext,
@@ -177,43 +178,40 @@ function getConfiguredMatchScore(
   };
 }
 
-function getGenericMatchScore(
-  detail: MatchDetail,
-): { readonly gameScore: string; readonly gameSubScore: string | null } | null {
-  const [firstTeamId, secondTeamId] = detail.teams.map((team) => team.seriesTeamId);
-  if (detail.teams.length !== 2 || firstTeamId == null || secondTeamId == null || firstTeamId === secondTeamId) {
-    return null;
-  }
-  const firstId = Math.min(firstTeamId, secondTeamId);
-  const secondId = Math.max(firstTeamId, secondTeamId);
-  const formatScore = (section: NonNullable<MatchDetail["score"]["primary"]> | null): string | null => {
-    if (section?.teams.length !== 2) {
-      return null;
-    }
-    const first = section.teams.find((team) => team.seriesTeamId === firstId)?.value;
-    const second = section.teams.find((team) => team.seriesTeamId === secondId)?.value;
-    return first == null || second == null ? null : `${first.toLocaleString()}:${second.toLocaleString()}`;
-  };
-  const gameScore = formatScore(detail.score.primary);
-  const gameSubScore = formatScore(detail.score.secondary);
-  return gameScore == null || (detail.score.secondary?.teams != null && gameSubScore == null)
-    ? null
-    : { gameScore, gameSubScore };
-}
-
 function withDetailScores(
   state: LiveTrackerStateRenderModel | null,
   detail: SeriesStatsViewModel | null,
   response: SeriesDetailResponse | null,
   hasExplicitUnavailableSeriesScore: boolean,
+  configuredScores: LiveTrackerConfiguredScores | null | undefined,
 ): LiveTrackerStateRenderModel | null {
   if (state == null || state.matches.length === 0) {
     return state;
   }
+  if (
+    configuredScores != null &&
+    Object.keys(configuredScores.matches).length === state.matches.length &&
+    state.matches.every((match) => Object.hasOwn(configuredScores.matches, match.matchId))
+  ) {
+    const format = (score: readonly [number, number]): string =>
+      `${score[0].toLocaleString()}:${score[1].toLocaleString()}`;
+    return {
+      ...state,
+      seriesScore: format(configuredScores.seriesScore),
+      matches: state.matches.map((match) => {
+        const score = Preconditions.checkExists(configuredScores.matches[match.matchId]);
+        return {
+          ...match,
+          gameScore: format(score.gameScore),
+          gameSubScore: score.gameSubScore == null ? null : format(score.gameSubScore),
+        };
+      }),
+    };
+  }
   const hasCurrentMatches =
     response?.matches.matchIds.length === state.matches.length &&
     response.matches.matchIds.every((matchId, index) => state.matches[index]?.matchId === matchId);
-  if (!hasCurrentMatches || detail == null || !hasStableSeriesTeamMapping(response)) {
+  if (configuredScores !== undefined || !hasCurrentMatches || detail == null || !hasStableSeriesTeamMapping(response)) {
     return {
       ...state,
       seriesScore: UNAVAILABLE_SCORE,
@@ -229,8 +227,7 @@ function withDetailScores(
   const scores = new Map<string, NonNullable<ReturnType<typeof getConfiguredMatchScore>>>();
   for (const result of response.matches.results) {
     if (result.status === "resolved") {
-      const configuredScore = getConfiguredMatchScore(result.detail, configuredTeamNames);
-      const score = configuredScore ?? getGenericMatchScore(result.detail);
+      const score = getConfiguredMatchScore(result.detail, configuredTeamNames);
       if (score != null) {
         scores.set(result.matchId, score);
       }
@@ -239,7 +236,7 @@ function withDetailScores(
   const configuredSeriesScore = getConfiguredSeriesScore(state, response);
   return {
     ...state,
-    seriesScore: hasExplicitUnavailableSeriesScore ? state.seriesScore : (configuredSeriesScore ?? detail.seriesScore),
+    seriesScore: hasExplicitUnavailableSeriesScore ? state.seriesScore : (configuredSeriesScore ?? UNAVAILABLE_SCORE),
     matches: state.matches.map((match) => {
       const score = scores.get(match.matchId);
       return {
@@ -391,6 +388,7 @@ export class LiveTrackerPresenter {
       detailModel,
       snapshot.seriesDetail,
       hasExplicitUnavailableSeriesScore,
+      lastStateMessage?.type === "state" ? lastStateMessage.data.configuredScores : undefined,
     );
     const substitutions = state?.type === "neatqueue" ? state.substitutions : [];
     const renderedMatchIds = new Set(detailModel?.matchDetails.map((match) => match.matchId));
