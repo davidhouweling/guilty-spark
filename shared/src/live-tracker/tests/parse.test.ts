@@ -3,21 +3,31 @@ import { sampleLiveTrackerStateMessage } from "../fakes/data";
 import { tryParseLiveTrackerMessage } from "../parse";
 
 describe("live tracker configured scores", () => {
-  it("parses old, unavailable and configured snapshots", () => {
-    const old = sampleLiveTrackerStateMessage;
-    expect(tryParseLiveTrackerMessage(JSON.stringify(old))?.data.configuredScores).toBeUndefined();
+  it("parses unavailable and configured snapshots", () => {
+    const snapshot = sampleLiveTrackerStateMessage;
     expect(
-      tryParseLiveTrackerMessage(JSON.stringify({ ...old, data: { ...old.data, configuredScores: null } }))?.data
-        .configuredScores,
+      tryParseLiveTrackerMessage(JSON.stringify({ ...snapshot, data: { ...snapshot.data, configuredScores: null } }))
+        ?.data.configuredScores,
     ).toBeNull();
     const configuredScores = {
       seriesScore: [2, 0],
       matches: { match: { gameScore: [40, 50], gameSubScore: [2, 1] } },
     };
     expect(
-      tryParseLiveTrackerMessage(JSON.stringify({ ...old, data: { ...old.data, configuredScores } }))?.data
+      tryParseLiveTrackerMessage(JSON.stringify({ ...snapshot, data: { ...snapshot.data, configuredScores } }))?.data
         .configuredScores,
     ).toEqual(configuredScores);
+  });
+
+  it("rejects snapshots without configured scores", () => {
+    expect(
+      tryParseLiveTrackerMessage(
+        JSON.stringify({
+          ...sampleLiveTrackerStateMessage,
+          data: { ...sampleLiveTrackerStateMessage.data, configuredScores: undefined },
+        }),
+      ),
+    ).toBeNull();
   });
 
   it("rejects malformed or labelled projection scores", () => {

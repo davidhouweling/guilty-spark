@@ -37,6 +37,7 @@ describe("FakeLiveTrackerService (fake mode)", () => {
         matchSummaries: [],
         rawMatches: {},
         seriesScore: "0:0",
+        configuredScores: null,
         playersAssociationData: {},
       },
     };

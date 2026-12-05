@@ -107,6 +107,7 @@ function aStateMessage(matchIds: readonly string[], rawMatchIds: readonly string
         rawMatchIds.map((id) => [id, { MatchId: id, Teams: [], Players: [], MatchInfo: {} }]),
       ),
       seriesScore: "0:0",
+      configuredScores: null,
       playersAssociationData: {},
     },
   };
@@ -466,6 +467,7 @@ describe("LiveTracker", () => {
           ],
           rawMatches: {},
           seriesScore: "0:0",
+          configuredScores: null,
           playersAssociationData: {},
         },
       };
@@ -564,6 +566,7 @@ describe("LiveTracker", () => {
         ],
         rawMatches: {},
         seriesScore: "0:0",
+        configuredScores: null,
         playersAssociationData: {},
       },
     };

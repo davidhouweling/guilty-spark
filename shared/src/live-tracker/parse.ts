@@ -211,6 +211,7 @@ export function parseLiveTrackerStateData(value: JsonValue): LiveTrackerNeatQueu
     seriesStartedAt === null ||
     (seriesStartedAt !== undefined && !isValid(parseISO(seriesStartedAt))) ||
     plannedMapsResult?.success === false ||
+    data["configuredScores"] === undefined ||
     configuredScores?.success === false ||
     playersArray === null ||
     teamsArray === null ||
@@ -288,9 +289,7 @@ export function parseLiveTrackerStateData(value: JsonValue): LiveTrackerNeatQueu
     ...(plannedMapsResult?.success === true ? { plannedMaps: plannedMapsResult.data } : {}),
     rawMatches,
     seriesScore,
-    ...(data["configuredScores"] === undefined
-      ? {}
-      : { configuredScores: configuredScores?.success === true ? configuredScores.data : null }),
+    configuredScores: configuredScores?.success === true ? configuredScores.data : null,
     lastUpdateTime,
     ...(seriesStartedAt === undefined ? {} : { seriesStartedAt }),
     playersAssociationData,

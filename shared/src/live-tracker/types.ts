@@ -75,8 +75,8 @@ export interface LiveTrackerNeatQueueSeriesData {
     timestamp: string;
   }[];
   readonly seriesScore: string | null;
-  /** Null means configured alignment was unavailable; absence indicates a legacy payload. */
-  readonly configuredScores?: LiveTrackerConfiguredScores | null | undefined;
+  /** Null means configured alignment was unavailable. */
+  readonly configuredScores: LiveTrackerConfiguredScores | null;
   readonly matchSummaries: readonly LiveTrackerMatchSummary[];
   readonly plannedMaps?: readonly LiveTrackerMap[] | undefined;
   readonly seriesData?: {
