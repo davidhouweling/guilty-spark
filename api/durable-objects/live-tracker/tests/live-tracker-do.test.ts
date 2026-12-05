@@ -1477,7 +1477,16 @@ describe("LiveTrackerDO", () => {
       const trackerState = createMockTrackerStateWithMatches();
       trackerState.status = scenario.startingStatus;
       trackerState.isPaused = scenario.startingPaused;
-      storageGetSpy.mockImplementation(async (key) => Promise.resolve(key === "trackerState" ? trackerState : null));
+      let persistedState = structuredClone(trackerState);
+      storageGetSpy.mockImplementation(async (key) => {
+        return await Promise.resolve(key === "trackerState" ? structuredClone(persistedState) : null);
+      });
+      storagePutSpy.mockImplementation(async (key, state) => {
+        if (key === "trackerState") {
+          persistedState = structuredClone(state);
+        }
+        await Promise.resolve();
+      });
       const match = Preconditions.checkExists(getMatchStats("9535b946-f30c-4a43-b852-000000slayer"));
       const kvGetSpy: MockInstance = vi.spyOn(env.APP_DATA, "get");
       kvGetSpy.mockImplementation(async (key: string) =>
@@ -1522,6 +1531,64 @@ describe("LiveTrackerDO", () => {
           expect.objectContaining({ matchId: "match2", gameScore: "45:50" }),
         ]),
       );
+    });
+
+    it("does not overwrite a resumed tracker when pause enrichment completes late", async () => {
+      const trackerState = createMockTrackerStateWithMatches();
+      trackerState.status = "active";
+      trackerState.isPaused = false;
+      let persistedState = structuredClone(trackerState);
+      storageGetSpy.mockImplementation(async (key) => {
+        return await Promise.resolve(key === "trackerState" ? structuredClone(persistedState) : null);
+      });
+      storagePutSpy.mockImplementation(async (key, state) => {
+        if (key === "trackerState") {
+          persistedState = structuredClone(state);
+        }
+        await Promise.resolve();
+      });
+
+      const match = Preconditions.checkExists(getMatchStats("9535b946-f30c-4a43-b852-000000slayer"));
+      const kvGetSpy: MockInstance = vi.spyOn(env.APP_DATA, "get");
+      kvGetSpy.mockImplementation(async (key: string) =>
+        Promise.resolve({ ...match, MatchId: key.replace("live-tracker-match:", "") }),
+      );
+      const getSeriesFromDiscordQueueSpy = vi.spyOn(services.haloService, "getSeriesFromDiscordQueue");
+      let resolvePauseSeries: (matches: MatchStats[]) => void = () => {
+        throw new Error("Pause enrichment has not started");
+      };
+      let markPauseSeriesStarted: () => void = () => {
+        throw new Error("Pause enrichment has not started");
+      };
+      const pauseSeriesStarted = new Promise<void>((resolve) => {
+        markPauseSeriesStarted = resolve;
+      });
+      const pauseSeries = new Promise<MatchStats[]>((resolve) => {
+        resolvePauseSeries = resolve;
+      });
+      getSeriesFromDiscordQueueSpy
+        .mockImplementationOnce(async () => {
+          markPauseSeriesStarted();
+          return await pauseSeries;
+        })
+        .mockResolvedValueOnce([]);
+      vi.spyOn(services.haloService, "getSeriesScore").mockReturnValue("2:1");
+      vi.spyOn(services.haloService, "getMatchScores").mockReturnValue([
+        { gameScore: "44:50", gameSubScore: null },
+        { gameScore: "45:50", gameSubScore: null },
+      ]);
+
+      const pauseResponsePromise = liveTrackerDO.fetch(new Request("http://do/pause", { method: "POST" }));
+      await pauseSeriesStarted;
+
+      const resumeResponse = await liveTrackerDO.fetch(new Request("http://do/resume", { method: "POST" }));
+      expect(resumeResponse.status).toBe(200);
+
+      resolvePauseSeries([]);
+      const pauseResponse = await pauseResponsePromise;
+
+      expect(pauseResponse.status).toBe(200);
+      expect(persistedState).toMatchObject({ status: "active", isPaused: false });
     });
   });
 
