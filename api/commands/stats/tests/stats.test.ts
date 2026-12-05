@@ -2776,19 +2776,47 @@ describe("StatsCommand", () => {
       it("preserves a verified manual score when the displayed teams are unchanged", async () => {
         vi.spyOn(services.discordService, "getInteractionMetadata").mockResolvedValue({
           ...confirmedMetadata,
+          queueChannelId: "queue-a",
           seriesScore: { team0: 3, team1: 1 },
           selectedSeriesOutcome: "TEAM_0",
         });
+        vi.spyOn(services.databaseService, "findNeatQueueConfig").mockResolvedValue([
+          aFakeNeatQueueConfigRow({ ChannelId: "queue-a" }),
+        ]);
 
         await confirm();
 
         expect(updateDeferredReplyWithErrorSpy).not.toHaveBeenCalled();
         expect(startThreadFromMessageSpy).toHaveBeenCalledWith(
-          "command-channel-id",
+          "results-channel-1",
           "overview-message-id",
           "Queue #20261003050709 series stats (🦅 3:1 🐍)",
         );
         expect(createMessageSpy.mock.calls[0]?.[1].embeds?.[0]?.title).toContain("(🦅 3:1 🐍)");
+        expect(persistReconciledSeriesDataSpy).toHaveBeenCalledWith(expect.objectContaining({ seriesScore: "3:1" }));
+      });
+
+      it("persists an unavailable score when a match has an unusable collapse key", async () => {
+        const match = Preconditions.checkExists(getMatchStats(ctfMatchId));
+        const incomplete = {
+          ...match,
+          MatchInfo: { ...match.MatchInfo, MapVariant: { ...match.MatchInfo.MapVariant, AssetId: "" } },
+        };
+        const matches = [incomplete];
+        vi.spyOn(services.haloService, "getMatchDetails").mockResolvedValue(matches);
+        vi.spyOn(services.discordService, "getInteractionMetadata").mockResolvedValue({
+          ...confirmedMetadata,
+          queueChannelId: "queue-a",
+          selectedMatchIds: matches.map((entry) => entry.MatchId),
+          selectedSeriesOutcome: "TEAM_0",
+        });
+        vi.spyOn(services.databaseService, "findNeatQueueConfig").mockResolvedValue([
+          aFakeNeatQueueConfigRow({ ChannelId: "queue-a" }),
+        ]);
+
+        await confirm();
+
+        expect(persistReconciledSeriesDataSpy).toHaveBeenCalledWith(expect.objectContaining({ seriesScore: null }));
       });
 
       it("does not publish the overview when persisting manual-series match ids fails", async () => {
@@ -3066,6 +3094,7 @@ describe("StatsCommand", () => {
       });
 
       it("assigns a substitute to the same series team after teams swap sides", async () => {
+        const scoreSpy = vi.spyOn(services.haloService, "getSeriesScore");
         vi.spyOn(services.discordService, "getInteractionMetadata").mockResolvedValue({
           ...confirmedMetadata,
           queueNumber: 42,
@@ -3100,6 +3129,8 @@ describe("StatsCommand", () => {
 
         const [persistInput] = Preconditions.checkExists(persistReconciledSeriesDataSpy.mock.calls[0]);
         expect(persistInput.seriesTeamIdByXuid?.get("0900000000000000")).toBe(0);
+        expect(persistInput.seriesScore).toBe("2:0");
+        expect(scoreSpy.mock.lastCall?.[0]).toBe(persistInput.series);
       });
 
       it("propagates substitute identities across consecutive roster turnovers", async () => {

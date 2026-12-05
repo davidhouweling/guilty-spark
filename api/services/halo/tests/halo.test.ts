@@ -25,6 +25,7 @@ import { aFakeDatabaseServiceWith, aFakeDiscordAssociationsRow } from "../../dat
 import {
   getMatchStats,
   aMatchWithRosterScores,
+  aMatchWithSwappableRosters,
   getPlayerMatches,
   getNeatQueueSeriesData,
   aFakeServiceRecordWith,
@@ -2125,6 +2126,50 @@ describe("Halo service", () => {
   });
 
   describe("getSeriesScore()", () => {
+    it("uses chronological continuity through side swaps and player trades", () => {
+      const makeMatch = (index: number, left: string[], right: string[], leftWins: boolean): MatchStats =>
+        aMatchWithSwappableRosters({
+          matchId: `continuity-${String(index)}`,
+          startTime: `2026-10-03T10:0${String(index)}:00Z`,
+          mapAssetId: `continuity-map-${String(index)}`,
+          team0PlayerIds: left,
+          team1PlayerIds: right,
+          team0Outcome: leftWins ? MatchOutcome.Win : MatchOutcome.Loss,
+          team1Outcome: leftWins ? MatchOutcome.Loss : MatchOutcome.Win,
+        });
+      const first = makeMatch(0, ["1", "2", "3", "4"], ["5", "6", "7", "8"], true);
+      const swapped = makeMatch(1, ["5", "6", "7", "9"], ["1", "2", "3", "10"], false);
+      const traded = makeMatch(2, ["1", "2", "3", "5"], ["4", "6", "7", "8"], false);
+      expect(haloService.getSeriesScore([traded, first, swapped], "en-US", true)).toBe("🦅 2:1 🐍");
+      const offset = (match: MatchStats): MatchStats => ({
+        ...match,
+        Teams: match.Teams.map((team) => ({ ...team, TeamId: team.TeamId + 7 })),
+        Players: match.Players.map((player) => ({ ...player, LastTeamId: player.LastTeamId + 7 })),
+      });
+      expect(haloService.getSeriesScore([first, swapped, traded].map(offset), "en-US", true)).toBe("2:1");
+    });
+
+    it("returns null for ambiguous or disconnected teams and mixed team counts", () => {
+      const makeMatch = (index: number, left: string[], right: string[]): MatchStats =>
+        aMatchWithSwappableRosters({
+          matchId: `unknown-${String(index)}`,
+          startTime: `2026-10-03T10:0${String(index)}:00Z`,
+          mapAssetId: `unknown-map-${String(index)}`,
+          team0PlayerIds: left,
+          team1PlayerIds: right,
+          team0Outcome: MatchOutcome.Win,
+          team1Outcome: MatchOutcome.Loss,
+        });
+      const first = makeMatch(0, ["1", "2"], ["3", "4"]);
+      const ambiguous = makeMatch(1, ["1", "3"], ["2", "4"]);
+      const disconnected = makeMatch(2, ["5", "6"], ["7", "8"]);
+      expect(haloService.getSeriesScore([first, ambiguous], "en-US")).toBeNull();
+      expect(haloService.getSeriesScore([first, disconnected], "en-US", true)).toBeNull();
+      expect(
+        haloService.getSeriesScore([first, { ...disconnected, Teams: disconnected.Teams.slice(0, 1) }], "en-US"),
+      ).toBeNull();
+    });
+
     it("returns default score for empty matches array", () => {
       const result = haloService.getSeriesScore([], "en-US");
 
