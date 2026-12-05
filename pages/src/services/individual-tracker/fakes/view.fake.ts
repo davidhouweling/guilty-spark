@@ -62,7 +62,7 @@ interface FakeSeriesOverrides {
   readonly id?: string;
   readonly matchIds?: readonly string[];
   readonly matchBackgroundUrls?: readonly string[];
-  readonly score?: string;
+  readonly score?: string | null;
   readonly killsDeathsAssistsKda?: string;
   readonly damageDealtTakenRatio?: string;
   readonly title?: string;
@@ -76,7 +76,7 @@ export function aFakeTrackerSeriesGroupWith(overrides: FakeSeriesOverrides = {})
     id: overrides.id ?? "series-1",
     matchIds: [...(overrides.matchIds ?? ["match-1", "match-2"])],
     matchBackgroundUrls: [...(overrides.matchBackgroundUrls ?? ["data:,", "data:,"])],
-    score: overrides.score ?? "2:1",
+    score: overrides.score === undefined ? "2:1" : overrides.score,
     killsDeathsAssistsKda: overrides.killsDeathsAssistsKda ?? "20:14:8 (1.52)",
     damageDealtTakenRatio: overrides.damageDealtTakenRatio ?? "8,400:7,800 (1.08)",
     title: overrides.title ?? "Series",
