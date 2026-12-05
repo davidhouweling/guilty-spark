@@ -29,7 +29,7 @@
     "astro": "^7.4.13",
     "classnames": "^2.5.1",
     "date-fns": "^4.4.0",
-    "halo-infinite-api": "^14.4.1",
+    "halo-infinite-api": "^15.0.2",
     "javascript-time-ago": "^2.6.4",
     "modern-normalize": "^3.0.1",
     "react": "^19.3.1",
