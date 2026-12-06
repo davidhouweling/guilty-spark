@@ -15,6 +15,7 @@ const querySchema = z.object({
   start: integer.default(0),
   count: integer.pipe(z.number().min(1).max(25)).default(25),
   category: z.enum(["all", "custom"]).default("all"),
+  includeUnavailableDetails: z.enum(["true", "false"]).default("false"),
 });
 const paramsSchema = z.object({ xuid: z.string().regex(/^\d{1,20}$/) });
 
@@ -27,7 +28,11 @@ export const trackerMatchHistoryRoutesRegisterHandler: RoutesRegisterHandler = (
         return params.response;
       }
       const url = new URL(request.url);
-      if (["start", "count", "category", "gamertag"].some((key) => url.searchParams.getAll(key).length > 1)) {
+      if (
+        ["start", "count", "category", "gamertag", "includeUnavailableDetails"].some(
+          (key) => url.searchParams.getAll(key).length > 1,
+        )
+      ) {
         return errorContract.toResponse({ error: "Invalid history query" }, { status: 400, noStore: true });
       }
       const query = parseQueryParams(url, querySchema, "Invalid history query");
@@ -43,7 +48,10 @@ export const trackerMatchHistoryRoutesRegisterHandler: RoutesRegisterHandler = (
         services.haloService,
         services.logService,
         params.data.xuid,
-        query.data,
+        {
+          ...query.data,
+          includeUnavailableDetails: query.data.includeUnavailableDetails === "true",
+        },
       );
       return condensedMatchHistoryPageContract.toResponse(page, { noStore: true });
     } catch (error) {

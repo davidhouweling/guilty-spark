@@ -75,7 +75,7 @@ describe("GET arbitrary player match history", () => {
       MatchId: "first",
       Players: [aFakePlayerWith({ PlayerId: "xuid(1111111111)", PlayerType: 1 })],
     });
-    const matches = ["first", "missing"].map((MatchId) =>
+    const matches = ["first", "missing", "mismatched"].map((MatchId) =>
       aFakePlayerMatchHistoryWith({
         MatchId,
         MatchInfo: { ...detail.MatchInfo, Playlist: detail.MatchInfo.MapVariant },
@@ -85,6 +85,9 @@ describe("GET arbitrary player match history", () => {
     vi.spyOn(client, "getMatchStats").mockImplementation(async (id) => {
       if (id === "missing") {
         throw new Error("unavailable");
+      }
+      if (id === "mismatched") {
+        return aFakeMatchStatsWith({ MatchId: "unexpected" });
       }
       return await Promise.resolve(detail);
     });
@@ -99,7 +102,7 @@ describe("GET arbitrary player match history", () => {
     expect(response.status).toBe(200);
     expect(client.getPlayerMatches).toHaveBeenCalledWith("1111111111", MatchType.All, 25, 0);
     const page = await condensedMatchHistoryPageContract.fromResponse(response);
-    expect(page.matches.map((match) => match.matchId)).toEqual(["first", "missing"]);
+    expect(page.matches.map((match) => match.matchId)).toEqual(["first", "missing", "mismatched"]);
     expect(page.matches[0]).toMatchObject({
       mapName: "Asset Name",
       modeName: "Asset Name",
@@ -116,19 +119,39 @@ describe("GET arbitrary player match history", () => {
       score: null,
       teamRosterSignature: null,
       trackedPlayerSummary: null,
+      detailStatus: "unavailable",
     });
+    expect(page.matches[2]).toMatchObject({ score: null, detailStatus: "mismatched" });
     expect(JSON.stringify(page)).not.toContain("rawMatchStats");
     expect(client.getSpecificAssetVersion).toHaveBeenCalledTimes(3);
-    expect(warn).toHaveBeenCalledOnce();
+    expect(warn).toHaveBeenCalledTimes(2);
   });
 
-  it("fails rather than silently succeeding when every detail request fails", async () => {
+  it("keeps all-detail failures fatal by default and returns explicit unavailable entries when opted in", async () => {
     vi.spyOn(client, "getPlayerMatches").mockResolvedValue([aFakePlayerMatchHistoryWith({ MatchId: "missing" })]);
     vi.spyOn(client, "getMatchStats").mockRejectedValue(new Error("upstream failed"));
     const error = vi.spyOn(services.logService, "error");
-    const response = await fetchHistory();
-    expect(response.status).toBe(500);
-    expect(error).toHaveBeenCalled();
+    const warn = vi.spyOn(services.logService, "warn");
+    expect((await fetchHistory()).status).toBe(500);
+
+    const response = await fetchHistory("?includeUnavailableDetails=true");
+    expect(response.status).toBe(200);
+    expect(await condensedMatchHistoryPageContract.fromResponse(response)).toMatchObject({
+      matches: [
+        {
+          matchId: "missing",
+          outcome: "Win",
+          teams: [],
+          score: null,
+          teamCount: null,
+          trackedPlayerSummary: null,
+          highlightContribution: null,
+          detailStatus: "unavailable",
+        },
+      ],
+    });
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(error).toHaveBeenCalledOnce();
   });
 
   it("awaits every history, detail, name and versioned asset response before starting the next", async () => {

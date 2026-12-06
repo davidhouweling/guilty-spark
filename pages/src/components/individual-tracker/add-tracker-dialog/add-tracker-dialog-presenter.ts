@@ -1,7 +1,7 @@
 import type { IndividualTrackerSeriesGroup } from "../series-group-metadata";
 import type {
   IndividualTrackerService,
-  TrackerMatchHistoryEntry,
+  PreparedMatchHistoryEntry,
   TrackerSearchResult,
 } from "../../../services/individual-tracker/types";
 import { applyAddToAdjacentGroup, applyBreakFromGroup } from "../grouping-utils";
@@ -22,7 +22,8 @@ export interface AddTrackerDialogViewModel {
   readonly searching: boolean;
   readonly searchError: string | null;
   readonly result: TrackerSearchResult | null;
-  readonly visibleMatches: readonly TrackerMatchHistoryEntry[] | null;
+  readonly visibleMatches: readonly PreparedMatchHistoryEntry[] | null;
+  readonly hasUnavailableMatchDetails: boolean;
   readonly activeGroupings: readonly (readonly string[])[];
   readonly loadingMatches: boolean;
   readonly hasMore: boolean;
@@ -55,6 +56,9 @@ export class AddTrackerDialogPresenter {
       searchError: snapshot.searchError,
       result: snapshot.result,
       visibleMatches,
+      hasUnavailableMatchDetails: snapshot.matches.some(
+        (entry) => entry.detailStatus === "unavailable" || entry.detailStatus === "mismatched",
+      ),
       activeGroupings: snapshot.activeGroupings,
       loadingMatches: snapshot.loadingMatches,
       hasMore: snapshot.hasMore,
@@ -241,7 +245,13 @@ export class AddTrackerDialogPresenter {
 
   private async doLoadInitialMatches(xuid: string): Promise<void> {
     try {
-      const firstResponse = await this.config.individualTrackerService.getMatchHistory(xuid, 0, MATCH_PAGE_SIZE);
+      const firstResponse = await this.config.individualTrackerService.getCondensedMatchHistory({
+        xuid,
+        start: 0,
+        count: MATCH_PAGE_SIZE,
+        category: "all",
+        includeUnavailableDetails: true,
+      });
       if (this.isDisposed) {
         return;
       }
@@ -267,7 +277,13 @@ export class AddTrackerDialogPresenter {
 
   private async doLoadMore(xuid: string, offset: number): Promise<void> {
     try {
-      const nextResponse = await this.config.individualTrackerService.getMatchHistory(xuid, offset, MATCH_PAGE_SIZE);
+      const nextResponse = await this.config.individualTrackerService.getCondensedMatchHistory({
+        xuid,
+        start: offset,
+        count: MATCH_PAGE_SIZE,
+        category: "all",
+        includeUnavailableDetails: true,
+      });
       if (this.isDisposed) {
         return;
       }
