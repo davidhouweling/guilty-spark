@@ -500,19 +500,17 @@ export class StatsManualHandler {
         custom_id: InteractionButton.ManualQueueNumberModal,
         components: [
           {
-            type: ComponentType.ActionRow,
-            components: [
-              {
-                type: ComponentType.TextInput,
-                custom_id: "queue_number",
-                label: "Queue number",
-                style: TextInputStyle.Short,
-                min_length: 1,
-                max_length: 9,
-                placeholder: "e.g. 1234",
-                required: true,
-              },
-            ],
+            type: ComponentType.Label,
+            label: "Queue number",
+            component: {
+              type: ComponentType.TextInput,
+              custom_id: "queue_number",
+              style: TextInputStyle.Short,
+              min_length: 1,
+              max_length: 9,
+              placeholder: "e.g. 1234",
+              required: true,
+            },
           },
         ],
       },
@@ -700,19 +698,17 @@ export class StatsManualHandler {
       customId: string,
       label: string,
     ): APIModalInteractionResponseCallbackData["components"][number] => ({
-      type: ComponentType.ActionRow,
-      components: [
-        {
-          type: ComponentType.TextInput,
-          custom_id: customId,
-          label,
-          style: TextInputStyle.Short,
-          min_length: 1,
-          max_length: 2,
-          placeholder: "e.g. 3",
-          required: true,
-        },
-      ],
+      type: ComponentType.Label,
+      label,
+      component: {
+        type: ComponentType.TextInput,
+        custom_id: customId,
+        style: TextInputStyle.Short,
+        min_length: 1,
+        max_length: 2,
+        placeholder: "e.g. 3",
+        required: true,
+      },
     });
 
     return {

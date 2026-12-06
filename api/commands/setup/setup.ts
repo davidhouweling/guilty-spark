@@ -158,18 +158,16 @@ const wizardSteps: WizardStep[] = [
         custom_id: InteractionComponent.WizardNext,
         components: [
           {
-            type: ComponentType.ActionRow,
-            components: [
-              {
-                type: ComponentType.TextInput,
-                custom_id: WizardStepKey.WebhookSecret,
-                label: "Webhook Secret",
-                style: TextInputStyle.Short,
-                required: true,
-                min_length: 16,
-                max_length: 32,
-              },
-            ],
+            type: ComponentType.Label,
+            label: "Webhook Secret",
+            component: {
+              type: ComponentType.TextInput,
+              custom_id: WizardStepKey.WebhookSecret,
+              style: TextInputStyle.Short,
+              required: true,
+              min_length: 16,
+              max_length: 32,
+            },
           },
         ],
       },
@@ -608,6 +606,8 @@ export class SetupCommand extends BaseCommand {
         case ComponentType.Container:
         case ComponentType.Label:
         case ComponentType.FileUpload:
+        case ComponentType.MenuActionItem:
+        case ComponentType.OverflowMenu:
         default: {
           throw new Error(`Unsupported component type in wizard next: ${componentType.toString()}`);
         }
@@ -1247,18 +1247,16 @@ export class SetupCommand extends BaseCommand {
           custom_id: InteractionComponent.EditWebhookSecretModal,
           components: [
             {
-              type: ComponentType.ActionRow,
-              components: [
-                {
-                  type: ComponentType.TextInput,
-                  custom_id: WizardStepKey.WebhookSecret,
-                  label: "Webhook Secret",
-                  style: TextInputStyle.Short,
-                  required: true,
-                  min_length: 16,
-                  max_length: 32,
-                },
-              ],
+              type: ComponentType.Label,
+              label: "Webhook Secret",
+              component: {
+                type: ComponentType.TextInput,
+                custom_id: WizardStepKey.WebhookSecret,
+                style: TextInputStyle.Short,
+                required: true,
+                min_length: 16,
+                max_length: 32,
+              },
             },
           ],
         },

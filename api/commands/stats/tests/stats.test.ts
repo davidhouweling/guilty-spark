@@ -3301,7 +3301,7 @@ describe("StatsCommand", () => {
           type: InteractionResponseType.Modal,
           data: {
             custom_id: "btn_stats_manual_queue_number_modal",
-            components: [{ components: [expect.objectContaining({ custom_id: "queue_number" })] }],
+            components: [{ type: ComponentType.Label, component: { custom_id: "queue_number" } }],
           },
         });
       });
@@ -3481,8 +3481,8 @@ describe("StatsCommand", () => {
           data: {
             custom_id: "btn_stats_manual_score_modal",
             components: [
-              { components: [expect.objectContaining({ custom_id: "team0_wins" })] },
-              { components: [expect.objectContaining({ custom_id: "team1_wins" })] },
+              { type: ComponentType.Label, component: { custom_id: "team0_wins" } },
+              { type: ComponentType.Label, component: { custom_id: "team1_wins" } },
             ],
           },
         });

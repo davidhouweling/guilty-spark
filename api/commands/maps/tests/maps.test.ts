@@ -575,16 +575,18 @@ describe("MapsCommand", () => {
         }
         expect(response.data.custom_id).toBe(InteractionComponent.CodeModal);
         expect(response.data.title).toBe("Use map code");
-        const [modalRow] = response.data.components;
-        if (modalRow?.type !== ComponentType.ActionRow) {
-          throw new Error("Expected a code input row");
+        const [modalLabel] = response.data.components;
+        if (modalLabel?.type !== ComponentType.Label) {
+          throw new Error("Expected a code input label");
         }
-        const [textInput] = modalRow.components;
-        expect(textInput).toMatchObject({
-          type: ComponentType.TextInput,
-          custom_id: "map_code",
-          style: TextInputStyle.Short,
-          max_length: 26,
+        expect(modalLabel).toMatchObject({
+          label: "Map code",
+          component: {
+            type: ComponentType.TextInput,
+            custom_id: "map_code",
+            style: TextInputStyle.Short,
+            max_length: 26,
+          },
         });
       });
 
