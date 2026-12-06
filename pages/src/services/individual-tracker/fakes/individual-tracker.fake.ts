@@ -1,4 +1,3 @@
-import { GameVariantCategory } from "halo-infinite-api";
 import { Preconditions } from "@guilty-spark/shared/base/preconditions";
 import type {
   CondensedMatchHistoryEntry,
@@ -29,8 +28,6 @@ import type {
   StartSeriesRequest,
   StartSeriesResponse,
   TrackerListResponse,
-  TrackerMatchHistoryEntry,
-  TrackerMatchHistoryResponse,
   TrackerSearchResult,
   TrackerStatusResponse,
 } from "../types";
@@ -124,33 +121,6 @@ export function aFakeTrackerSearchResultWith(overrides: Partial<TrackerSearchRes
   };
 }
 
-export function aFakeMatchHistoryEntryWith(
-  overrides: Partial<TrackerMatchHistoryEntry> = {},
-): TrackerMatchHistoryEntry {
-  return {
-    matchId: "fake-match-id",
-    startTime: "Jan 1, 2026, 12:00:00 AM",
-    endTime: "Jan 1, 2026, 12:10:00 AM",
-    mapAssetId: "fake-map-asset-id",
-    mapVersionId: "fake-map-version-id",
-    modeAssetId: "fake-mode-asset-id",
-    modeVersionId: "fake-mode-version-id",
-    gameVariantCategory: GameVariantCategory.MultiplayerSlayer,
-    startTimeIso: "2026-01-01T00:00:00.000Z",
-    endTimeIso: "2026-01-01T00:10:00.000Z",
-    duration: "10m 0s",
-    mapName: "Aquarius",
-    modeName: "Slayer",
-    outcome: "Win",
-    resultString: "Win",
-    isMatchmaking: false,
-    category: "custom",
-    teams: [],
-    mapThumbnailUrl: "data:,",
-    ...overrides,
-  };
-}
-
 export function aFakeCondensedMatchHistoryEntryWith(
   overrides: Partial<CondensedMatchHistoryEntry> = {},
 ): CondensedMatchHistoryEntry {
@@ -207,9 +177,7 @@ interface FakeIndividualTrackerServiceOptions {
   readonly profile: TrackerProfile;
   readonly trackers: readonly Tracker[];
   readonly searchResult: TrackerSearchResult | null;
-  readonly matchHistory: TrackerMatchHistoryResponse;
   readonly searchResults: readonly TrackerSearchResult[];
-  readonly matchHistoryEntries: readonly TrackerMatchHistoryEntry[];
   readonly condensedMatchHistory: CondensedMatchHistoryPage;
   readonly searchEsra: SearchEsra;
 }
@@ -218,9 +186,7 @@ export interface FakeIndividualTrackerServiceFactoryOpts {
   readonly profile?: TrackerProfile;
   readonly trackers?: readonly Tracker[];
   readonly searchResult?: TrackerSearchResult | null;
-  readonly matchHistory?: TrackerMatchHistoryResponse;
   readonly searchResults?: readonly TrackerSearchResult[];
-  readonly matchHistoryEntries?: readonly TrackerMatchHistoryEntry[];
   readonly condensedMatchHistory?: CondensedMatchHistoryPage;
   readonly searchEsra?: SearchEsra;
 }
@@ -229,9 +195,7 @@ export class FakeIndividualTrackerService implements IndividualTrackerService {
   private profile: TrackerProfile;
   private trackers: Tracker[];
   private readonly searchResult: TrackerSearchResult | null;
-  private readonly matchHistory: TrackerMatchHistoryResponse;
   private readonly searchResults: readonly TrackerSearchResult[] | null;
-  private readonly matchHistoryEntries: readonly TrackerMatchHistoryEntry[] | null;
   private readonly condensedMatchHistory: CondensedMatchHistoryPage;
   private readonly searchEsra: SearchEsra;
 
@@ -239,9 +203,7 @@ export class FakeIndividualTrackerService implements IndividualTrackerService {
     this.profile = options?.profile ?? aFakeTrackerProfileWith();
     this.trackers = [...(options?.trackers ?? [aFakeTrackerWith()])];
     this.searchResult = options?.searchResult !== undefined ? options.searchResult : aFakeTrackerSearchResultWith();
-    this.matchHistory = options?.matchHistory ?? { matches: [], suggestedGroupings: [] };
     this.searchResults = options?.searchResults ?? null;
-    this.matchHistoryEntries = options?.matchHistoryEntries ?? null;
     this.condensedMatchHistory = options?.condensedMatchHistory ?? {
       matches: [aFakeCondensedMatchHistoryEntryWith()],
       suggestedGroupings: [],
@@ -316,21 +278,6 @@ export class FakeIndividualTrackerService implements IndividualTrackerService {
   public async getSearchEsra(_xuid: string): Promise<SearchEsra> {
     await Promise.resolve();
     return this.searchEsra;
-  }
-
-  /* eslint-disable @typescript-eslint/no-unused-vars */
-  public async getMatchHistory(
-    _xuid: string,
-    _start: number,
-    _count: number,
-    _category?: "custom" | "all",
-  ): Promise<TrackerMatchHistoryResponse> {
-    /* eslint-enable @typescript-eslint/no-unused-vars */
-    await Promise.resolve();
-    if (this.matchHistoryEntries !== null) {
-      return { matches: [...this.matchHistoryEntries], suggestedGroupings: [] };
-    }
-    return this.matchHistory;
   }
 
   public async getCondensedMatchHistory(request: CondensedMatchHistoryRequest): Promise<PreparedMatchHistoryPage> {
@@ -491,9 +438,7 @@ export function aFakeIndividualTrackerServiceWith(
     ...(opts.profile !== undefined ? { profile: opts.profile } : {}),
     ...(opts.trackers !== undefined ? { trackers: opts.trackers } : {}),
     ...(opts.searchResult !== undefined ? { searchResult: opts.searchResult } : {}),
-    ...(opts.matchHistory !== undefined ? { matchHistory: opts.matchHistory } : {}),
     ...(opts.searchResults !== undefined ? { searchResults: opts.searchResults } : {}),
-    ...(opts.matchHistoryEntries !== undefined ? { matchHistoryEntries: opts.matchHistoryEntries } : {}),
     ...(opts.condensedMatchHistory !== undefined ? { condensedMatchHistory: opts.condensedMatchHistory } : {}),
     ...(opts.searchEsra !== undefined ? { searchEsra: opts.searchEsra } : {}),
   });

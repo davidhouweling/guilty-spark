@@ -22,31 +22,9 @@ import {
   trackerContract,
   trackersContract,
 } from "@guilty-spark/shared/contracts/individual-tracker/tracker";
-import {
-  getMatchOutcomeLabel,
-  buildTeamRosterSignature,
-  analyzeMatchGroupings,
-} from "@guilty-spark/shared/halo/match-enrichment";
-import { buildMatchResultString, buildTeams } from "@guilty-spark/shared/halo/match-history";
-import { getReadableDuration } from "@guilty-spark/shared/halo/duration";
-import { getPlayerXuid } from "@guilty-spark/shared/halo/match-stats";
-import type {
-  HaloInfiniteClient,
-  MapAsset,
-  MatchStats,
-  PlaylistCsrContainer,
-  UgcGameVariantAsset,
-} from "halo-infinite-api";
-import { AssetKind, MatchType } from "halo-infinite-api";
+import type { HaloInfiniteClient, PlaylistCsrContainer } from "halo-infinite-api";
 import { createApiUrl } from "../api-url";
-import {
-  formatDisplayDateTime,
-  getCsrLabel,
-  getMapThumbnailUrl,
-  getRankAndCsrLabels,
-  getRankLabel,
-  RANKED_ARENA_PLAYLIST_ID,
-} from "./match-history-helpers";
+import { getCsrLabel, getRankAndCsrLabels, getRankLabel, RANKED_ARENA_PLAYLIST_ID } from "./match-history-helpers";
 import { RealTrackerViewConnection } from "./view-connection";
 import { prepareCondensedMatchHistory } from "./prepare-condensed-match-history";
 import type {
@@ -59,14 +37,10 @@ import type {
   StartSeriesRequest,
   StartSeriesResponse,
   TrackerListResponse,
-  TrackerMatchHistoryEntry,
-  TrackerMatchHistoryResponse,
   TrackerSearchResult,
   TrackerStatusResponse,
   TrackerSyncMatchesRequest,
 } from "./types";
-
-const XUID_BATCH_SIZE = 24;
 
 interface IndividualTrackerServiceOpts {
   readonly apiHost: string;
@@ -76,9 +50,6 @@ interface IndividualTrackerServiceOpts {
 export class RealIndividualTrackerService implements IndividualTrackerService {
   private readonly apiHost: string;
   private readonly haloInfiniteClient: HaloInfiniteClient;
-  private readonly mapCache = new Map<string, Promise<MapAsset>>();
-  private readonly modeNameCache = new Map<string, Promise<UgcGameVariantAsset>>();
-  private readonly playlistNameCache = new Map<string, Promise<string | null>>();
 
   public constructor({ apiHost, haloInfiniteClient }: IndividualTrackerServiceOpts) {
     this.apiHost = apiHost;
@@ -363,96 +334,6 @@ export class RealIndividualTrackerService implements IndividualTrackerService {
     return prepareCondensedMatchHistory(await condensedMatchHistoryPageContract.fromResponse(response));
   }
 
-  public async getMatchHistory(
-    xuid: string,
-    start: number,
-    count: number,
-    category: "custom" | "all" = "all",
-  ): Promise<TrackerMatchHistoryResponse> {
-    const matchType = category === "custom" ? MatchType.Custom : MatchType.All;
-    const recentMatches = await this.haloInfiniteClient.getPlayerMatches(xuid, matchType, count, start);
-    if (recentMatches.length === 0) {
-      return { matches: [], suggestedGroupings: [] };
-    }
-
-    const resolvedMatchDetails = await Promise.all(
-      recentMatches.map(async (match) => ({
-        matchId: match.MatchId,
-        detail: await this.getMatchStats(match.MatchId),
-      })),
-    );
-
-    const matchDetailsById = new Map<string, MatchStats>();
-    for (const resolved of resolvedMatchDetails) {
-      if (resolved.detail != null) {
-        matchDetailsById.set(resolved.matchId, resolved.detail);
-      }
-    }
-
-    const xuidToGamertag = await this.getGamertagsByXuid(matchDetailsById);
-
-    const matches = await Promise.all(
-      recentMatches.map(async (match) => {
-        const matchStats = matchDetailsById.get(match.MatchId) ?? null;
-        const playlist = match.MatchInfo.Playlist;
-        const isMatchmaking = playlist != null;
-        const [mapDetails, modeName, matchmakingPlaylist] = await Promise.all([
-          this.getMapDetails(match.MatchInfo.MapVariant.AssetId, match.MatchInfo.MapVariant.VersionId),
-          this.getModeName(match.MatchInfo.UgcGameVariant.AssetId, match.MatchInfo.UgcGameVariant.VersionId),
-          playlist != null
-            ? this.getMatchmakingPlaylistName(playlist.AssetId, playlist.VersionId)
-            : Promise.resolve(null),
-        ]);
-        const outcome = getMatchOutcomeLabel(match.Outcome);
-        const lifecycleMode = match.MatchInfo.LifecycleMode;
-        const matchCategory: TrackerMatchHistoryEntry["category"] = isMatchmaking
-          ? "matchmaking"
-          : lifecycleMode === 0
-            ? "local"
-            : lifecycleMode === 1
-              ? "custom"
-              : "unknown";
-
-        return {
-          matchId: match.MatchId,
-          startTime: formatDisplayDateTime(match.MatchInfo.StartTime),
-          endTime: formatDisplayDateTime(match.MatchInfo.EndTime),
-          mapAssetId: match.MatchInfo.MapVariant.AssetId,
-          mapVersionId: match.MatchInfo.MapVariant.VersionId,
-          modeAssetId: match.MatchInfo.UgcGameVariant.AssetId,
-          modeVersionId: match.MatchInfo.UgcGameVariant.VersionId,
-          gameVariantCategory: match.MatchInfo.GameVariantCategory,
-          startTimeIso: match.MatchInfo.StartTime,
-          endTimeIso: match.MatchInfo.EndTime,
-          duration: getReadableDuration(match.MatchInfo.Duration),
-          mapName: mapDetails.name,
-          modeName,
-          outcome,
-          resultString: buildMatchResultString(outcome, matchStats),
-          isMatchmaking,
-          ...(matchmakingPlaylist != null ? { matchmakingPlaylist } : {}),
-          category: matchCategory,
-          teams: buildTeams(matchStats, xuidToGamertag),
-          rawMatchStats: matchStats,
-          mapThumbnailUrl: mapDetails.thumbnailUrl,
-        } satisfies TrackerMatchHistoryEntry;
-      }),
-    );
-
-    const autoGroupingEntries = matches.map((match) => {
-      const stats = matchDetailsById.get(match.matchId) ?? null;
-      return {
-        matchId: match.matchId,
-        isMatchmaking: match.isMatchmaking,
-        teamRosterSignature: stats != null ? buildTeamRosterSignature(stats) : null,
-      };
-    });
-
-    const suggestedGroupings = analyzeMatchGroupings(autoGroupingEntries);
-
-    return { matches, suggestedGroupings };
-  }
-
   public async syncMatchesToTracker(request: TrackerSyncMatchesRequest): Promise<void> {
     const response = await fetch(
       this.buildUrl(`/api/individual-tracker/manage/${encodeURIComponent(request.trackerId)}/matches`),
@@ -518,115 +399,6 @@ export class RealIndividualTrackerService implements IndividualTrackerService {
 
     const result = await generateMapsContract.fromResponse(response);
     return result.maps;
-  }
-
-  private async getMatchStats(matchId: string): Promise<MatchStats | null> {
-    try {
-      return await this.haloInfiniteClient.getMatchStats(matchId);
-    } catch {
-      return null;
-    }
-  }
-
-  private async getGamertagsByXuid(matchDetailsById: ReadonlyMap<string, MatchStats>): Promise<Map<string, string>> {
-    const xuids = new Set<string>();
-    for (const stats of matchDetailsById.values()) {
-      for (const player of stats.Players) {
-        if (player.PlayerType === 1) {
-          xuids.add(getPlayerXuid(player));
-        }
-      }
-    }
-
-    if (xuids.size === 0) {
-      return new Map();
-    }
-
-    const xuidList = Array.from(xuids);
-    const chunks: string[][] = [];
-    for (let i = 0; i < xuidList.length; i += XUID_BATCH_SIZE) {
-      chunks.push(xuidList.slice(i, i + XUID_BATCH_SIZE));
-    }
-
-    const results = await Promise.allSettled(chunks.map(async (chunk) => this.haloInfiniteClient.getUsers(chunk)));
-    const map = new Map<string, string>();
-    for (const result of results) {
-      if (result.status === "fulfilled") {
-        for (const user of result.value) {
-          map.set(user.xuid, user.gamertag);
-        }
-      }
-    }
-    return map;
-  }
-
-  private async getMapDetails(assetId: string, versionId: string): Promise<{ name: string; thumbnailUrl: string }> {
-    const key = `${assetId}:${versionId}`;
-    const existing = this.mapCache.get(key);
-    if (existing != null) {
-      return existing.then((asset) => ({
-        name: asset.PublicName,
-        thumbnailUrl: getMapThumbnailUrl(asset),
-      }));
-    }
-
-    const promise = this.haloInfiniteClient
-      .getSpecificAssetVersion(AssetKind.Map, assetId, versionId)
-      .catch((error: unknown) => {
-        this.mapCache.delete(key);
-        throw error;
-      });
-    this.mapCache.set(key, promise);
-
-    const asset = await promise;
-    return { name: asset.PublicName, thumbnailUrl: getMapThumbnailUrl(asset) };
-  }
-
-  private async getModeName(assetId: string, versionId: string): Promise<string> {
-    const key = `${assetId}:${versionId}`;
-    const existing = this.modeNameCache.get(key);
-    if (existing != null) {
-      return existing.then((variant) => variant.PublicName);
-    }
-
-    const promise = this.haloInfiniteClient
-      .getSpecificAssetVersion(AssetKind.UgcGameVariant, assetId, versionId)
-      .catch((error: unknown) => {
-        this.modeNameCache.delete(key);
-        throw error;
-      });
-    this.modeNameCache.set(key, promise);
-    const variant = await promise;
-    return variant.PublicName;
-  }
-
-  private async getMatchmakingPlaylistName(
-    assetId: string | undefined,
-    versionId: string | undefined,
-  ): Promise<string | null> {
-    if (assetId == null || versionId == null) {
-      return null;
-    }
-
-    const key = `${assetId}:${versionId}`;
-    const existing = this.playlistNameCache.get(key);
-    if (existing != null) {
-      return existing;
-    }
-
-    const promise = this.haloInfiniteClient
-      .getSpecificAssetVersion(AssetKind.Playlist, assetId, versionId)
-      .then((asset) => {
-        const playlistName = asset.PublicName.trim();
-        return playlistName === "" ? null : playlistName;
-      })
-      .catch(() => {
-        this.playlistNameCache.delete(key);
-        return null;
-      });
-
-    this.playlistNameCache.set(key, promise);
-    return promise;
   }
 
   public async getTrackers(): Promise<TrackerListResponse> {
