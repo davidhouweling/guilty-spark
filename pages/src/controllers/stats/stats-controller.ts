@@ -4,10 +4,8 @@ import type { MedalMetadata } from "@guilty-spark/shared/halo/medals";
 import type { MatchAnalytics } from "@guilty-spark/shared/contracts/stats/match-analytics";
 import { getPlayerXuid } from "@guilty-spark/shared/halo/match-stats";
 import { createMatchStatsFormatter } from "./create";
-import { SeriesTeamStatsFormatter } from "./series-team-stats-formatter";
-import { SeriesPlayerStatsFormatter } from "./series-player-stats-formatter";
 import { KillMatrixFormatter } from "./kill-matrix/kill-matrix-formatter";
-import type { MatchStatsData, SeriesStatsData } from "./types";
+import type { MatchStatsData } from "./types";
 import type { KillMatrixViewRow } from "./kill-matrix/types";
 
 export interface StatsPlayer {
@@ -18,7 +16,6 @@ export interface StatsPlayer {
 
 export class StatsController {
   private matchStats: MatchStatsData[] | null = null;
-  private seriesStats: SeriesStatsData | null = null;
   private killMatrixRows: KillMatrixViewRow[] | null = null;
   private players: StatsPlayer[] | null = null;
 
@@ -28,16 +25,6 @@ export class StatsController {
     this.players = this.extractPlayers([match], playerMap);
   }
 
-  loadSeries(matches: MatchStats[], playerMap: Map<string, string>, medals: MedalMetadata): void {
-    const teamFormatter = new SeriesTeamStatsFormatter();
-    const playerFormatter = new SeriesPlayerStatsFormatter();
-    this.seriesStats = {
-      teamData: teamFormatter.getSeriesData(matches, playerMap, medals),
-      playerData: playerFormatter.getSeriesData(matches, playerMap, medals),
-    };
-    this.players = this.extractPlayers(matches, playerMap);
-  }
-
   loadAnalytics(analytics: MatchAnalytics, playerMap: Map<string, string>): void {
     const playersByXuid = this.buildPlayersByXuid(playerMap);
     const formatter = new KillMatrixFormatter();
@@ -45,15 +32,11 @@ export class StatsController {
   }
 
   getPlayers(): StatsPlayer[] {
-    return Preconditions.checkExists(this.players, "Players not loaded — call loadMatch() or loadSeries() first");
+    return Preconditions.checkExists(this.players, "Players not loaded — call loadMatch() first");
   }
 
   getMatchStats(): MatchStatsData[] {
     return Preconditions.checkExists(this.matchStats, "Match stats not loaded — call loadMatch() first");
-  }
-
-  getSeriesStats(): SeriesStatsData {
-    return Preconditions.checkExists(this.seriesStats, "Series stats not loaded — call loadSeries() first");
   }
 
   getKillMatrix(): KillMatrixViewRow[] {
