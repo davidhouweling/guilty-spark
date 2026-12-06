@@ -15,6 +15,8 @@ import styles from "./add-tracker-dialog.module.css";
 interface AddTrackerDialogProps {
   readonly open: boolean;
   readonly busy: boolean;
+  readonly importing: boolean;
+  readonly importError: string | null;
   readonly completion: "pending" | "notified" | null;
   readonly query: string;
   readonly searching: boolean;
@@ -46,6 +48,8 @@ interface AddTrackerDialogProps {
 export function AddTrackerDialog({
   open,
   busy,
+  importing,
+  importError,
   completion,
   query,
   searching,
@@ -78,18 +82,36 @@ export function AddTrackerDialog({
   const footer = (
     <div className={styles.footer}>
       <Button variant="secondary" onClick={onClose} disabled={busy}>
-        {completion == null ? "Cancel" : "Close"}
+        {completion == null && importError == null && !importing ? "Cancel" : "Close"}
       </Button>
       <Button onClick={onStartTracker} disabled={!canStart || busy}>
-        {busy ? "Starting..." : completion == null ? "Start tracker" : "Finish"}
+        {busy
+          ? importing
+            ? "Importing..."
+            : "Starting..."
+          : importError != null
+            ? "Retry import"
+            : completion == null
+              ? "Start tracker"
+              : "Finish"}
       </Button>
     </div>
   );
-  if (busy || completion != null) {
+  if (busy || completion != null || importError != null) {
     return (
       <Dialog open={open} title="Add Tracker" onClose={onClose} footer={footer} closeDisabled={busy}>
         <section className={styles.section} aria-live="polite">
-          <p>{busy ? "Starting tracker. Your selection is locked." : "Tracker is ready."}</p>
+          {importError != null ? (
+            <Alert variant="error">{importError}</Alert>
+          ) : (
+            <p>
+              {busy
+                ? importing
+                  ? "Importing selected games."
+                  : "Starting tracker. Your selection is locked."
+                : "Tracker is ready."}
+            </p>
+          )}
         </section>
       </Dialog>
     );

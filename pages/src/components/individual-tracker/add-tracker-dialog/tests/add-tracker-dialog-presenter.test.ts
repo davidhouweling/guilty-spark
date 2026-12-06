@@ -434,7 +434,7 @@ describe("AddTrackerDialogPresenter", () => {
       store.batchUpdate({ result: aFakeTrackerSearchResultWith(), loadingMatches: true });
       expect(AddTrackerDialogPresenter.present(store.getSnapshot()).canStart).toBe(true);
       presenter.startTracker();
-      expect(start).toHaveBeenCalledOnce();
+      expect(start).toHaveBeenCalledExactlyOnceWith({ gamertag: "Fake Spartan", xuid: "2533274800000001" });
       expect(store.getSnapshot().loadingMatches).toBe(false);
     });
 
@@ -461,7 +461,7 @@ describe("AddTrackerDialogPresenter", () => {
       expect(store.getSnapshot().loadingMatches).toBe(false);
     });
 
-    it("locks choices and starts once without sending selection", async () => {
+    it("locks choices and starts once with selected ids and partial groups", async () => {
       let resolveStart!: (value: Awaited<ReturnType<IndividualTrackerService["startTracker"]>>) => void;
       const service = aFakeIndividualTrackerServiceWith();
       const start = vi.spyOn(service, "startTracker").mockImplementation(
@@ -475,8 +475,11 @@ describe("AddTrackerDialogPresenter", () => {
       const { store, presenter } = buildPresenter({ service, onTrackerStarted });
       store.batchUpdate({
         result: aFakeTrackerSearchResultWith(),
-        selectedMatchIds: ["m1"],
-        seriesGroups: [{ matchIds: ["m1", "m2"], titleOverride: "Finals", subtitleOverride: null }],
+        selectedMatchIds: ["m1", "m2", "m4"],
+        seriesGroups: [
+          { matchIds: ["m1", "m2", "m3"], titleOverride: "Finals", subtitleOverride: "BO3" },
+          { matchIds: ["m4", "m5"], titleOverride: "Dropped", subtitleOverride: null },
+        ],
       });
 
       presenter.startTracker();
@@ -484,16 +487,68 @@ describe("AddTrackerDialogPresenter", () => {
       presenter.toggleMatch("m1");
       presenter.setSeriesGroupTitle(0, "Changed");
       presenter.setQuery("Changed");
-      expect(start).toHaveBeenCalledExactlyOnceWith({ gamertag: "Fake Spartan", xuid: "2533274800000001" });
-      expect(store.getSnapshot().selectedMatchIds).toEqual(["m1"]);
+      expect(start).toHaveBeenCalledExactlyOnceWith({
+        gamertag: "Fake Spartan",
+        xuid: "2533274800000001",
+        selection: {
+          matchIds: ["m1", "m2", "m4"],
+          seriesGroups: [{ matchIds: ["m1", "m2"], titleOverride: "Finals", subtitleOverride: "BO3" }],
+        },
+      });
+      expect(store.getSnapshot().selectedMatchIds).toEqual(["m1", "m2", "m4"]);
       expect(store.getSnapshot().seriesGroups[0]?.titleOverride).toBe("Finals");
       expect(store.getSnapshot().query).toBe("");
-      resolveStart({ tracker: aFakeTrackerWith() });
+      resolveStart({ tracker: aFakeTrackerWith(), importResult: { success: true } });
       await vi.waitFor(() => {
         expect(onTrackerStarted).toHaveBeenCalledOnce();
       });
       expect(sync).not.toHaveBeenCalled();
     });
+
+    it.each([{ success: false, error: "offline" } as const, undefined])(
+      "retains a tracker and retries only import after failure or missing result",
+      async (importResult) => {
+        const service = aFakeIndividualTrackerServiceWith();
+        const start = vi.spyOn(service, "startTracker").mockResolvedValueOnce({
+          tracker: aFakeTrackerWith(),
+          ...(importResult == null ? {} : { importResult }),
+        });
+        const sync = vi.spyOn(service, "syncMatchesToTracker").mockRejectedValueOnce(new Error("still offline"));
+        const onTrackerStarted = vi.fn<() => void>();
+        const { store, presenter } = buildPresenter({ service, onTrackerStarted });
+        store.batchUpdate({
+          result: aFakeTrackerSearchResultWith(),
+          selectedMatchIds: ["m1", "m2"],
+          seriesGroups: [{ matchIds: ["m1", "m2", "m3"], titleOverride: "Finals", subtitleOverride: "BO3" }],
+        });
+        presenter.startTracker();
+        await vi.waitFor(() => {
+          expect(store.getSnapshot().importError).toContain("Tracker created, but importing past games failed:");
+        });
+        expect(onTrackerStarted).not.toHaveBeenCalled();
+        presenter.setOpen(false);
+        presenter.setQuery("Changed");
+        presenter.setSeriesGroupTitle(0, "Changed");
+        presenter.setOpen(true);
+        presenter.startTracker();
+        presenter.startTracker();
+        await vi.waitFor(() => {
+          expect(store.getSnapshot().importError).toContain("still offline");
+        });
+        presenter.startTracker();
+        await vi.waitFor(() => {
+          expect(onTrackerStarted).toHaveBeenCalledOnce();
+        });
+        expect(start).toHaveBeenCalledOnce();
+        expect(sync).toHaveBeenCalledTimes(2);
+        expect(sync).toHaveBeenCalledWith({
+          trackerId: "fake-tracker-id",
+          selectedMatchIds: ["m1", "m2"],
+          seriesGroups: [{ matchIds: ["m1", "m2"], titleOverride: "Finals", subtitleOverride: "BO3" }],
+        });
+        expect(sync.mock.calls[0]).toEqual(sync.mock.calls[1]);
+      },
+    );
 
     it("defers completion while externally closed and finishes only once after reopening", async () => {
       let resolveStart!: (value: Awaited<ReturnType<IndividualTrackerService["startTracker"]>>) => void;
@@ -506,10 +561,10 @@ describe("AddTrackerDialogPresenter", () => {
       );
       const onTrackerStarted = vi.fn<() => void>();
       const { store, presenter } = buildPresenter({ service, onTrackerStarted });
-      store.batchUpdate({ result: aFakeTrackerSearchResultWith() });
+      store.batchUpdate({ result: aFakeTrackerSearchResultWith(), selectedMatchIds: ["m1"] });
       presenter.startTracker();
       presenter.setOpen(false);
-      resolveStart({ tracker: aFakeTrackerWith() });
+      resolveStart({ tracker: aFakeTrackerWith(), importResult: { success: true } });
       await vi.waitFor(() => {
         expect(store.getSnapshot().completion).toBe("pending");
       });
@@ -532,11 +587,42 @@ describe("AddTrackerDialogPresenter", () => {
       );
       const onTrackerStarted = vi.fn<() => void>();
       const { store, presenter } = buildPresenter({ service, onTrackerStarted });
-      store.batchUpdate({ result: aFakeTrackerSearchResultWith() });
+      store.batchUpdate({ result: aFakeTrackerSearchResultWith(), selectedMatchIds: ["m1"] });
+      presenter.startTracker();
+      expect(start).toHaveBeenCalledWith(
+        expect.objectContaining({ selection: { matchIds: ["m1"], seriesGroups: [] } }),
+      );
+      presenter.dispose();
+      resolveStart({ tracker: aFakeTrackerWith(), importResult: { success: true } });
+      await start.mock.results[0]?.value;
+      expect(onTrackerStarted).not.toHaveBeenCalled();
+      expect(store.getSnapshot().busy).toBe(true);
+    });
+
+    it("ignores a retry completion after disposal", async () => {
+      let resolveSync!: () => void;
+      const service = aFakeIndividualTrackerServiceWith();
+      vi.spyOn(service, "startTracker").mockResolvedValueOnce({
+        tracker: aFakeTrackerWith(),
+        importResult: { success: false, error: "offline" },
+      });
+      const sync = vi.spyOn(service, "syncMatchesToTracker").mockImplementation(
+        async () =>
+          new Promise<void>((resolve) => {
+            resolveSync = resolve;
+          }),
+      );
+      const onTrackerStarted = vi.fn<() => void>();
+      const { store, presenter } = buildPresenter({ service, onTrackerStarted });
+      store.batchUpdate({ result: aFakeTrackerSearchResultWith(), selectedMatchIds: ["m1"] });
+      presenter.startTracker();
+      await vi.waitFor(() => {
+        expect(store.getSnapshot().importError).not.toBeNull();
+      });
       presenter.startTracker();
       presenter.dispose();
-      resolveStart({ tracker: aFakeTrackerWith() });
-      await start.mock.results[0]?.value;
+      resolveSync();
+      await sync.mock.results[0]?.value;
       expect(onTrackerStarted).not.toHaveBeenCalled();
       expect(store.getSnapshot().busy).toBe(true);
     });
@@ -680,6 +766,8 @@ describe("AddTrackerDialogPresenter", () => {
         busy: false,
         startOutcomeUnknown: false,
         completion: null,
+        importing: false,
+        importError: null,
       };
 
       const model = AddTrackerDialogPresenter.present(snapshot);
@@ -710,6 +798,8 @@ describe("AddTrackerDialogPresenter", () => {
         busy: false,
         startOutcomeUnknown: false,
         completion: null,
+        importing: false,
+        importError: null,
       };
 
       const model = AddTrackerDialogPresenter.present(snapshot);
