@@ -135,6 +135,10 @@ describe("/api/stats/discord/:guildId/:queueNumber/detail", () => {
     const cachedResponse = await request();
     const cached = await seriesDetailContract.fromResponse(cachedResponse);
     expect(cached).toEqual(fresh);
+    expect(cached.rosterChanges).toMatchObject({
+      status: "available",
+      intervals: [{ status: "available", changes: [{ seriesTeamId: 7 }] }],
+    });
     expect(detailAt(cached, 1).teams.map((team) => [team.matchTeamId, team.seriesTeamId])).toEqual([
       [7, 3],
       [3, 7],

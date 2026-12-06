@@ -17,6 +17,7 @@ import {
   matchDetailContract,
   matchDetailQuerySchema,
   seriesDetailContract,
+  seriesDetailSchema,
   seriesDetailParamsSchema,
   seriesDetailRequestSchema,
   seriesDetailQuerySchema,
@@ -172,6 +173,40 @@ describe("bounded match detail batches", () => {
 });
 
 describe("selected series details", () => {
+  it("round trips evidence while old responses remain absent and old parsers strip the new field", async () => {
+    const old = aFakeSeriesDetailResponseWith();
+    expect(seriesDetailContract.parse(old)).not.toHaveProperty("rosterChanges");
+    const response: SeriesDetailResponse = {
+      ...old,
+      rosterChanges: {
+        status: "available",
+        intervals: [
+          {
+            status: "available",
+            beforeMatchId: "before",
+            afterMatchId: "after",
+            afterEndTime: "2026-10-03T10:05:00Z",
+            beforeStartTime: "2026-10-03T10:10:00+00:00",
+            changes: [{ seriesTeamId: 7, addedXuids: ["9"], removedXuids: ["4"], confidence: "strong" }],
+          },
+          { status: "unavailable", beforeMatchId: "after", afterMatchId: "later" },
+        ],
+      },
+    };
+    expect(await seriesDetailContract.fromResponse(seriesDetailContract.toResponse(response))).toEqual(response);
+    expect(seriesDetailSchema.omit({ rosterChanges: true }).parse(response)).toEqual(old);
+    expect(seriesDetailContract.parse({ ...old, rosterChanges: { status: "unavailable" } }).rosterChanges).toEqual({
+      status: "unavailable",
+    });
+    expect(seriesDetailContract.safeParse({ ...old, rosterChanges: { status: "available" } }).success).toBe(false);
+    expect(
+      seriesDetailContract.safeParse({
+        ...old,
+        rosterChanges: { status: "available", intervals: [{ status: "unavailable", beforeMatchId: "before" }] },
+      }).success,
+    ).toBe(false);
+  });
+
   it("validates optional mapping modes consistently for GET and POST", () => {
     expect.assertions(9);
     for (const mode of ["exact-roster", "substitution-aware"]) {
