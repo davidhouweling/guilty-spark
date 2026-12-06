@@ -765,6 +765,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     const matchesToProcess = this.getMatchesToProcessBeforeMarker(allMatches, markerFound, markerFoundAtIndex);
     const matchesToProcessInTimeOrder = [...matchesToProcess].reverse();
     const knownIds = new Set(trackerState.matchIds);
+    const seriesToHeal = trackerState.activeSeries;
     // A completed series' late-discovered final game must not also be attached to the next series.
     const seriesClaimedMatchIds = new Set([
       ...(trackerState.activeSeries?.matchIds ?? []),
@@ -908,7 +909,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       }
     }
 
-    if (await this.healSeriesPlayerIdentities(trackerState)) {
+    if (await this.healSeriesPlayerIdentities(trackerState, seriesToHeal)) {
       viewChanged = true;
     }
 
@@ -1145,8 +1146,10 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return true;
   }
 
-  private async healSeriesPlayerIdentities(state: IndividualTrackerInternalState): Promise<boolean> {
-    const series = state.activeSeries;
+  private async healSeriesPlayerIdentities(
+    state: IndividualTrackerInternalState,
+    series: IndividualTrackerInternalState["activeSeries"],
+  ): Promise<boolean> {
     if (series == null || series.queue != null) {
       return false;
     }

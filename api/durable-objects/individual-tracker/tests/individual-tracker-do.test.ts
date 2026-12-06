@@ -2099,13 +2099,16 @@ describe("IndividualTrackerDO", () => {
       expect(persisted.discoveredMatches["match-matchmaking"]?.isMatchmaking).toBe(true);
     });
 
-    it("retires the active series to history when a newer matchmaking match appears in the same batch", async () => {
+    it("retires the active series with healed identities when a newer matchmaking match appears in the same batch", async () => {
       ownerClient.getPlayerMatches
         .mockResolvedValueOnce([
           aFakePlayerMatch("match-matchmaking", "2024-11-26T11:32:00.000Z", 2, "PT5M", true),
           aFakePlayerMatch("match-custom-older", "2024-11-26T11:25:00.000Z", 2, "PT5M", false),
         ])
         .mockResolvedValueOnce([]);
+      ownerClient.getUsers.mockResolvedValue([
+        { xuid: "1111111111", gamertag: "Alpha", gamerpic: { small: "", medium: "", large: "", xlarge: "" } },
+      ]);
       storageGetSpy.mockResolvedValue(
         aFakeIndividualTrackerInternalStateWith({
           startTime: now.toISOString(),
@@ -2121,7 +2124,24 @@ describe("IndividualTrackerDO", () => {
             title: "Active Series",
             subtitle: "Customs",
             guildIconUrl: null,
-            teams: [],
+            teams: [
+              {
+                id: 0,
+                name: "Eagle",
+                players: [
+                  { discordId: null, discordName: null, gamertag: "Alpha", xboxId: null, currentRank: 1200 },
+                  { discordId: null, discordName: null, gamertag: "Bravo", xboxId: "2222222222" },
+                ],
+              },
+              {
+                id: 1,
+                name: "Cobra",
+                players: [
+                  { discordId: null, discordName: null, gamertag: "Charlie", xboxId: "3333333333" },
+                  { discordId: null, discordName: null, gamertag: "Delta", xboxId: "4444444444" },
+                ],
+              },
+            ],
             matchIds: ["series-custom-existing"],
             startedAt: "2024-11-26T11:00:00.000Z",
             isActive: true,
@@ -2143,6 +2163,11 @@ describe("IndividualTrackerDO", () => {
       expect(persisted.matchIds).toEqual(["series-custom-existing", "match-custom-older", "match-matchmaking"]);
       expect(persisted.discoveredMatches["match-matchmaking"]?.isMatchmaking).toBe(true);
       expect(persisted.discoveredMatches["match-custom-older"]?.isMatchmaking).toBe(false);
+      expect(persisted.completedSeries?.[0]?.teams[0]?.players[0]).toMatchObject({
+        xboxId: "1111111111",
+        gamertag: "Alpha",
+        currentRank: 1200,
+      });
     });
 
     it("retires the active series to history when an older matchmaking match is the boundary", async () => {
