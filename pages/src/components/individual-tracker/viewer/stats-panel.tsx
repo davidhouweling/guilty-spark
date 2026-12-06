@@ -38,6 +38,11 @@ export function StatsPanel({ match, state }: StatsPanelProps): React.ReactElemen
     case "loaded": {
       return (
         <div className={styles.wrapper}>
+          {state.rosterNotices?.map((notice) => (
+            <Alert key={notice} variant="info">
+              {notice}
+            </Alert>
+          ))}
           {match != null && (
             <StatsHeader
               title={buildMatchHeaderTitle(match)}

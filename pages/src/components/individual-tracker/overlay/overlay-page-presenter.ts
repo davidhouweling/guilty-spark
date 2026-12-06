@@ -295,13 +295,31 @@ export class OverlayPagePresenter {
   public present(snapshot: OverlayPageSnapshot): OverlayPageViewModel {
     const matchStatsState =
       snapshot.selectedMatchId == null ? null : (snapshot.matchStatsByMatchId.get(snapshot.selectedMatchId) ?? null);
+    const panel = this.toMatchStatsPanelState(snapshot.selectedMatchId, matchStatsState);
 
     return {
       selectedMatchId: snapshot.selectedMatchId,
       selectedSeriesId: snapshot.selectedSeriesId,
       matchStatsState,
-      matchStatsPanelState: this.toMatchStatsPanelState(snapshot.selectedMatchId, matchStatsState),
+      matchStatsPanelState:
+        panel?.status === "loaded" ? { ...panel, rosterNotices: this.presentMatchRosterNotices(snapshot) } : panel,
     };
+  }
+
+  private presentMatchRosterNotices(snapshot: OverlayPageSnapshot): readonly string[] {
+    if (snapshot.selectedMatchId == null) {
+      return [];
+    }
+    const seriesId = this.seriesIdByMatchId.get(snapshot.selectedMatchId);
+    const state = seriesId == null ? null : snapshot.seriesDetailsById.get(seriesId);
+    if (state?.status !== "loaded") {
+      return [];
+    }
+    return (
+      this.seriesStatsPresenter
+        .present(state.data)
+        .matchDetails.find((match) => match.matchId === snapshot.selectedMatchId)?.rosterNotices ?? []
+    );
   }
 
   private async loadMatchStatsAsync(
