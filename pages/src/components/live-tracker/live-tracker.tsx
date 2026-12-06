@@ -415,6 +415,7 @@ export function LiveTrackerView(): React.ReactElement {
                       noGutter={true}
                       wide={viewMode === "wide"}
                       teamColors={teamColorsArray}
+                      showRosterNotices={false}
                       beforeMatchContent={beforeMatchContent}
                       afterMatchesContent={afterMatchesContent}
                       onAnalyticsTabSelected={onAnalyticsTabSelected}

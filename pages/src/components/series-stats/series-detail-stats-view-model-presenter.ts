@@ -17,6 +17,7 @@ import { gameModeIconSrc } from "../individual-tracker/game-mode-icon";
 import { getTeamColorOrDefault } from "../team-colors/team-colors";
 import type { TeamColor } from "../team-colors/team-colors";
 import { hasStableSeriesTeamMapping } from "./stable-team-mapping";
+import { presentRosterChanges } from "./roster-change-presentation";
 import type {
   SeriesMatchDetail,
   SeriesMatchAnalyticsById,
@@ -78,8 +79,9 @@ export class SeriesDetailStatsViewModelPresenter {
     const seriesScore = aggregation == null ? UNAVAILABLE_SCORE : this.formatSeriesScore(aggregation);
     const seriesStatsWarning =
       response.aggregation.status === "unavailable" ? AGGREGATION_WARNINGS[response.aggregation.reason] : null;
-    const matchDetails = response.matches.results.map((result, index) =>
-      this.presentMatch(
+    const rosterNotices = presentRosterChanges(response, teamNamesBySeriesTeamId, genericStableNames);
+    const matchDetails = response.matches.results.map((result, index) => ({
+      ...this.presentMatch(
         result,
         index,
         analyticsByMatchId.get(result.matchId),
@@ -87,7 +89,9 @@ export class SeriesDetailStatsViewModelPresenter {
         teamNamesBySeriesTeamId,
         colorTeamNames,
       ),
-    );
+      rosterNotices:
+        response.matches.matchIds.indexOf(result.matchId) === index ? rosterNotices.get(result.matchId) : [],
+    }));
     const summaryDetails = response.matches.results.map((result) =>
       result.status === "resolved" ? result.detail : null,
     );
