@@ -41,6 +41,8 @@ import { HaloMedalMetadataResolver } from "../../../../services/halo/medal-metad
 import { aFakeMatchAnalyticsServiceWith } from "../../../../services/stats/fakes/match-analytics.fake";
 import { aFakeSeriesMatchesServiceWith } from "../../../../services/series-matches/fakes/series-matches.fake";
 import containerStyles from "../../../container/container.module.css";
+import { aFakeSeriesDetailWithRosterChanges } from "../../../series-stats/fakes/series-detail-team-swap.fake";
+import { SeriesDetailStatsViewModelPresenter } from "../../../series-stats/series-detail-stats-view-model-presenter";
 
 function aRenderModel(
   overrides?: Parameters<typeof aFakeTrackerViewStateWith>[0],
@@ -173,6 +175,85 @@ function installTeamDetailsSwapSpy(): {
 }
 
 describe("IndividualTrackerOverlay", () => {
+  it("shows the shared inferred changes on a selected series match without requesting raw stats", async () => {
+    const data = aFakeSeriesDetailWithRosterChanges();
+    const store = new OverlayPageStore();
+    const haloClient = aFakeHaloClientWith();
+    const rawFetch = vi.spyOn(haloClient, "getMatchStats");
+    const seriesMatchesService = aFakeSeriesMatchesServiceWith();
+    vi.spyOn(seriesMatchesService, "getSeriesDetail").mockResolvedValue(data);
+    const presenter = new OverlayPagePresenter({
+      store,
+      haloClient,
+      medalMetadataResolver: new HaloMedalMetadataResolver(haloClient),
+      matchAnalyticsService: aFakeMatchAnalyticsServiceWith(),
+      seriesMatchesService,
+    });
+    const renderModel = aRenderModel({
+      matches: data.matches.matchIds.map((matchId) => aFakeTrackerMatchSummaryWith({ matchId })),
+      series: [aFakeTrackerSeriesGroupWith({ id: data.seriesId, matchIds: data.matches.matchIds })],
+    });
+    const expected = new SeriesDetailStatsViewModelPresenter(new StatsDetailController())
+      .present(data)
+      .matchDetails.find((detail) => detail.matchId === "match-two")?.rosterNotices;
+    expect(expected).toHaveLength(2);
+    presenter.preloadTimelineMatchStats(renderModel.timeline);
+    await waitFor(() => {
+      expect(store.getSnapshot().seriesDetailsById.get(data.seriesId)?.status).toBe("loaded");
+    });
+    presenter.selectMatch("match-two", renderModel.timeline);
+    await waitFor(() => {
+      expect(presenter.present(store.getSnapshot()).matchStatsPanelState?.status).toBe("loaded");
+    });
+    const model = presenter.present(store.getSnapshot());
+    expect(model.matchStatsPanelState).toMatchObject({ status: "loaded", rosterNotices: expected });
+    const { rerender } = render(
+      <IndividualTrackerOverlay
+        {...aPropsWith({
+          renderModel,
+          selectedMatchId: "match-two",
+          matchStatsState: model.matchStatsState ?? undefined,
+          matchStatsPanelState: model.matchStatsPanelState,
+        })}
+      />,
+    );
+    expect(screen.getAllByText(/^Inferred roster change/).map((notice) => notice.textContent)).toEqual(expected);
+    expect(rawFetch).not.toHaveBeenCalled();
+    store.setSeriesDetailsState(data.seriesId, { status: "loading" });
+    const refreshing = presenter.present(store.getSnapshot());
+    rerender(
+      <IndividualTrackerOverlay
+        {...aPropsWith({
+          renderModel,
+          selectedMatchId: "match-two",
+          matchStatsState: refreshing.matchStatsState ?? undefined,
+          matchStatsPanelState: refreshing.matchStatsPanelState,
+        })}
+      />,
+    );
+    expect(screen.queryByText(/roster change between matches/)).not.toBeInTheDocument();
+    store.setSeriesDetailsState(data.seriesId, {
+      status: "loaded",
+      seriesId: data.seriesId,
+      data,
+      analyticsByMatchId: new Map(),
+    });
+    presenter.selectMatch("match-one", renderModel.timeline);
+    const earlier = presenter.present(store.getSnapshot());
+    rerender(
+      <IndividualTrackerOverlay
+        {...aPropsWith({
+          renderModel,
+          selectedMatchId: "match-one",
+          matchStatsState: earlier.matchStatsState ?? undefined,
+          matchStatsPanelState: earlier.matchStatsPanelState,
+        })}
+      />,
+    );
+    expect(screen.queryByText(/roster change between matches/)).not.toBeInTheDocument();
+    presenter.dispose();
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
     cleanup();

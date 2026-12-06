@@ -17,6 +17,9 @@ import { buildViewerRenderModel } from "../viewer-render-model";
 import type { IndividualTrackerViewerRenderModel, ViewerEntryState, ViewerTimelineItem } from "../types";
 import { IndividualTrackerViewer } from "../individual-tracker-viewer";
 import { aFakeViewerSeriesDetailWith } from "../fakes/series-detail.fake";
+import { aFakeSeriesDetailWithRosterChanges } from "../../../series-stats/fakes/series-detail-team-swap.fake";
+import { SeriesDetailStatsViewModelPresenter } from "../../../series-stats/series-detail-stats-view-model-presenter";
+import { StatsDetailController } from "../../../../controllers/stats/stats-detail-controller";
 
 vi.mock("react-time-ago", () => ({
   default: ({ date }: { date: Date }): React.ReactNode => <span>{date.toISOString()}</span>,
@@ -62,6 +65,29 @@ function renderViewer(
 describe("IndividualTrackerViewer", () => {
   afterEach(() => {
     cleanup();
+  });
+
+  it.each([true, false])("keeps shared roster notices in expanded managed/public series: %s", (canManage) => {
+    const data = aFakeSeriesDetailWithRosterChanges();
+    const view = aFakeTrackerViewStateWith({
+      matches: data.matches.matchIds.map((matchId) => aFakeTrackerMatchSummaryWith({ matchId })),
+      series: [aFakeTrackerSeriesGroupWith({ id: data.seriesId, matchIds: data.matches.matchIds })],
+    });
+    const entryStates = new Map<string, ViewerEntryState>([
+      [
+        `series:${data.seriesId}`,
+        {
+          kind: "series",
+          state: { status: "loaded", seriesId: data.seriesId, data, analyticsByMatchId: new Map() },
+        },
+      ],
+    ]);
+    const expected = new SeriesDetailStatsViewModelPresenter(new StatsDetailController())
+      .present(data)
+      .matchDetails.find((detail) => detail.matchId === "match-two")?.rosterNotices;
+    expect(expected).toHaveLength(2);
+    renderViewer(view, "connected", canManage, new Set([`series:${data.seriesId}`]), entryStates);
+    expect(screen.getAllByText(/^Inferred roster change/).map((notice) => notice.textContent)).toEqual(expected);
   });
 
   it.each([true, false])("shows the ticker medal warning in an expanded match only when needed: %s", (unavailable) => {
