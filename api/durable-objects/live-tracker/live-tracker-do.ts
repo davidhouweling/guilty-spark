@@ -59,6 +59,7 @@ import { MapsPostType } from "../../services/database/types/guild_config";
 import type { SeriesData } from "../../services/halo/types";
 import type { LiveTrackerState } from "./types";
 import { getConfiguredScores } from "./configured-scores";
+import { hydrateMissingPlayerIdentities } from "./player-identities";
 
 // Production: 3 minutes for live tracking (user-facing display)
 const DISPLAY_INTERVAL_MS = 3 * 60 * 1000; // 3 minutes shown to users
@@ -1367,6 +1368,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
 
   private async fetchAndMergeSeriesData(trackerState: LiveTrackerState): Promise<LiveTrackerMatchSummary[]> {
     try {
+      await hydrateMissingPlayerIdentities(trackerState, this.databaseService);
       const teams: SeriesData["teams"] = trackerState.teams.map((team) =>
         team.playerIds.map((playerId) => {
           const player = Preconditions.checkExists(trackerState.players[playerId]);
@@ -1402,6 +1404,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
 
       if (Object.keys(trackerState.discoveredMatches).length > matchCountBefore) {
         await this.persistDiscordAssociations();
+        await hydrateMissingPlayerIdentities(trackerState, this.databaseService);
       }
 
       return Object.values(trackerState.discoveredMatches);

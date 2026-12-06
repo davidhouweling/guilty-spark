@@ -21,7 +21,7 @@ import { aFakeEnvWith } from "../../../base/fakes/env.fake";
 import type { Services } from "../../../services/install";
 import { DiscordError } from "../../../services/discord/discord-error";
 import { aGuildMemberWith, apiMessage, guild } from "../../../services/discord/fakes/data";
-import { aFakeGuildConfigRow } from "../../../services/database/fakes/database.fake";
+import { aFakeDiscordAssociationsRow, aFakeGuildConfigRow } from "../../../services/database/fakes/database.fake";
 import { MapsPostType } from "../../../services/database/types/guild_config";
 import { getMatchStats } from "../../../services/halo/fakes/data";
 import {
@@ -1860,11 +1860,17 @@ describe("LiveTrackerDO", () => {
       const updateDiscordAssociationsSpy = vi
         .spyOn(services.haloService, "updateDiscordAssociations")
         .mockResolvedValue();
+      vi.spyOn(services.databaseService, "getDiscordAssociations")
+        .mockResolvedValueOnce([])
+        .mockResolvedValue([aFakeDiscordAssociationsRow({ DiscordId: "user1", XboxId: "111" })]);
 
       const response = await liveTrackerDO.fetch(new Request("http://do/refresh", { method: "POST" }));
 
       expect(response.status).toBe(200);
       expect(updateDiscordAssociationsSpy).toHaveBeenCalledOnce();
+      expect(storagePutSpy.mock.lastCall?.[1]).toMatchObject({
+        playersAssociationData: { user1: { xboxId: "111", currentRank: null, esra: null } },
+      });
     });
 
     it("does not persist Discord associations when no new match is discovered during refresh", async () => {
