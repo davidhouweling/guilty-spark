@@ -196,9 +196,6 @@ function normalizedSeriesGamertag(gamertag: string | null): string {
 }
 
 function preserveSeriesPlayerCapture(previous: SeriesPlayer, incoming: SeriesPlayer): SeriesPlayer {
-  if (previous.xboxId != null && incoming.xboxId != null && previous.xboxId !== incoming.xboxId) {
-    return previous;
-  }
   return {
     ...previous,
     discordId: previous.discordId ?? incoming.discordId,
@@ -213,14 +210,11 @@ function preserveManualSeriesCaptures(previous: readonly SeriesTeam[], incoming:
   const newPlayers = incoming.flatMap((team) => team.players);
   const preserved = new Map<SeriesPlayer, SeriesPlayer>();
   for (const player of newPlayers) {
-    const tag = normalizedSeriesGamertag(player.gamertag);
-    if (
-      tag === "" ||
-      newPlayers.filter((candidate) => normalizedSeriesGamertag(candidate.gamertag) === tag).length !== 1
-    ) {
+    const xuid = player.xboxId;
+    if (xuid == null || xuid === "" || newPlayers.filter((candidate) => candidate.xboxId === xuid).length !== 1) {
       continue;
     }
-    const matches = oldPlayers.filter((candidate) => normalizedSeriesGamertag(candidate.gamertag) === tag);
+    const matches = oldPlayers.filter((candidate) => candidate.xboxId === xuid);
     const old = matches.length === 1 ? matches[0] : undefined;
     if (old == null) {
       continue;

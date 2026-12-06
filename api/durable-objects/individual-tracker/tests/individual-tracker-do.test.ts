@@ -5499,42 +5499,51 @@ describe("IndividualTrackerDO", () => {
     });
 
     it.each([
-      { previousId: null, resolvedId: "111", expectedId: "111" },
-      { previousId: "111", resolvedId: "111", expectedId: "111" },
-      { previousId: "111", resolvedId: "222", expectedId: "111" },
+      { oldIds: ["111"], members: ["Alpha"], preserve: true },
+      { oldIds: ["111"], members: ["Beta"], preserve: true },
+      { oldIds: [null], members: ["Alpha"], preserve: false },
+      { oldIds: ["222"], members: ["Alpha"], preserve: false },
+      { oldIds: ["111", "111"], members: ["Beta"], preserve: false },
+      { oldIds: ["111"], members: ["Alpha", "Beta"], preserve: false },
     ])(
-      "preserves null and absent captures on roster edits with identities $previousId and $resolvedId",
-      async ({ previousId, resolvedId, expectedId }) => {
+      "preserves captures only for unique XUIDs with previous IDs $oldIds and members $members",
+      async ({ oldIds, members, preserve }) => {
+        expect.assertions(3);
         const userService = services.haloService.withUserClient(ownerClient);
         vi.spyOn(services.haloService, "withUserClient").mockReturnValue(userService);
-        vi.spyOn(userService, "getUserByGamertag").mockResolvedValue({
-          xuid: resolvedId,
-          gamertag: "Alpha",
-        });
+        vi.spyOn(userService, "getUserByGamertag").mockImplementation(async (gamertag) =>
+          Promise.resolve({ xuid: "111", gamertag }),
+        );
         vi.spyOn(userService, "getRankedArenaCsrs").mockResolvedValue(new Map());
         vi.spyOn(userService, "getPlayersEsras").mockResolvedValue(
-          new Map([[resolvedId, { esra: 1700, lastRankedGamePlayed: "2024-11-26T12:00:00.000Z" }]]),
+          new Map([["111", { esra: 1700, lastRankedGamePlayed: "2024-11-26T12:00:00.000Z" }]]),
         );
-        const previous = {
+        const previous = oldIds.map((xboxId) => ({
           discordId: "discord",
           discordName: "Name",
           gamertag: "Alpha",
-          xboxId: previousId,
+          xboxId,
           currentRank: 1234,
           currentRankSubTier: null,
           esra: null,
-        };
+        }));
         storageGetSpy.mockResolvedValue(
           aFakeIndividualTrackerInternalStateWith({
-            activeSeries: { ...anActiveSeries(), teams: [{ id: 0, name: "A", players: [previous] }] },
+            activeSeries: { ...anActiveSeries(), teams: [{ id: 0, name: "A", players: previous }] },
           }),
         );
 
-        await individualTrackerDO.fetch(editSeriesRequest({ teams: [{ name: "A", members: ["Alpha"] }] }));
+        await individualTrackerDO.fetch(editSeriesRequest({ teams: [{ name: "A", members }] }));
         const player = lastPersistedState(storagePutSpy).activeSeries?.teams[0]?.players[0];
-        expect(player).toEqual({ ...previous, xboxId: expectedId });
-        expect(player).not.toHaveProperty("lastRankedGamePlayed");
-        expect(player).not.toHaveProperty("currentRankTier");
+        if (preserve) {
+          expect(player).toEqual(Preconditions.checkExists(previous[0]));
+          expect(player).not.toHaveProperty("lastRankedGamePlayed");
+          expect(player).not.toHaveProperty("currentRankTier");
+        } else {
+          expect(player).toMatchObject({ xboxId: "111", currentRank: null, esra: 1700 });
+          expect(player?.lastRankedGamePlayed).toBe("2024-11-26T12:00:00.000Z");
+          expect(player?.gamertag).toBe(members[0]);
+        }
       },
     );
 
