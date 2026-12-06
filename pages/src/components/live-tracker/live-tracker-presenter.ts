@@ -33,6 +33,7 @@ import type {
   LiveTrackerStateRenderModel,
 } from "./types";
 import { getMatchGameInfo, toLiveTrackerStateRenderModel } from "./state-render-model";
+import { reconcileRosterNotices } from "./reconcile-roster-notices";
 
 interface Config {
   readonly liveTrackerService: LiveTrackerService;
@@ -318,7 +319,16 @@ export class LiveTrackerPresenter {
     );
     const substitutions = state?.type === "neatqueue" ? state.substitutions : [];
     const renderedMatchIds = new Set(detailModel?.matchDetails.map((match) => match.matchId));
-    const sortedSubstitutions = [...substitutions].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+    const matchesAreCurrent =
+      state?.matches.length === snapshot.seriesDetail?.matches.matchIds.length &&
+      state?.matches.every((match, index) => snapshot.seriesDetail?.matches.matchIds[index] === match.matchId) === true;
+    const sortedSubstitutions = [
+      ...reconcileRosterNotices(
+        lastStateMessage,
+        detailModel == null || !matchesAreCurrent ? null : snapshot.seriesDetail,
+        substitutions,
+      ),
+    ].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
     const availablePlayers =
       state?.type === "neatqueue"
         ? state.teams.flatMap((team) => team.players.map((player) => ({ id: player.id, name: player.displayName })))
@@ -365,11 +375,22 @@ export class LiveTrackerPresenter {
       ),
       availablePlayers,
       params,
-      seriesDetail: detailModel == null ? null : snapshot.seriesDetail,
+      seriesDetail:
+        detailModel == null || snapshot.seriesDetail == null
+          ? null
+          : matchesAreCurrent
+            ? snapshot.seriesDetail
+            : { ...snapshot.seriesDetail, rosterChanges: undefined },
       seriesDetailStatus: snapshot.seriesDetailStatus,
       seriesDetailError: snapshot.seriesDetailError,
       seriesAnalyticsByMatchId: snapshot.seriesAnalyticsByMatchId,
-      detailViewModel: detailModel,
+      detailViewModel:
+        detailModel == null || matchesAreCurrent
+          ? detailModel
+          : {
+              ...detailModel,
+              matchDetails: detailModel.matchDetails.map((match) => ({ ...match, rosterNotices: [] })),
+            },
       allMatchStats,
       seriesStats,
       analyticsStatus,
@@ -950,10 +971,18 @@ export class LiveTrackerPresenter {
       previousRequest?.identityKey === request.identityKey &&
       JSON.stringify(previousRequest.teamContext) === JSON.stringify(request.teamContext) &&
       previousRequest.matchIds.every((matchId, index) => request.matchIds[index] === matchId);
+    const invalidateDetail = request.sourceKey !== this.detailSourceKey && !retainDetail;
     this.config.store.setSnapshot({
       ...currentSnapshot,
       lastStateMessage: message,
       hasReceivedInitialData: true,
+      seriesDetail: invalidateDetail ? null : currentSnapshot.seriesDetail,
+      seriesDetailStatus: invalidateDetail
+        ? request.matchIds.length === 0
+          ? ComponentLoaderStatus.PENDING
+          : ComponentLoaderStatus.LOADING
+        : currentSnapshot.seriesDetailStatus,
+      seriesDetailError: invalidateDetail ? null : currentSnapshot.seriesDetailError,
     });
     this.updateLivePreSeries(message);
 
