@@ -13,7 +13,7 @@ import {
   aFakeSeriesDetailResponseWith,
   aFakeSeriesTeamWith,
 } from "@guilty-spark/shared/contracts/stats/fakes/detail.fake";
-import { aFakeTeamWith } from "@guilty-spark/shared/contracts/stats/fakes/detail-primitives.fake";
+import { aFakePlayerWith, aFakeTeamWith } from "@guilty-spark/shared/contracts/stats/fakes/detail-primitives.fake";
 import type { MatchAnalyticsService } from "../../../services/stats/match-analytics-types";
 import { LiveTrackerPresenter } from "../live-tracker-presenter";
 import { SeriesAnalyticsController } from "../../../controllers/series-analytics/series-analytics-controller";
@@ -182,6 +182,92 @@ function presentSnapshot(snapshot: LiveTrackerSnapshot): LiveTrackerViewModel {
 }
 
 describe("LiveTrackerPresenter substitution framing", () => {
+  it("reconciles live notices only with current detail and retains fallback and final state", () => {
+    const summary = Preconditions.checkExists(sampleLiveTrackerStateMessage.data.matchSummaries[0]);
+    const matches = ["first", "second"].map((matchId, index) => ({
+      ...summary,
+      matchId,
+      startTime: `2025-01-01T00:${index === 0 ? "00" : "20"}:00.000Z`,
+      endTime: `2025-01-01T00:${index === 0 ? "10" : "30"}:00.000Z`,
+    }));
+    const message = {
+      ...sampleLiveTrackerStateMessage,
+      data: {
+        ...sampleLiveTrackerStateMessage.data,
+        status: "stopped" as const,
+        players: ["1", "2", "3", "4", "5"].map((id) => ({ id, discordUsername: `Player ${id}` })),
+        teams: [
+          { name: "Alpha", playerIds: ["2"] },
+          { name: "Bravo", playerIds: ["5"] },
+        ],
+        playersAssociationData: Object.fromEntries(
+          ["1", "2", "3", "4", "5"].map((id) => [id, aFakePlayerAssociationDataWith({ xboxId: id })]),
+        ),
+        substitutions: [
+          { playerOutId: "1", playerInId: "2", teamIndex: 0, teamName: "Alpha", timestamp: "2025-01-01T00:50:00Z" },
+          { playerOutId: "4", playerInId: "5", teamIndex: 1, teamName: "Bravo", timestamp: "2025-01-01T00:50:00Z" },
+        ],
+        matchSummaries: matches,
+        rawMatches: {},
+        plannedMaps: [],
+      },
+    };
+    const detail = aFakeSeriesDetailResponseWith({
+      matches: {
+        matchIds: matches.map((match) => match.matchId),
+        results: matches.map((match) => ({
+          status: "resolved",
+          matchId: match.matchId,
+          detail: aFakeMatchDetailWith({
+            matchId: match.matchId,
+            startTime: match.startTime,
+            endTime: match.endTime,
+            players: [
+              aFakePlayerWith({ xuid: "1", gamertag: "Original" }),
+              aFakePlayerWith({ xuid: "3", gamertag: "Observed" }),
+            ],
+          }),
+        })),
+      },
+      aggregation: {
+        status: "resolved",
+        gamesPlayed: 2,
+        completedGameCount: 2,
+        players: [],
+        teams: [
+          aFakeSeriesTeamWith({ seriesTeamId: 7, name: "Alpha" }),
+          aFakeSeriesTeamWith({ seriesTeamId: 9, name: "Bravo" }),
+        ],
+      },
+      rosterChanges: {
+        status: "available",
+        intervals: [
+          {
+            status: "available",
+            beforeMatchId: "first",
+            afterMatchId: "second",
+            afterEndTime: matches[0].endTime,
+            beforeStartTime: matches[1].startTime,
+            changes: [{ seriesTeamId: 7, removedXuids: ["1"], addedXuids: ["3"], confidence: "strong" }],
+          },
+        ],
+      },
+    });
+    const snapshot = { ...new MockLiveTrackerStore().getSnapshot(), lastStateMessage: message, seriesDetail: detail };
+    const model = presentSnapshot(snapshot);
+    expect(model.sortedSubstitutions.map((sub) => sub.playerOutId)).toEqual(["4"]);
+    expect(model.matchSubstitutions.trailing.map((sub) => sub.playerOutId)).toEqual(["4"]);
+    expect(model.detailViewModel?.matchDetails[1]?.rosterNotices?.[0]).toContain("Observed subbed in for Original");
+    expect(presentSnapshot({ ...snapshot, seriesDetail: null }).sortedSubstitutions).toHaveLength(2);
+    const newMatch = { ...summary, matchId: "third", endTime: "2025-01-01T01:00:00Z" };
+    const appended = { ...message, data: { ...message.data, matchSummaries: [...matches, newMatch] } };
+    Object.assign(snapshot, { lastStateMessage: appended, seriesDetailStatus: ComponentLoaderStatus.ERROR });
+    const failedAppend = presentSnapshot(snapshot);
+    expect(failedAppend.sortedSubstitutions).toHaveLength(2);
+    expect(failedAppend.seriesDetail).toMatchObject({ rosterChanges: undefined });
+    expect(failedAppend.detailViewModel?.matchDetails[1]?.rosterNotices).toEqual([]);
+  });
+
   it.each([true, false])("groups chronological notices around completed matches (matches: %s)", (hasMatches) => {
     const summary = Preconditions.checkExists(sampleLiveTrackerStateMessage.data.matchSummaries[0]);
     const timestamps = [

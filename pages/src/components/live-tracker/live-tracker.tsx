@@ -109,7 +109,10 @@ function substitutionNotice(
   className: string,
 ): React.ReactElement {
   return (
-    <Container key={substitution.timestamp} className={className}>
+    <Container
+      key={`${substitution.timestamp}:${substitution.playerOutId}:${substitution.playerInId}`}
+      className={className}
+    >
       <Alert variant="info" icon="↔️">
         <strong>{substitution.playerInDisplayName}</strong> subbed in for{" "}
         <strong>{substitution.playerOutDisplayName}</strong> ({substitution.teamName})
@@ -415,7 +418,6 @@ export function LiveTrackerView(): React.ReactElement {
                       noGutter={true}
                       wide={viewMode === "wide"}
                       teamColors={teamColorsArray}
-                      showRosterNotices={false}
                       beforeMatchContent={beforeMatchContent}
                       afterMatchesContent={afterMatchesContent}
                       onAnalyticsTabSelected={onAnalyticsTabSelected}
@@ -472,7 +474,11 @@ export function LiveTrackerView(): React.ReactElement {
               sortedSubstitutionsList.length > 0 && (
                 <Container className={classNames(styles.contentContainer, styles[viewMode])}>
                   {sortedSubstitutionsList.map((substitution) => (
-                    <Alert key={substitution.timestamp} variant="info" icon="↔️">
+                    <Alert
+                      key={`${substitution.timestamp}:${substitution.playerOutId}:${substitution.playerInId}`}
+                      variant="info"
+                      icon="↔️"
+                    >
                       <strong>{substitution.playerInDisplayName}</strong> subbed in for{" "}
                       <strong>{substitution.playerOutDisplayName}</strong> ({substitution.teamName})
                     </Alert>

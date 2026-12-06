@@ -1,7 +1,12 @@
 import "@testing-library/jest-dom/vitest";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { Preconditions } from "@guilty-spark/shared/base/preconditions";
+import { aFakeSeriesDetailResponseWith } from "@guilty-spark/shared/contracts/stats/fakes/detail.fake";
+import { sampleLiveTrackerStateMessage } from "@guilty-spark/shared/live-tracker/fakes/data";
+import { StatsDetailController } from "../../../../controllers/stats/stats-detail-controller";
+import { SeriesDetailStatsViewModelPresenter } from "../../../series-stats/series-detail-stats-view-model-presenter";
 import type { TeamColor } from "../../../team-colors/team-colors";
 import type { StreamerOverlayProps } from "../streamer-overlay";
 import { LiveTrackerProvider } from "../../live-tracker-context";
@@ -156,6 +161,42 @@ describe("StreamerOverlay", () => {
     settings: DEFAULT_ALL_SETTINGS,
     settingsUi: <div>Settings UI</div>,
   };
+
+  it("shows derived and independent recorded notices on series and match panels", () => {
+    const base = aFakeLiveTrackerViewModelWith();
+    const state = Preconditions.checkExists(base.state);
+    const summary = Preconditions.checkExists(sampleLiveTrackerStateMessage.data.matchSummaries[0]);
+    const detail = new SeriesDetailStatsViewModelPresenter(new StatsDetailController()).present(
+      aFakeSeriesDetailResponseWith(),
+    );
+    const recorded = {
+      playerOutId: "a",
+      playerOutDisplayName: "Original",
+      playerInId: "b",
+      playerInDisplayName: "Replacement",
+      teamName: "Alpha",
+      timestamp: "2025-01-01T00:00:00Z",
+    };
+    const model = aFakeLiveTrackerViewModelWith({
+      state: { ...state, matches: [{ ...summary, matchId: "match-one", gameMap: "NoticeMap" }] },
+      detailViewModel: {
+        ...detail,
+        matchDetails: detail.matchDetails.map((match) => ({ ...match, rosterNotices: ["Observed net change"] })),
+      },
+      matchSubstitutions: { byMatchId: new Map([["match-one", [recorded]]]), trailing: [] },
+    });
+    render(
+      <LiveTrackerProvider {...defaultProviderProps} model={model}>
+        <StreamerOverlay {...defaultProps} />
+      </LiveTrackerProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Series score/ }));
+    expect(screen.getByText("Observed net change")).toBeInTheDocument();
+    expect(screen.getByText(/subbed in for/)).toHaveTextContent("Replacement subbed in for Original");
+    fireEvent.click(screen.getByRole("button", { name: /NoticeMap/ }));
+    expect(screen.getByText("Observed net change")).toBeInTheDocument();
+    expect(screen.getByText(/subbed in for/)).toHaveTextContent("Replacement subbed in for Original");
+  });
 
   it("uses captured pre-series values for the ticker instead of broadcast profile values", () => {
     const capturedPlayer = {
