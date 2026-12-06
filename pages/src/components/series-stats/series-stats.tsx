@@ -16,6 +16,7 @@ interface SeriesStatsViewProps extends SeriesStatsViewModel {
   readonly noGutter?: boolean;
   readonly wide?: boolean;
   readonly useStableTeamCardKeys?: boolean | undefined;
+  readonly showRosterNotices?: boolean | undefined;
   readonly beforeMatchContent?: ReadonlyMap<string, ReactNode> | undefined;
   readonly afterMatchesContent?: ReactNode;
   readonly onAnalyticsTabSelected?: ((module: AnalyticsModule, matchId?: string) => void) | undefined;
@@ -126,6 +127,7 @@ export function SeriesStatsView({
   noGutter,
   wide,
   useStableTeamCardKeys,
+  showRosterNotices = true,
   beforeMatchContent,
   afterMatchesContent,
   onAnalyticsTabSelected,
@@ -209,6 +211,18 @@ export function SeriesStatsView({
       {matchDetails.map((detail) => (
         <Fragment key={detail.matchId}>
           {beforeMatchContent?.get(detail.matchId)}
+          {showRosterNotices &&
+            detail.rosterNotices?.map((notice, noticeIndex) => (
+              <Container
+                key={`${notice}:${noticeIndex.toString()}`}
+                wide={wide}
+                className={classNames(styles.contentContainer, { [styles.noGutter]: noGutter })}
+              >
+                <Alert variant="info" icon="↔️">
+                  {notice}
+                </Alert>
+              </Container>
+            ))}
           <MatchDetailSection
             detail={detail}
             noGutter={noGutter}
