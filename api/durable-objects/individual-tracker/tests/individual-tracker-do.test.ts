@@ -15,6 +15,7 @@ import type { HaloInfiniteClient, PlayerMatchHistory } from "halo-infinite-api";
 import type { MockProxy } from "vitest-mock-extended";
 import { mock } from "vitest-mock-extended";
 import type { IndividualTrackerStartRequest } from "@guilty-spark/shared/contracts/durable-objects/individual-tracker/lifecycle";
+import { individualTrackerStartContract } from "@guilty-spark/shared/contracts/durable-objects/individual-tracker/lifecycle";
 import type {
   SeriesStartedPayload,
   SeriesSubstitutedPayload,
@@ -185,6 +186,117 @@ describe("IndividualTrackerDO", () => {
   });
 
   describe("handleStart()", () => {
+    it("registers start lifetime before persisting and skips import when selection is omitted", async () => {
+      const waitUntilSpy = vi.spyOn(mockState, "waitUntil");
+      const response = await individualTrackerDO.fetch(
+        new Request("http://do/start", {
+          method: "POST",
+          body: JSON.stringify(createMockStartRequest()),
+        }),
+      );
+      const result = await individualTrackerStartContract.fromResponse(response);
+      expect(result.importResult).toBeUndefined();
+      expect(storageGetSpy).not.toHaveBeenCalled();
+      expect(getClientForUser).not.toHaveBeenCalled();
+      expect(waitUntilSpy).toHaveBeenCalledOnce();
+      expect(waitUntilSpy.mock.invocationCallOrder[0]).toBeLessThan(
+        Preconditions.checkExists(storagePutSpy.mock.invocationCallOrder[0]),
+      );
+      await expect(waitUntilSpy.mock.calls[0]?.[0]).resolves.toBeInstanceOf(Response);
+    });
+
+    it("retains started state after hydration failure and retries import without resetting", async () => {
+      storageGetSpy.mockImplementation(async () => Promise.resolve(lastPersistedState(storagePutSpy)));
+      ownerClient.getMatchStats.mockRejectedValue(new Error("upstream secret details"));
+      const selection = { matchIds: ["m1"], seriesGroups: [] };
+      const response = await individualTrackerDO.fetch(
+        new Request("http://do/start", {
+          method: "POST",
+          body: JSON.stringify(createMockStartRequest({ selection })),
+        }),
+      );
+      const result = await individualTrackerStartContract.fromResponse(response);
+      expect(response.status).toBe(200);
+      expect(result.state.trackerId).toBe("test-tracker-id");
+      expect(result.importResult).toEqual({ success: false, error: "Failed to hydrate matches: m1" });
+      expect(storagePutSpy).toHaveBeenCalledOnce();
+      const started = lastPersistedState(storagePutSpy);
+      expect(started.status).toBe("active");
+      expect(started.selectedMatchIds).toEqual([]);
+      ownerClient.getMatchStats.mockResolvedValue(
+        aFakeMatchStatsWith({
+          MatchId: "m1",
+          Players: [aFakePlayerWith({ PlayerId: "test-xuid", Outcome: MatchOutcome.Win })],
+        }),
+      );
+      const retry = await individualTrackerDO.fetch(
+        new Request("http://do/select-matches", {
+          method: "PUT",
+          body: JSON.stringify(selection),
+        }),
+      );
+      expect(retry.status).toBe(200);
+      expect(lastPersistedState(storagePutSpy)).toMatchObject({
+        trackerId: started.trackerId,
+        startTime: started.startTime,
+        selectedMatchIds: ["m1"],
+      });
+      expect(storagePutSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it("reports unexpected import errors without exposing internals or removing started state", async () => {
+      storageGetSpy.mockRejectedValue(new Error("private storage detail"));
+      const logSpy = vi.spyOn(services.logService, "error");
+      const response = await individualTrackerDO.fetch(
+        new Request("http://do/start", {
+          method: "POST",
+          body: JSON.stringify(createMockStartRequest({ selection: { matchIds: ["m1"], seriesGroups: [] } })),
+        }),
+      );
+      expect(await individualTrackerStartContract.fromResponse(response)).toMatchObject({
+        state: { trackerId: "test-tracker-id", status: "active" },
+        importResult: { success: false, error: "Failed to import selected matches" },
+      });
+      expect(logSpy).toHaveBeenCalledWith(new Error("private storage detail"), expect.any(Map));
+      expect(storageDeleteSpy).not.toHaveBeenCalled();
+      expect(storagePutSpy).toHaveBeenCalledOnce();
+    });
+
+    it("imports selected IDs and groups under the start lock before another write", async () => {
+      expect.assertions(5);
+      storageGetSpy.mockImplementation(async () => Promise.resolve(structuredClone(lastPersistedState(storagePutSpy))));
+      ownerClient.getMatchStats.mockImplementation(async (matchId) =>
+        Promise.resolve(
+          aFakeMatchStatsWith({
+            MatchId: matchId,
+            Players: [aFakePlayerWith({ PlayerId: "test-xuid", Outcome: MatchOutcome.Win })],
+          }),
+        ),
+      );
+      const selection = {
+        matchIds: ["m1", "m2"],
+        seriesGroups: [{ matchIds: ["m1", "m2"], titleOverride: "Finals", subtitleOverride: null }],
+      };
+      const start = individualTrackerDO.fetch(
+        new Request("http://do/start", {
+          method: "POST",
+          body: JSON.stringify(createMockStartRequest({ selection })),
+        }),
+      );
+      const pause = individualTrackerDO.fetch(new Request("http://do/pause", { method: "POST" }));
+      expect(await individualTrackerStartContract.fromResponse(await start)).toMatchObject({
+        importResult: { success: true },
+      });
+      expect((await pause).status).toBe(200);
+      expect(lastPersistedState(storagePutSpy)).toMatchObject({
+        status: "paused",
+        selectedMatchIds: ["m1", "m2"],
+        seriesGroupOverrides: selection.seriesGroups,
+      });
+      expect(storagePutSpy.mock.calls.map(([, state]) => state.status)).toEqual(["active", "active", "paused"]);
+      expect(ownerClient.getMatchStats).toHaveBeenCalledTimes(2);
+    });
+
     it("initializes state to active and returns sanitized state", async () => {
       const request = new Request("http://do/start", {
         method: "POST",

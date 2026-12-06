@@ -16,6 +16,10 @@ import {
   startSeriesContract,
   startSeriesRequestSchema,
 } from "@guilty-spark/shared/contracts/individual-tracker/tracker";
+import type {
+  SelectMatchesRequest,
+  TrackerImportResult,
+} from "@guilty-spark/shared/contracts/individual-tracker/tracker";
 import {
   individualTrackerPauseContract,
   individualTrackerResumeContract,
@@ -554,7 +558,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
   }
 
   async fetch(request: Request): Promise<Response> {
-    return await Sentry.withScope(async () => {
+    const operation = Sentry.withScope(async () => {
       const url = new URL(request.url);
       const action = url.pathname.split("/").pop();
 
@@ -570,7 +574,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       try {
         switch (action) {
           case "start": {
-            return await this.withStateLock(async () => this.handleStart(request));
+            return await this.withStateLock(async () => this.handleStartAndImport(request));
           }
           case "pause": {
             return await this.withStateLock(async () => this.handlePause());
@@ -630,6 +634,11 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
         return new Response("Internal Server Error", { status: 500 });
       }
     });
+    const action = new URL(request.url).pathname.split("/").pop();
+    if (action === "start" || action === "select-matches") {
+      this.state.waitUntil(operation);
+    }
+    return await operation;
   }
 
   // Guards against the alarm-driven poll (which awaits many external Halo API calls while
@@ -1442,6 +1451,46 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       return trackerState.errorState.backoffMinutes * 60 * 1000;
     }
     return ALARM_INTERVAL_MS;
+  }
+
+  private async handleStartAndImport(request: Request): Promise<Response> {
+    const parsed = await parseJsonBody(request.clone(), individualTrackerStartRequestSchema, "Invalid start request");
+    if (!parsed.success) {
+      return parsed.response;
+    }
+    const response = await this.handleStart(request);
+    if (!response.ok || parsed.data.selection == null) {
+      return response;
+    }
+    const started = await individualTrackerStartContract.fromResponse(response);
+    const importResult = await this.importSelection(parsed.data.selection);
+    return individualTrackerStartContract.toResponse({ ...started, importResult });
+  }
+
+  private async importSelection(selection: SelectMatchesRequest): Promise<TrackerImportResult> {
+    try {
+      const response = await this.handleSelectMatches(
+        new Request("http://do/select-matches", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(selection),
+        }),
+      );
+      if (!response.ok) {
+        if (response.status === 400) {
+          const failure = errorContract.safeParse(await response.json());
+          if (failure.success) {
+            return { success: false, error: failure.data.error };
+          }
+        }
+        throw new Error(`Failed to import selected matches: DO status ${response.status.toString()}`);
+      }
+      await selectMatchesContract.fromResponse(response);
+      return { success: true };
+    } catch (error) {
+      this.logService.error(error, new Map([["context", "IndividualTrackerDO start import error"]]));
+      return { success: false, error: "Failed to import selected matches" };
+    }
   }
 
   private async handleStart(request: Request): Promise<Response> {

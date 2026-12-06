@@ -1,7 +1,7 @@
 import type { AutoRouterType, IRequest } from "itty-router";
 import { AutoRouter, cors } from "itty-router";
 
-export type ApiRouter = AutoRouterType<IRequest, [Env], Response>;
+export type ApiRouter = AutoRouterType<IRequest, [Env, ExecutionContext?], Response>;
 
 const ALLOWED_ORIGINS = [
   "http://localhost:4321", // Development
@@ -23,7 +23,7 @@ const { preflight, corsify } = cors({
 });
 
 export function createApiRouter(): ApiRouter {
-  return AutoRouter<IRequest, [Env], Response>({
+  return AutoRouter<IRequest, [Env, ExecutionContext?], Response>({
     before: [preflight],
     finally: [corsify],
   });
