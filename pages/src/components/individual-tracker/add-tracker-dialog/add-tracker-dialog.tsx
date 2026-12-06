@@ -15,6 +15,7 @@ import styles from "./add-tracker-dialog.module.css";
 interface AddTrackerDialogProps {
   readonly open: boolean;
   readonly busy: boolean;
+  readonly completion: "pending" | "notified" | null;
   readonly query: string;
   readonly searching: boolean;
   readonly searchError: string | null;
@@ -45,6 +46,7 @@ interface AddTrackerDialogProps {
 export function AddTrackerDialog({
   open,
   busy,
+  completion,
   query,
   searching,
   searchError,
@@ -73,22 +75,27 @@ export function AddTrackerDialog({
 }: AddTrackerDialogProps): React.ReactElement | null {
   const MatchHistorySection = useMemo(() => createMatchHistorySection(), []);
 
+  const footer = (
+    <div className={styles.footer}>
+      <Button variant="secondary" onClick={onClose} disabled={busy}>
+        {completion == null ? "Cancel" : "Close"}
+      </Button>
+      <Button onClick={onStartTracker} disabled={!canStart || busy}>
+        {busy ? "Starting..." : completion == null ? "Start tracker" : "Finish"}
+      </Button>
+    </div>
+  );
+  if (busy || completion != null) {
+    return (
+      <Dialog open={open} title="Add Tracker" onClose={onClose} footer={footer} closeDisabled={busy}>
+        <section className={styles.section} aria-live="polite">
+          <p>{busy ? "Starting tracker. Your selection is locked." : "Tracker is ready."}</p>
+        </section>
+      </Dialog>
+    );
+  }
   return (
-    <Dialog
-      open={open}
-      title="Add Tracker"
-      onClose={onClose}
-      footer={
-        <div className={styles.footer}>
-          <Button variant="secondary" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button onClick={onStartTracker} disabled={!canStart || busy}>
-            {busy ? "Starting..." : "Start tracker"}
-          </Button>
-        </div>
-      }
-    >
+    <Dialog open={open} title="Add Tracker" onClose={onClose} footer={footer}>
       <section className={styles.section}>
         <Heading tagName="h3" styleAs="h5">
           1. Gamertag

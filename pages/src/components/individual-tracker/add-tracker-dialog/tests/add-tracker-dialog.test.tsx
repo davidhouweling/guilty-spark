@@ -3,9 +3,18 @@ import "@testing-library/jest-dom/vitest";
 import type React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { PreparedMatchHistoryEntry, TrackerSearchResult } from "../../../../services/individual-tracker/types";
-import { aFakePreparedMatchHistoryEntryWith } from "../../../../services/individual-tracker/fakes/individual-tracker.fake";
+import type {
+  IndividualTrackerService,
+  PreparedMatchHistoryEntry,
+  TrackerSearchResult,
+} from "../../../../services/individual-tracker/types";
+import {
+  aFakeIndividualTrackerServiceWith,
+  aFakePreparedMatchHistoryEntryWith,
+  aFakeTrackerWith,
+} from "../../../../services/individual-tracker/fakes/individual-tracker.fake";
 import { AddTrackerDialog } from "../add-tracker-dialog";
+import { createAddTrackerDialogSection } from "../create";
 
 vi.mock("../../../icons/rank-icon", () => ({
   RankIcon: (): React.ReactNode => <span data-testid="rank-icon" />,
@@ -17,6 +26,46 @@ vi.mock("../../../icons/team-icon", () => ({
 
 afterEach(() => {
   cleanup();
+});
+
+it("keeps the dialog open when close is rejected and blocks dismissal during start", async () => {
+  let resolveStart!: (value: Awaited<ReturnType<IndividualTrackerService["startTracker"]>>) => void;
+  const service = aFakeIndividualTrackerServiceWith();
+  const start = vi.spyOn(service, "startTracker").mockImplementation(
+    async () =>
+      new Promise((resolve) => {
+        resolveStart = resolve;
+      }),
+  );
+  const onClose = vi.fn<() => void>();
+  const onTrackerStarted = vi.fn<() => void>();
+  const Section = createAddTrackerDialogSection({ individualTrackerService: service });
+  render(<Section isOpen={true} onClose={onClose} onTrackerStarted={onTrackerStarted} />);
+  fireEvent.change(screen.getByLabelText("Gamertag"), { target: { value: "Chief" } });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "Start tracker" })).toBeEnabled();
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(onClose).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "Start tracker" }));
+
+  expect(screen.getByRole("button", { name: "Close Add Tracker" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Starting..." })).toBeDisabled();
+  expect(screen.queryByLabelText("Gamertag")).not.toBeInTheDocument();
+  fireEvent.keyDown(document, { key: "Escape" });
+  const overlay = screen.getByRole("dialog").parentElement;
+  if (overlay == null) {
+    throw new Error("Missing dialog overlay");
+  }
+  fireEvent.mouseDown(overlay);
+  expect(onClose).toHaveBeenCalledOnce();
+  resolveStart({ tracker: aFakeTrackerWith() });
+  await waitFor(() => {
+    expect(onTrackerStarted).toHaveBeenCalledOnce();
+  });
+  expect(start).toHaveBeenCalledOnce();
 });
 
 function aFakeSearchResult(overrides?: Partial<TrackerSearchResult>): TrackerSearchResult {
@@ -49,6 +98,7 @@ function aFakeMatch(matchId: string): PreparedMatchHistoryEntry {
 const defaultProps = {
   open: true,
   busy: false,
+  completion: null,
   query: "",
   searching: false,
   searchError: null,
