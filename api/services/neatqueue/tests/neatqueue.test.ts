@@ -2583,6 +2583,12 @@ describe("NeatQueueService", () => {
             }) as SeriesTeam,
           ]) as SeriesTeam[],
         });
+        expect(payload).toMatchObject({
+          teams: [
+            { id: 0, name: "Eagle" },
+            { id: 1, name: "Cobra" },
+          ],
+        });
       });
 
       it("fetches association data and nudges even when queue state has no prior association data", async () => {

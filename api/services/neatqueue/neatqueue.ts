@@ -15,7 +15,7 @@ import type { TeamMapping } from "@guilty-spark/shared/live-tracker/series-types
 import type { LiveTrackerMatchSummary } from "@guilty-spark/shared/live-tracker/types";
 import { Preconditions } from "@guilty-spark/shared/base/preconditions";
 import { UnreachableError } from "@guilty-spark/shared/base/unreachable-error";
-import { getTeamName } from "@guilty-spark/shared/halo/team";
+import { getConfiguredTeamName, getTeamName } from "@guilty-spark/shared/halo/team";
 import type { SeriesStartedPayload } from "@guilty-spark/shared/contracts/durable-objects/individual-tracker/nudge";
 import type { LiveTrackerRefreshResponse } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/management";
 import type { DatabaseService } from "../database/database";
@@ -785,7 +785,7 @@ export class NeatQueueService {
 
       const seriesTeams: SeriesTeam[] = request.teams.map((team, teamIndex) => ({
         id: teamIndex,
-        name: team[0]?.team_name ?? "",
+        name: getConfiguredTeamName(team[0]?.team_name, teamIndex),
         players: team.map((player) =>
           this.buildSeriesPlayer(queueState.playersAssociationData[player.id], player.id, player.name),
         ),

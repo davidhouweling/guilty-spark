@@ -1013,6 +1013,10 @@ describe("LiveTrackerDO", () => {
 
     it("creates new tracker state and sets alarm", async () => {
       const startData = createMockStartData();
+      startData.teams = [
+        { name: " \t ", playerIds: ["player1"] },
+        { name: "Configured Cobra", playerIds: ["player2"] },
+      ];
       const request = new Request("http://do/start", {
         method: "POST",
         body: JSON.stringify(startData),
@@ -1028,10 +1032,14 @@ describe("LiveTrackerDO", () => {
       const response = await liveTrackerDO.fetch(request);
 
       expect(response.status).toBe(200);
-      const data: { success: boolean; state: unknown } = await response.json();
+      const data: { success: boolean; state: LiveTrackerState } = await response.json();
       expect(data.success).toBe(true);
-      expect(data.state).toBeDefined();
+      expect(data.state.teams.map((team) => team.name)).toEqual(["Eagle", "Configured Cobra"]);
       expect(storagePutSpy).toHaveBeenCalled();
+      expect(storagePutSpy.mock.calls.at(-1)?.[1]?.teams.map((team) => team.name)).toEqual([
+        "Eagle",
+        "Configured Cobra",
+      ]);
       expect(storageSetAlarmSpy).toHaveBeenCalled();
     });
 
@@ -4706,6 +4714,26 @@ describe("LiveTrackerDO", () => {
       }
 
       const trackerState = createMockTrackerState();
+      trackerState.teams = [
+        { name: " \t ", playerIds: ["player1"] },
+        { name: "Configured Cobra", playerIds: ["player2"] },
+      ];
+      trackerState.substitutions = [
+        {
+          playerOutId: "player2",
+          playerInId: "player3",
+          teamIndex: 0,
+          teamName: "",
+          timestamp: "2024-01-01T00:30:00Z",
+        },
+        {
+          playerOutId: "player1",
+          playerInId: "player4",
+          teamIndex: 1,
+          teamName: "Original team name",
+          timestamp: "2024-01-01T00:45:00Z",
+        },
+      ];
       trackerState.matchIds = ["9535b946-f30c-4a43-b852-000000slayer"];
       trackerState.discoveredMatches = {
         "9535b946-f30c-4a43-b852-000000slayer": aMatchSummaryWith({ matchId: "9535b946-f30c-4a43-b852-000000slayer" }),
@@ -4724,12 +4752,19 @@ describe("LiveTrackerDO", () => {
 
       const data = await response.json<{
         rawMatches: (typeof mockMatch)[];
+        teams: { name: string; playerIds: string[] }[];
+        substitutions: { teamName: string; teamIndex: number }[];
       }>();
       expect(data).toHaveProperty("rawMatches");
       expect(data.rawMatches).toHaveLength(1);
       expect(data.rawMatches).toContainEqual(
         expect.objectContaining({ MatchId: "9535b946-f30c-4a43-b852-000000slayer" }),
       );
+      expect(data.teams.map((team) => team.name)).toEqual(["Eagle", "Configured Cobra"]);
+      expect(data.substitutions).toMatchObject([
+        { teamIndex: 0, teamName: "Eagle" },
+        { teamIndex: 1, teamName: "Original team name" },
+      ]);
     });
 
     it("continues operation when KV put fails", async () => {
@@ -4945,8 +4980,8 @@ describe("LiveTrackerDO", () => {
       }
       const context = aFakeConfiguredTeamContextWith();
       if (scenario === "blank team names") {
-        for (const team of context.teams) {
-          team.name = "";
+        for (const [teamIndex, team] of context.teams.entries()) {
+          team.name = teamIndex === 0 ? "" : " \t ";
         }
       } else if (scenario === "equal team names") {
         for (const team of context.teams) {
@@ -5003,6 +5038,16 @@ describe("LiveTrackerDO", () => {
         tryParseLiveTrackerMessage(Preconditions.checkExists(fakeWebSocketAdapter.initialMessages[0])),
       );
       expect(message.data.rawMatches).toEqual({});
+      expect(message.data.teams.map((team) => team.name)).toEqual(
+        scenario === "blank team names" || scenario === "misaligned configured rosters"
+          ? ["Eagle", "Cobra"]
+          : scenario === "equal team names"
+            ? ["Same team", "Same team"]
+            : ["Configured A", "Configured B"],
+      );
+      if (scenario === "blank team names") {
+        expect(message.data.substitutions).toMatchObject([{ teamIndex: 1, teamName: "Cobra" }]);
+      }
       expect(message.data.configuredScores).toEqual(
         scenario === "resolved" || scenario === "blank team names" || scenario === "equal team names"
           ? {
