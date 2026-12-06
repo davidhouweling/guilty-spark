@@ -10,6 +10,34 @@ import { EndUserError, EndUserErrorType } from "../../base/end-user-error";
 
 type MedalMetadataFile = Awaited<ReturnType<HaloInfiniteClient["getMedalsMetadataFile"]>>;
 
+/**
+ * Internal observed roster deltas, not an exhaustive event history. Strong is
+ * best-effort, not a confirmed substitution; an empty list does not prove that
+ * no event occurred.
+ */
+export type RosterChangeEvidence =
+  | { status: "unavailable" }
+  | {
+      status: "available";
+      intervals: readonly RosterChangeInterval[];
+    };
+
+export type RosterChangeInterval =
+  | { status: "unavailable"; beforeMatchId: string; afterMatchId: string }
+  | {
+      status: "available";
+      beforeMatchId: string;
+      afterMatchId: string;
+      afterEndTime: string;
+      beforeStartTime: string;
+      changes: readonly {
+        seriesTeamId: number;
+        addedXuids: readonly string[];
+        removedXuids: readonly string[];
+        confidence: "strong" | "inferred";
+      }[];
+    };
+
 export interface PreparedMatchDetails {
   batch: MatchDetailResponse;
   /** Backend-only inputs and working data; serialize batch, never this preparation result. */
