@@ -7,8 +7,9 @@ import { mapManualSeriesToStableTeams } from "./manual-series-team-mapping";
 import type { ManualSeriesTeamMappings } from "./manual-series-team-mapping";
 import { resolveConfiguredSeriesTeamNames } from "./configured-series-team-mapping";
 import { resolveMatchDerivedSeriesTeams } from "./match-derived-series-team-mapping";
+import { deriveRosterChangeEvidence } from "./roster-change-evidence";
 import { mapSeriesDetailAggregation } from "./series-detail-aggregation";
-import type { SeriesDetailOptions } from "./types";
+import type { RosterChangeEvidence, SeriesDetailOptions } from "./types";
 
 function validateRawDetailIdentity(match: MatchStats, detail: MatchDetail): void {
   const teamIds = new Set(match.Teams.map((team) => team.TeamId));
@@ -161,10 +162,19 @@ export function mapSeriesDetail(
     : mappings == null
       ? { status: "unavailable", reason: "ambiguous-team-mapping" }
       : mapSeriesDetailAggregation(mapManualSeriesToStableTeams(matches, Preconditions.checkExists(mappings)), options);
+  const rosterChanges: RosterChangeEvidence = batch.results.some((result) => result.status === "unavailable")
+    ? { status: "unavailable" }
+    : deriveRosterChangeEvidence(matches);
   return seriesDetailContract.parse({
     seriesId,
     matches: { matchIds: batch.matchIds, results: mappedResults },
     aggregation,
+    rosterChanges:
+      mappings == null &&
+      rosterChanges.status === "available" &&
+      !rosterChanges.intervals.some((interval) => interval.status === "available")
+        ? { status: "unavailable" }
+        : rosterChanges,
     context: options.context,
   });
 }

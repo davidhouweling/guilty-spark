@@ -302,6 +302,89 @@ describe("mapSeriesDetail", () => {
     expect(detailAt(response, 2)).toEqual(detailAt(response, 0));
     expect(aggregate(response).gamesPlayed).toBe(2);
     expect(aggregate(response).players.find((player) => player.playerId === "0900000000000000")?.gamesPlayed).toBe(1);
+    expect(response.rosterChanges).toEqual({
+      status: "available",
+      intervals: [
+        {
+          status: "available",
+          beforeMatchId: match.MatchId,
+          afterMatchId: swapped.MatchId,
+          afterEndTime: match.MatchInfo.EndTime,
+          beforeStartTime: swapped.MatchInfo.StartTime,
+          changes: [
+            {
+              seriesTeamId: 7,
+              addedXuids: ["0900000000000000"],
+              removedXuids: ["0200000000000000"],
+              confidence: "strong",
+            },
+          ],
+        },
+      ],
+    });
+  });
+
+  it("does not bridge a missing requested match between resolved matches", () => {
+    const first = aFakeSeriesDetailMatchWith(0);
+    const last = aFakeSeriesDetailMatchWith(2, true, true);
+    const missing: MatchDetailResult = { status: "unavailable", matchId: "missing", reason: "fetch-failed" };
+    const response = mapSeriesDetail(
+      "series",
+      [last.MatchId, "missing", first.MatchId, last.MatchId],
+      [resolved(last), missing, resolved(first), resolved(last)],
+      [last, first],
+    );
+    expect(response.rosterChanges).toEqual({ status: "unavailable" });
+    expect(response.matches.results.map((result) => result.matchId)).toEqual([
+      last.MatchId,
+      "missing",
+      first.MatchId,
+      last.MatchId,
+    ]);
+  });
+
+  it("preserves inferred changes and unavailable overlapping intervals", () => {
+    const first = rosterMatch(0, ["1", "2", "3", "4"], ["5", "6", "7", "8"]);
+    const second = rosterMatch(1, ["1", "2", "9", "10"], ["5", "6", "7", "8"]);
+    expect(assemble([second, first]).rosterChanges).toMatchObject({
+      status: "available",
+      intervals: [
+        {
+          status: "available",
+          changes: [{ seriesTeamId: 0, addedXuids: ["10", "9"], removedXuids: ["3", "4"], confidence: "inferred" }],
+        },
+      ],
+    });
+    first.MatchInfo.EndTime = second.MatchInfo.EndTime;
+    expect(assemble([first, second]).rosterChanges).toEqual({
+      status: "available",
+      intervals: [{ status: "unavailable", beforeMatchId: first.MatchId, afterMatchId: second.MatchId }],
+    });
+  });
+
+  it("keeps independently supported intervals when another timed match cannot be mapped", () => {
+    const first = rosterMatch(0, ["1", "2", "3", "4"], ["5", "6", "7", "8"]);
+    const invalid = rosterMatch(1, ["1", "2", "3", "4"], ["5", "6", "7", "8"]);
+    invalid.Teams = invalid.Teams.slice(0, 1);
+    invalid.Players = invalid.Players.filter((player) => player.LastTeamId === invalid.Teams[0]?.TeamId);
+    const third = rosterMatch(2, ["1", "2", "3", "4"], ["5", "6", "7", "8"]);
+    const fourth = rosterMatch(3, ["1", "2", "3", "9"], ["5", "6", "7", "8"]);
+    const response = assemble([fourth, invalid, first, third]);
+
+    expect(response.aggregation).toEqual({ status: "unavailable", reason: "ambiguous-team-mapping" });
+    expect(response.rosterChanges).toMatchObject({
+      status: "available",
+      intervals: [
+        { status: "unavailable", beforeMatchId: first.MatchId, afterMatchId: invalid.MatchId },
+        { status: "unavailable", beforeMatchId: invalid.MatchId, afterMatchId: third.MatchId },
+        {
+          status: "available",
+          beforeMatchId: third.MatchId,
+          afterMatchId: fourth.MatchId,
+          changes: [{ seriesTeamId: 0, addedXuids: ["9"], removedXuids: ["4"], confidence: "inferred" }],
+        },
+      ],
+    });
   });
 
   it("preserves partial failures and duplicate order without success-shaped totals", () => {
@@ -359,6 +442,7 @@ describe("mapSeriesDetail", () => {
     });
     const response = assemble([unknownStats]);
     expect(response.aggregation).toEqual({ status: "unavailable", reason: "ambiguous-team-mapping" });
+    expect(response.rosterChanges).toEqual({ status: "unavailable" });
     expect(detailAt(response, 0).players).toEqual(
       mapMatchDetail(unknownStats, { mapName: null, modeName: null, mapThumbnailUrl: null }).players,
     );

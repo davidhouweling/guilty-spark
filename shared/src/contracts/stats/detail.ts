@@ -192,12 +192,49 @@ export const seriesAggregationSchema = z.discriminatedUnion("status", [
 ]);
 export type SeriesAggregation = z.infer<typeof seriesAggregationSchema>;
 
+const rosterChangeIntervalSchema = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("unavailable"),
+    beforeMatchId: matchIdSchema,
+    afterMatchId: matchIdSchema,
+  }),
+  z.object({
+    status: z.literal("available"),
+    beforeMatchId: matchIdSchema,
+    afterMatchId: matchIdSchema,
+    afterEndTime: z.iso.datetime({ offset: true }),
+    beforeStartTime: z.iso.datetime({ offset: true }),
+    changes: z.array(
+      z.object({
+        seriesTeamId: z.number().int(),
+        addedXuids: z.array(z.string().regex(/^\d+$/)),
+        removedXuids: z.array(z.string().regex(/^\d+$/)),
+        confidence: z.enum(["strong", "inferred"]),
+      }),
+    ),
+  }),
+]);
+
+// Observations between requested matches, not a complete event history: unlisted
+// games cannot be detected, and empty changes do not prove no event occurred.
+// Time fields bound the interval, not an event timestamp. Strong is best-effort.
+// seriesTeamId uses the match-derived anchor identity, not configured team order;
+// it matches aggregation IDs when aggregation is available. If aggregation is
+// unavailable, per-game details may not carry mapped team IDs.
+// Absence means an older producer did not supply evidence, not an empty result.
+export const rosterChangeEvidenceSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("unavailable") }),
+  z.object({ status: z.literal("available"), intervals: z.array(rosterChangeIntervalSchema) }),
+]);
+export type RosterChangeEvidence = z.infer<typeof rosterChangeEvidenceSchema>;
+
 // Match-derived orientation supplies numeric IDs and aggregation. Configured labels attach only after a unique
 // alignment; unresolved labels remain null without making otherwise-resolved totals unavailable.
 export const seriesDetailSchema = z.object({
   seriesId: z.string().min(1),
   matches: seriesMatchDetailBatchSchema,
   aggregation: seriesAggregationSchema,
+  rosterChanges: rosterChangeEvidenceSchema.optional(),
   context: z
     .object({
       title: z.string(),
