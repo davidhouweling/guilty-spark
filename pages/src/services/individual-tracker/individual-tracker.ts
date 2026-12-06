@@ -10,12 +10,14 @@ import type { SearchEsra } from "@guilty-spark/shared/contracts/individual-track
 import { generateMapsContract } from "@guilty-spark/shared/contracts/individual-tracker/map-generation";
 import type {
   StartTrackerRequest,
+  StartTrackerResponse,
   TrackerResponse,
   TrackersResponse,
 } from "@guilty-spark/shared/contracts/individual-tracker/tracker";
 import {
   refreshTrackerContract,
   selectMatchesContract,
+  startTrackerContract,
   stopTrackerContract,
   trackerContract,
   trackersContract,
@@ -147,7 +149,7 @@ export class RealIndividualTrackerService implements IndividualTrackerService {
     return trackersContract.fromResponse(response);
   }
 
-  public async startTracker(req: StartTrackerRequest): Promise<TrackerResponse> {
+  public async startTracker(req: StartTrackerRequest): Promise<StartTrackerResponse> {
     const response = await fetch(this.buildUrl("/api/individual-tracker/manage/start"), {
       credentials: "include",
       method: "POST",
@@ -161,7 +163,7 @@ export class RealIndividualTrackerService implements IndividualTrackerService {
       throw await this.readError(response);
     }
 
-    return trackerContract.fromResponse(response);
+    return startTrackerContract.fromResponse(response);
   }
 
   public async stopTracker(trackerId: string): Promise<void> {

@@ -12,6 +12,7 @@ import type {
 import type { SearchEsra } from "@guilty-spark/shared/contracts/individual-tracker/search-esra";
 import type {
   StartTrackerRequest,
+  StartTrackerResponse,
   Tracker,
   TrackerResponse,
   TrackersResponse,
@@ -268,11 +269,11 @@ export class FakeIndividualTrackerService implements IndividualTrackerService {
     return { trackers: [...this.trackers] };
   }
 
-  public async startTracker(req: StartTrackerRequest): Promise<TrackerResponse> {
+  public async startTracker(req: StartTrackerRequest): Promise<StartTrackerResponse> {
     await Promise.resolve();
     const tracker = aFakeTrackerWith({ gamertag: req.gamertag, isLive: false });
     this.trackers = [...this.trackers, tracker];
-    return { tracker };
+    return { tracker, ...(req.selection == null ? {} : { importResult: { success: true } }) };
   }
 
   public async stopTracker(trackerId: string): Promise<void> {

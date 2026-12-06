@@ -143,6 +143,29 @@ describe("RealIndividualTrackerService", () => {
     expect(result).toEqual({ tracker: FAKE_TRACKER });
   });
 
+  it.each([{ success: true } as const, { success: false, error: "Import failed" } as const])(
+    "sends selection with start and preserves import result %o",
+    async (importResult) => {
+      fetchSpy.mockResolvedValueOnce(jsonResponse({ tracker: FAKE_TRACKER, importResult }));
+      const request = {
+        gamertag: "Master Chief",
+        xuid: "xuid_master_chief",
+        selection: {
+          matchIds: ["m1", "m2"],
+          seriesGroups: [{ matchIds: ["m1", "m2"], titleOverride: "Finals", subtitleOverride: "BO3" }],
+        },
+      };
+
+      const result = await service.startTracker(request);
+
+      expect(fetchSpy).toHaveBeenCalledWith(
+        "https://api.example.com/api/individual-tracker/manage/start",
+        expect.objectContaining({ credentials: "include", method: "POST", body: JSON.stringify(request) }),
+      );
+      expect(result).toEqual({ tracker: FAKE_TRACKER, importResult });
+    },
+  );
+
   it("stops a tracker and returns void", async () => {
     fetchSpy.mockResolvedValueOnce(jsonResponse({ success: true }));
 

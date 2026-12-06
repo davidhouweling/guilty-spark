@@ -5,6 +5,17 @@ import {
 } from "../fakes/individual-tracker.fake";
 
 describe("FakeIndividualTrackerService", () => {
+  it("returns an import result only when starting with a selection", async () => {
+    const service = aFakeIndividualTrackerServiceWith({ trackers: [] });
+    const request = { gamertag: "Chief", xuid: "123" };
+
+    const withoutSelection = await service.startTracker(request);
+    const withSelection = await service.startTracker({ ...request, selection: { matchIds: ["m1"], seriesGroups: [] } });
+
+    expect(withoutSelection.importResult).toBeUndefined();
+    expect(withSelection.importResult).toEqual({ success: true });
+  });
+
   describe("generateMaps", () => {
     it("uses the HCS mode sequence for the selected game count", async () => {
       const service = aFakeIndividualTrackerServiceWith();

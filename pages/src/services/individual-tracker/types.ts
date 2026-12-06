@@ -4,6 +4,7 @@ import type {
 } from "@guilty-spark/shared/contracts/individual-tracker/profile";
 import type {
   StartTrackerRequest,
+  StartTrackerResponse,
   TrackerResponse,
   TrackerState,
   TrackerStatus,
@@ -190,7 +191,7 @@ export interface IndividualTrackerService {
   getProfile(): Promise<TrackerProfileResponse>;
   updateProfile(req: UpdateTrackerProfileRequest): Promise<TrackerProfileResponse>;
   listTrackers(): Promise<TrackersResponse>;
-  startTracker(req: StartTrackerRequest): Promise<TrackerResponse>;
+  startTracker(req: StartTrackerRequest): Promise<StartTrackerResponse>;
   stopTracker(trackerId: string): Promise<void>;
   pauseTracker(trackerId: string): Promise<TrackerResponse>;
   resumeTracker(trackerId: string): Promise<TrackerResponse>;
