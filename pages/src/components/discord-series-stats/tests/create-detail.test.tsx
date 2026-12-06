@@ -347,24 +347,29 @@ describe("DiscordSeriesDetailStats", () => {
     });
   });
 
-  it("uses series context and score in the document title", () => {
+  it.each([
+    { available: true, score: "3:2" },
+    { available: false, score: "Unavailable" },
+  ])("uses series context and an undecorated $score in the document title", ({ available, score }) => {
     const DiscordSeriesStats = createDiscordSeriesDetailStats();
     const data = aFakeSeriesDetailResponseWith({
       context: { title: "Queue #7156 Series Stats", subtitle: "Dog Crew" },
-      aggregation: {
-        status: "resolved",
-        gamesPlayed: 5,
-        completedGameCount: 5,
-        teams: [
-          aFakeSeriesTeamWith({ seriesTeamId: 0, gamesWon: 3 }),
-          aFakeSeriesTeamWith({
-            seriesTeamId: 1,
-            name: "Cobra",
-            gamesWon: 2,
-          }),
-        ],
-        players: [aFakeSeriesPlayerWith()],
-      },
+      aggregation: available
+        ? {
+            status: "resolved",
+            gamesPlayed: 5,
+            completedGameCount: 5,
+            teams: [
+              aFakeSeriesTeamWith({ seriesTeamId: 0, gamesWon: 3 }),
+              aFakeSeriesTeamWith({
+                seriesTeamId: 1,
+                name: "Cobra",
+                gamesWon: 2,
+              }),
+            ],
+            players: [aFakeSeriesPlayerWith()],
+          }
+        : { status: "unavailable", reason: "ambiguous-team-mapping" },
     });
 
     render(
@@ -384,7 +389,7 @@ describe("DiscordSeriesDetailStats", () => {
       />,
     );
 
-    expect(document.title).toBe("Queue #7156 (🦅3:2🐍) | Dog Crew Stats - Guilty Spark");
+    expect(document.title).toBe(`Queue #7156 (${score}) | Dog Crew Stats - Guilty Spark`);
   });
 
   it("renders the shared series layout and its detail data", () => {
