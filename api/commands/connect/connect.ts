@@ -375,19 +375,17 @@ export class ConnectCommand extends BaseCommand {
         custom_id: InteractionButton.GamertagSearchModal,
         components: [
           {
-            type: ComponentType.ActionRow,
-            components: [
-              {
-                type: ComponentType.TextInput,
-                custom_id: "gamertag",
-                label: "Gamertag",
-                style: TextInputStyle.Short,
-                min_length: 1,
-                max_length: 100,
-                placeholder: "Enter your Xbox/Halo gamertag",
-                required: true,
-              },
-            ],
+            type: ComponentType.Label,
+            label: "Gamertag",
+            component: {
+              type: ComponentType.TextInput,
+              custom_id: "gamertag",
+              style: TextInputStyle.Short,
+              min_length: 1,
+              max_length: 100,
+              placeholder: "Enter your Xbox/Halo gamertag",
+              required: true,
+            },
           },
         ],
       },

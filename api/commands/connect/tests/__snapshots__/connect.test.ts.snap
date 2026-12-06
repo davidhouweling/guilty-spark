@@ -1327,19 +1327,17 @@ exports[`ConnectCommand > execute(): InteractionButton.Change > returns response
   "data": {
     "components": [
       {
-        "components": [
-          {
-            "custom_id": "gamertag",
-            "label": "Gamertag",
-            "max_length": 100,
-            "min_length": 1,
-            "placeholder": "Enter your Xbox/Halo gamertag",
-            "required": true,
-            "style": 1,
-            "type": 4,
-          },
-        ],
-        "type": 1,
+        "component": {
+          "custom_id": "gamertag",
+          "max_length": 100,
+          "min_length": 1,
+          "placeholder": "Enter your Xbox/Halo gamertag",
+          "required": true,
+          "style": 1,
+          "type": 4,
+        },
+        "label": "Gamertag",
+        "type": 18,
       },
     ],
     "custom_id": "gamertag_search_modal",

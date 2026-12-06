@@ -112,19 +112,17 @@ export class MapsCommand extends BaseCommand {
           title: "Use map code",
           components: [
             {
-              type: ComponentType.ActionRow,
-              components: [
-                {
-                  type: ComponentType.TextInput,
-                  custom_id: "map_code",
-                  label: "Map code",
-                  style: TextInputStyle.Short,
-                  min_length: 2,
-                  max_length: MAP_CODE_MAX_LENGTH,
-                  placeholder: "CESOKLOSSR",
-                  required: true,
-                },
-              ],
+              type: ComponentType.Label,
+              label: "Map code",
+              component: {
+                type: ComponentType.TextInput,
+                custom_id: "map_code",
+                style: TextInputStyle.Short,
+                min_length: 2,
+                max_length: MAP_CODE_MAX_LENGTH,
+                placeholder: "CESOKLOSSR",
+                required: true,
+              },
             },
           ],
         },
