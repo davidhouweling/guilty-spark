@@ -1,18 +1,12 @@
-import type { HaloInfiniteClient } from "halo-infinite-api";
 import { getDurationInIsoString } from "@guilty-spark/shared/halo/duration";
 import type { MatchDetail } from "@guilty-spark/shared/contracts/stats/detail";
 import type { MatchAnalytics } from "@guilty-spark/shared/contracts/stats/match-analytics";
 import { SeriesAnalyticsController } from "../../../controllers/series-analytics/series-analytics-controller";
 import { SeriesDetailController } from "../../../controllers/series-detail/series-detail-controller";
 import type { SeriesDetailState } from "../../../controllers/series-detail/types";
-import { StatsController } from "../../../controllers/stats/stats-controller";
 import { StatsDetailController } from "../../../controllers/stats/stats-detail-controller";
-import { KillMatrixFormatter } from "../../../controllers/stats/kill-matrix/kill-matrix-formatter";
-import { EMPTY_KILL_MATRIX_PIVOT_DATA } from "../../../controllers/stats/kill-matrix/types";
-import type { KillMatrixPlayer } from "../../../controllers/stats/kill-matrix/types";
 import { ComponentLoaderStatus } from "../../component-loader/component-loader";
 import { getTeamColorOrDefault } from "../../team-colors/team-colors";
-import type { HaloMedalMetadataResolver } from "../../../services/halo/medal-metadata-resolver";
 import type { MatchAnalyticsService } from "../../../services/stats/match-analytics-types";
 import type { SeriesMatchesService } from "../../../services/series-matches/types";
 import type {
@@ -23,7 +17,6 @@ import type {
   ViewerSeriesDetailsState,
   ViewerTimelineItem,
 } from "../viewer/types";
-import { formatScoreProgression } from "../../stats/score-progression/score-progression-formatter";
 import { SeriesDetailStatsViewModelPresenter } from "../../series-stats/series-detail-stats-view-model-presenter";
 import type { SeriesMatchAnalyticsState } from "../../series-stats/types";
 import { projectStandaloneMatchStats } from "./standalone-match-stats";
@@ -32,8 +25,6 @@ import type { OverlayPageSnapshot, OverlayPageStore } from "./overlay-page-store
 
 interface OverlayPagePresenterConfig {
   readonly store: OverlayPageStore;
-  readonly haloClient: HaloInfiniteClient;
-  readonly medalMetadataResolver: HaloMedalMetadataResolver;
   readonly matchAnalyticsService: MatchAnalyticsService;
   readonly seriesMatchesService: SeriesMatchesService;
   readonly trackerId?: string;
@@ -481,54 +472,6 @@ export class OverlayPagePresenter {
       return { status: "error", message: matchStatsState.message };
     }
 
-    if (matchStatsState.status === "condensed") {
-      return matchStatsState.panel;
-    }
-
-    const { stats, playerMap, medalMetadata, analytics, analyticsStatus } = matchStatsState;
-    const controller = new StatsController();
-    controller.loadMatch(stats, playerMap, medalMetadata);
-    if (analytics != null) {
-      controller.loadAnalytics(analytics, playerMap);
-    }
-
-    const killMatrixRows = analytics != null ? controller.getKillMatrix() : null;
-    const players = controller.getPlayers();
-    const playersByGamertag = new Map(players.map((player) => [player.gamertag, player]));
-    const data = controller.getMatchStats();
-    const resolvedPlayers = data
-      .flatMap((teamData) => teamData.players.map((player) => playersByGamertag.get(player.name)))
-      .filter((player): player is KillMatrixPlayer => player != null);
-    const orderedPlayers = resolvedPlayers.length === players.length ? resolvedPlayers : players;
-    const crossTeam =
-      killMatrixRows != null ? KillMatrixFormatter.buildCrossTeam(killMatrixRows, orderedPlayers) : null;
-
-    return {
-      status: "loaded",
-      matchId: stats.MatchId,
-      gameVariantCategory: stats.MatchInfo.GameVariantCategory,
-      gameMapThumbnailUrl: "",
-      duration: stats.MatchInfo.Duration,
-      startTime: stats.MatchInfo.StartTime,
-      endTime: stats.MatchInfo.EndTime,
-      data,
-      killMatrixPivotData:
-        killMatrixRows != null
-          ? KillMatrixFormatter.pivot(killMatrixRows, orderedPlayers)
-          : EMPTY_KILL_MATRIX_PIVOT_DATA,
-      transposedKillMatrixPivotData:
-        killMatrixRows != null
-          ? KillMatrixFormatter.transpose(killMatrixRows, orderedPlayers)
-          : EMPTY_KILL_MATRIX_PIVOT_DATA,
-      crossTeamKillMatrixData: crossTeam?.crossTeamData ?? null,
-      swappedCrossTeamKillMatrixData: crossTeam?.swappedCrossTeamData ?? null,
-      killMatrixStatus: analyticsStatus,
-      scoreProgressionStatus: analyticsStatus,
-      scoreProgressionViewData: formatScoreProgression(
-        analytics?.scoreProgression ?? null,
-        [getTeamColorOrDefault(undefined, 0), getTeamColorOrDefault(undefined, 1)],
-        data[0]?.players.length ?? null,
-      ),
-    };
+    return matchStatsState.panel;
   }
 }

@@ -41,25 +41,17 @@ function IndividualTrackerOverlayPageInternal({
   showPreview = false,
   previewMode = "observer",
 }: IndividualTrackerOverlayPageInternalProps): React.ReactElement {
-  const {
-    individualTrackerViewService,
-    matchAnalyticsService,
-    seriesMatchesService,
-    haloClient,
-    medalMetadataResolver,
-  } = config;
+  const { individualTrackerViewService, matchAnalyticsService, seriesMatchesService, medalMetadataResolver } = config;
   const store = useMemo(() => new OverlayPageStore(), []);
   const presenter = useMemo(
     () =>
       new OverlayPagePresenter({
         store,
-        haloClient,
-        medalMetadataResolver,
         matchAnalyticsService,
         seriesMatchesService,
         trackerId,
       }),
-    [haloClient, medalMetadataResolver, matchAnalyticsService, seriesMatchesService, store, trackerId],
+    [matchAnalyticsService, seriesMatchesService, store, trackerId],
   );
 
   const { snapshot, model, onRetry } = useIndividualTrackerViewer({
