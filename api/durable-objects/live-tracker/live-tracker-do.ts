@@ -10,6 +10,7 @@ import type {
 } from "@guilty-spark/shared/live-tracker/types";
 import { Preconditions } from "@guilty-spark/shared/base/preconditions";
 import { getReadableDuration } from "@guilty-spark/shared/halo/duration";
+import { getConfiguredTeamName } from "@guilty-spark/shared/halo/team";
 import { collapseSequentialSeriesEntries } from "@guilty-spark/shared/halo/match-enrichment";
 import {
   liveTrackerStartContract,
@@ -318,7 +319,10 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       searchStartTime: startRequest.queueStartTime,
       checkCount: 0,
       players: startRequest.players as Record<string, APIGuildMember>,
-      teams: startRequest.teams,
+      teams: startRequest.teams.map((team, teamIndex) => ({
+        ...team,
+        name: getConfiguredTeamName(team.name, teamIndex),
+      })),
       substitutions: [],
       discoveredMatches: {},
       matchIds: [],
@@ -857,12 +861,13 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       return new Response("Series is stopped", { status: 410 });
     }
 
+    const displayState = this.getDisplayState(trackerState);
     const seriesData = {
       seriesId: {
         guildId: trackerState.guildId,
         queueNumber: trackerState.queueNumber,
       },
-      teams: trackerState.teams.map((team) => ({
+      teams: displayState.teams.map((team) => ({
         name: team.name,
         playerIds: team.playerIds,
       })),
@@ -871,7 +876,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       discoveredMatches: trackerState.discoveredMatches,
       rawMatches: Object.values(await this.loadMatchesFromKV(trackerState.matchIds)),
       playersAssociationData: trackerState.playersAssociationData,
-      substitutions: trackerState.substitutions,
+      substitutions: displayState.substitutions,
       startTime: trackerState.startTime,
       lastUpdateTime: trackerState.lastUpdateTime,
     };
@@ -891,6 +896,24 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
   private async getState(): Promise<LiveTrackerState | null> {
     const state = await this.state.storage.get<LiveTrackerState>("trackerState");
     return state ?? null;
+  }
+
+  private getDisplayState(state: LiveTrackerState): LiveTrackerState {
+    const teams = state.teams.map((team, teamIndex) => ({
+      ...team,
+      name: getConfiguredTeamName(team.name, teamIndex),
+    }));
+    return {
+      ...state,
+      teams,
+      substitutions: state.substitutions.map((substitution) => ({
+        ...substitution,
+        teamName:
+          substitution.teamName.trim().length === 0
+            ? (teams[substitution.teamIndex]?.name ?? substitution.teamName)
+            : substitution.teamName,
+      })),
+    };
   }
 
   private async setState(state: LiveTrackerState): Promise<void> {
@@ -1026,6 +1049,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     const enrichedMatches = Object.values(trackerState.discoveredMatches);
     const showGenerateMapsButton = await this.shouldShowGenerateMapsButton(trackerState);
     const plannedMaps = await this.getPlannedMaps();
+    const displayState = this.getDisplayState(trackerState);
 
     return {
       userId: trackerState.userId,
@@ -1041,7 +1065,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       showGenerateMapsButton,
       plannedMaps,
       completedGameCount,
-      substitutions: trackerState.substitutions,
+      substitutions: displayState.substitutions,
       errorState: trackerState.errorState,
     };
   }
@@ -1119,31 +1143,33 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
 
   // Typed response helpers
   private createStartSuccessResponse(state: LiveTrackerState): Response {
-    return liveTrackerStartContract.toResponse({ success: true, state });
+    return liveTrackerStartContract.toResponse({ success: true, state: this.getDisplayState(state) });
   }
 
   private createStartFailureResponse(state: LiveTrackerState): Response {
-    return liveTrackerStartContract.toResponse({ success: false, state });
+    return liveTrackerStartContract.toResponse({ success: false, state: this.getDisplayState(state) });
   }
 
   private createPauseResponse(state: LiveTrackerState, embedData?: LiveTrackerEmbedData): Response {
+    const displayState = this.getDisplayState(state);
     return liveTrackerPauseContract.toResponse(
-      embedData ? { success: true, state, embedData } : { success: true, state },
+      embedData ? { success: true, state: displayState, embedData } : { success: true, state: displayState },
     );
   }
 
   private createResumeResponse(state: LiveTrackerState, embedData?: LiveTrackerEmbedData): Response {
+    const displayState = this.getDisplayState(state);
     return liveTrackerResumeContract.toResponse(
-      embedData ? { success: true, state, embedData } : { success: true, state },
+      embedData ? { success: true, state: displayState, embedData } : { success: true, state: displayState },
     );
   }
 
   private createStopResponse(state: LiveTrackerState): Response {
-    return liveTrackerStopContract.toResponse({ success: true, state });
+    return liveTrackerStopContract.toResponse({ success: true, state: this.getDisplayState(state) });
   }
 
   private createRefreshSuccessResponse(state: LiveTrackerState): Response {
-    return liveTrackerRefreshContract.toResponse({ success: true, state });
+    return liveTrackerRefreshContract.toResponse({ success: true, state: this.getDisplayState(state) });
   }
 
   private createRefreshCooldownResponse(message: string): Response {
@@ -1158,7 +1184,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
   }
 
   private createRefreshFailureResponse(state: LiveTrackerState): Response {
-    return liveTrackerRefreshContract.toResponse({ success: false, state });
+    return liveTrackerRefreshContract.toResponse({ success: false, state: this.getDisplayState(state) });
   }
 
   private createSubstitutionResponse(playerOutId: string, playerInId: string, teamIndex: number): Response {
@@ -1169,7 +1195,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
   }
 
   private createStatusResponse(state: LiveTrackerState): Response {
-    return liveTrackerStatusContract.toResponse({ state });
+    return liveTrackerStatusContract.toResponse({ state: this.getDisplayState(state) });
   }
 
   private createRepostResponse(oldMessageId: string, newMessageId: string): Response {
@@ -1286,6 +1312,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
 
     const showGenerateMapsButton = await this.shouldShowGenerateMapsButton(trackerState);
     const plannedMaps = await this.getPlannedMaps();
+    const displayState = this.getDisplayState(trackerState);
 
     const liveTrackerEmbed = new LiveTrackerEmbed(
       { discordService: this.discordService, pagesUrl: this.env.PAGES_URL },
@@ -1303,7 +1330,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
         showGenerateMapsButton,
         plannedMaps,
         completedGameCount,
-        substitutions: trackerState.substitutions,
+        substitutions: displayState.substitutions,
         errorState: trackerState.errorState,
       },
     );
@@ -1906,6 +1933,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
   }
 
   private async stateToContractData(state: LiveTrackerState, includeRawMatches = true): Promise<LiveTrackerStateData> {
+    const displayState = this.getDisplayState(state);
     const guild = await this.discordService.getGuild(state.guildId);
     let rawMatches: Record<string, MatchStats>;
     try {
@@ -1933,8 +1961,8 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
         id: player.user.id,
         discordUsername: player.nick ?? player.user.global_name ?? player.user.username,
       })),
-      teams: state.teams,
-      substitutions: state.substitutions.map((sub) => ({
+      teams: displayState.teams,
+      substitutions: displayState.substitutions.map((sub) => ({
         playerOutId: sub.playerOutId,
         playerInId: sub.playerInId,
         teamIndex: sub.teamIndex,

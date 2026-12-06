@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getTeamName } from "../team";
+import { getConfiguredTeamName, getTeamName } from "../team";
 
 describe("getTeamName()", () => {
   it.each([
@@ -14,5 +14,13 @@ describe("getTeamName()", () => {
     { teamId: 8, teamName: "Unknown" },
   ])("returns the team name for team $teamId", ({ teamId, teamName }) => {
     expect(getTeamName(teamId)).toBe(teamName);
+  });
+
+  it.each([
+    { teamName: "", teamIndex: 0, expected: "Eagle" },
+    { teamName: " \t ", teamIndex: 1, expected: "Cobra" },
+    { teamName: "Configured Team", teamIndex: 0, expected: "Configured Team" },
+  ])("uses the configured label or NeatQueue team index for $teamName", ({ teamName, teamIndex, expected }) => {
+    expect(getConfiguredTeamName(teamName, teamIndex)).toBe(expected);
   });
 });
