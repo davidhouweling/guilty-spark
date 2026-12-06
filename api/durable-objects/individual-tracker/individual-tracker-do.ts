@@ -191,6 +191,39 @@ function parseTeamRosterSignature(signature: string): Map<number, ReadonlySet<st
   return rosters;
 }
 
+function normalizedSeriesGamertag(gamertag: string | null): string {
+  return gamertag?.trim().toLowerCase() ?? "";
+}
+
+function preserveSeriesPlayerCapture(previous: SeriesPlayer, incoming: SeriesPlayer): SeriesPlayer {
+  return {
+    ...previous,
+    discordId: previous.discordId ?? incoming.discordId,
+    discordName: previous.discordName ?? incoming.discordName,
+    gamertag: previous.gamertag ?? incoming.gamertag,
+    xboxId: previous.xboxId ?? incoming.xboxId,
+  };
+}
+
+function preserveManualSeriesCaptures(previous: readonly SeriesTeam[], incoming: SeriesTeam[]): SeriesTeam[] {
+  const oldPlayers = previous.flatMap((team) => team.players);
+  const newPlayers = incoming.flatMap((team) => team.players);
+  const preserved = new Map<SeriesPlayer, SeriesPlayer>();
+  for (const player of newPlayers) {
+    const xuid = player.xboxId;
+    if (xuid == null || xuid === "" || newPlayers.filter((candidate) => candidate.xboxId === xuid).length !== 1) {
+      continue;
+    }
+    const matches = oldPlayers.filter((candidate) => candidate.xboxId === xuid);
+    const old = matches.length === 1 ? matches[0] : undefined;
+    if (old == null) {
+      continue;
+    }
+    preserved.set(player, preserveSeriesPlayerCapture(old, player));
+  }
+  return incoming.map((team) => ({ ...team, players: team.players.map((player) => preserved.get(player) ?? player) }));
+}
+
 interface ExpectedSeriesTeamRoster {
   playerCount: number;
   knownXuids: ReadonlySet<string>;
@@ -732,6 +765,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     const matchesToProcess = this.getMatchesToProcessBeforeMarker(allMatches, markerFound, markerFoundAtIndex);
     const matchesToProcessInTimeOrder = [...matchesToProcess].reverse();
     const knownIds = new Set(trackerState.matchIds);
+    const seriesToHeal = trackerState.activeSeries;
     // A completed series' late-discovered final game must not also be attached to the next series.
     const seriesClaimedMatchIds = new Set([
       ...(trackerState.activeSeries?.matchIds ?? []),
@@ -873,7 +907,17 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
           viewChanged = true;
         }
       }
+    }
 
+    if (await this.healSeriesPlayerIdentities(trackerState, seriesToHeal)) {
+      viewChanged = true;
+    }
+
+    for (const matchId of trackerState.matchIds) {
+      const summary = trackerState.discoveredMatches[matchId];
+      if (summary == null) {
+        continue;
+      }
       if (trackerState.activeSeries != null && !seriesClaimedMatchIds.has(matchId)) {
         const durationSeconds = differenceInSeconds(new Date(summary.endTime), new Date(summary.startTime));
         // NaN/negative durations (e.g. missing or malformed timestamps) must not silently bypass
@@ -897,6 +941,9 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
         }
       }
 
+      if (newlyDiscovered.has(matchId)) {
+        continue;
+      }
       if (summary.mapName === "") {
         const mapName = await this.resolveMapName(summary.mapAssetId, summary.mapVersionId);
         if (mapName !== "") {
@@ -1097,6 +1144,85 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     summary.teamOutcomes = matchStats.Teams.map((team) => team.Outcome);
 
     return true;
+  }
+
+  private async healSeriesPlayerIdentities(
+    state: IndividualTrackerInternalState,
+    series: IndividualTrackerInternalState["activeSeries"],
+  ): Promise<boolean> {
+    if (series == null || series.queue != null) {
+      return false;
+    }
+    const players = series.teams.flatMap((team) => team.players);
+    if (!players.some((player) => (player.xboxId == null) !== (normalizedSeriesGamertag(player.gamertag) === ""))) {
+      return false;
+    }
+    const xuids = new Set<string>();
+    for (const summary of Object.values(state.discoveredMatches)) {
+      if (summary.isMatchmaking || summary.teamRosterSignature == null) {
+        continue;
+      }
+      const rosters = parseTeamRosterSignature(summary.teamRosterSignature);
+      for (const roster of rosters?.values() ?? []) {
+        for (const xuid of roster) {
+          xuids.add(xuid);
+        }
+      }
+    }
+    if (xuids.size === 0) {
+      return false;
+    }
+    let users: ManualSeriesResolvedUser[];
+    try {
+      users = await this.haloService.getUsersByXuids([...xuids], { propagateFailures: true });
+    } catch (error) {
+      if (this.isAuthError(error)) {
+        this.clearUserHaloService();
+        throw error;
+      }
+      this.logService.warn(error, new Map([["context", "IndividualTracker: series identity lookup failed"]]));
+      return false;
+    }
+    let changed = false;
+    for (const player of players) {
+      const tag = normalizedSeriesGamertag(player.gamertag);
+      if (tag === "" && player.xboxId != null && xuids.has(player.xboxId)) {
+        const matches = users.filter(
+          (user) => user.xuid === player.xboxId && normalizedSeriesGamertag(user.gamertag) !== "",
+        );
+        const user = matches.length === 1 ? matches[0] : undefined;
+        if (
+          user != null &&
+          players.filter((other) => other.xboxId === player.xboxId).length === 1 &&
+          users.filter((other) => normalizedSeriesGamertag(other.gamertag) === normalizedSeriesGamertag(user.gamertag))
+            .length === 1 &&
+          !players.some((other) => normalizedSeriesGamertag(other.gamertag) === normalizedSeriesGamertag(user.gamertag))
+        ) {
+          player.gamertag = user.gamertag;
+          changed = true;
+        }
+        continue;
+      }
+      if (
+        player.xboxId != null ||
+        tag === "" ||
+        players.filter((p) => normalizedSeriesGamertag(p.gamertag) === tag).length !== 1
+      ) {
+        continue;
+      }
+      const matches = users.filter((user) => xuids.has(user.xuid) && normalizedSeriesGamertag(user.gamertag) === tag);
+      const user = matches.length === 1 ? matches[0] : undefined;
+      if (
+        user == null ||
+        users.filter((other) => other.xuid === user.xuid).length !== 1 ||
+        players.some((other) => other.xboxId === user.xuid)
+      ) {
+        continue;
+      }
+      player.xboxId = user.xuid;
+      changed = true;
+    }
+    return changed;
   }
 
   private hasPendingRecompute(trackerState: IndividualTrackerInternalState): boolean {
@@ -2229,7 +2355,8 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       trackerState.activeSeries.subtitle = body.subtitleOverride;
     }
     if (body.teams !== undefined) {
-      trackerState.activeSeries.teams = await this.buildManualSeriesTeams(trackerState, body.teams);
+      const teams = await this.buildManualSeriesTeams(trackerState, body.teams);
+      trackerState.activeSeries.teams = preserveManualSeriesCaptures(trackerState.activeSeries.teams, teams);
     }
 
     trackerState.lastUpdateTime = new Date().toISOString();

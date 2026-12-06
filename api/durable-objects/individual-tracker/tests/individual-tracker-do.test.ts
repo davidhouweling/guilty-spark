@@ -2099,13 +2099,16 @@ describe("IndividualTrackerDO", () => {
       expect(persisted.discoveredMatches["match-matchmaking"]?.isMatchmaking).toBe(true);
     });
 
-    it("retires the active series to history when a newer matchmaking match appears in the same batch", async () => {
+    it("retires the active series with healed identities when a newer matchmaking match appears in the same batch", async () => {
       ownerClient.getPlayerMatches
         .mockResolvedValueOnce([
           aFakePlayerMatch("match-matchmaking", "2024-11-26T11:32:00.000Z", 2, "PT5M", true),
           aFakePlayerMatch("match-custom-older", "2024-11-26T11:25:00.000Z", 2, "PT5M", false),
         ])
         .mockResolvedValueOnce([]);
+      ownerClient.getUsers.mockResolvedValue([
+        { xuid: "1111111111", gamertag: "Alpha", gamerpic: { small: "", medium: "", large: "", xlarge: "" } },
+      ]);
       storageGetSpy.mockResolvedValue(
         aFakeIndividualTrackerInternalStateWith({
           startTime: now.toISOString(),
@@ -2121,7 +2124,24 @@ describe("IndividualTrackerDO", () => {
             title: "Active Series",
             subtitle: "Customs",
             guildIconUrl: null,
-            teams: [],
+            teams: [
+              {
+                id: 0,
+                name: "Eagle",
+                players: [
+                  { discordId: null, discordName: null, gamertag: "Alpha", xboxId: null, currentRank: 1200 },
+                  { discordId: null, discordName: null, gamertag: "Bravo", xboxId: "2222222222" },
+                ],
+              },
+              {
+                id: 1,
+                name: "Cobra",
+                players: [
+                  { discordId: null, discordName: null, gamertag: "Charlie", xboxId: "3333333333" },
+                  { discordId: null, discordName: null, gamertag: "Delta", xboxId: "4444444444" },
+                ],
+              },
+            ],
             matchIds: ["series-custom-existing"],
             startedAt: "2024-11-26T11:00:00.000Z",
             isActive: true,
@@ -2143,6 +2163,11 @@ describe("IndividualTrackerDO", () => {
       expect(persisted.matchIds).toEqual(["series-custom-existing", "match-custom-older", "match-matchmaking"]);
       expect(persisted.discoveredMatches["match-matchmaking"]?.isMatchmaking).toBe(true);
       expect(persisted.discoveredMatches["match-custom-older"]?.isMatchmaking).toBe(false);
+      expect(persisted.completedSeries?.[0]?.teams[0]?.players[0]).toMatchObject({
+        xboxId: "1111111111",
+        gamertag: "Alpha",
+        currentRank: 1200,
+      });
     });
 
     it("retires the active series to history when an older matchmaking match is the boundary", async () => {
@@ -2976,6 +3001,130 @@ describe("IndividualTrackerDO", () => {
         "0:1111111111,2222222222|1:3333333333,4444444444",
       );
       expect(afterSecond.activeSeries?.matchIds).toEqual(["match-new"]);
+    });
+
+    it("heals named identities after match enrichment without replacing captured metadata", async () => {
+      ownerClient.getPlayerMatches
+        .mockResolvedValueOnce([aFakePlayerMatch("match-new", "2024-11-26T11:30:00.000Z")])
+        .mockResolvedValue([]);
+      ownerClient.getMatchStats.mockRejectedValueOnce(new Error("stats not ready"));
+      ownerClient.getUsers.mockResolvedValue([
+        { xuid: "1111111111", gamertag: "ALPHA", gamerpic: { small: "", medium: "", large: "", xlarge: "" } },
+        { xuid: "3333333333", gamertag: "Charlie", gamerpic: { small: "", medium: "", large: "", xlarge: "" } },
+      ]);
+      const state = aFakeIndividualTrackerInternalStateWith({
+        searchStartTime: "2024-11-26T11:00:00.000Z",
+        matchIds: [],
+        discoveredMatches: {},
+        activeSeries: {
+          title: "Series",
+          subtitle: null,
+          guildIconUrl: null,
+          startedAt: "2024-11-26T11:00:00.000Z",
+          isActive: true,
+          matchIds: [],
+          teams: [
+            {
+              id: 0,
+              name: "A",
+              players: [
+                { discordId: "d1", discordName: "D1", gamertag: "Alpha", xboxId: null, currentRank: 1200 },
+                { discordId: null, discordName: null, gamertag: "Bravo", xboxId: "2222222222" },
+              ],
+            },
+            {
+              id: 1,
+              name: "B",
+              players: [
+                { discordId: null, discordName: null, gamertag: null, xboxId: "3333333333" },
+                { discordId: null, discordName: null, gamertag: "Delta", xboxId: "4444444444" },
+              ],
+            },
+          ],
+        },
+      });
+      storageGetSpy.mockResolvedValue(state);
+
+      await individualTrackerDO.alarm();
+      expect(lastPersistedState(storagePutSpy).activeSeries?.teams[0]?.players[0]?.xboxId).toBeNull();
+      await individualTrackerDO.alarm();
+
+      const persisted = lastPersistedState(storagePutSpy);
+      expect(persisted.activeSeries?.matchIds).toEqual(["match-new"]);
+      expect(persisted.activeSeries?.teams[0]?.players[0]).toMatchObject({
+        gamertag: "Alpha",
+        xboxId: "1111111111",
+        discordId: "d1",
+        currentRank: 1200,
+      });
+      expect(persisted.activeSeries?.teams[1]?.players[0]?.gamertag).toBe("Charlie");
+    });
+
+    it("leaves ambiguous roster identities unresolved", async () => {
+      ownerClient.getPlayerMatches.mockResolvedValue([]);
+      ownerClient.getUsers.mockResolvedValue([
+        { xuid: "1111111111", gamertag: "Alpha", gamerpic: { small: "", medium: "", large: "", xlarge: "" } },
+        { xuid: "2222222222", gamertag: "alpha", gamerpic: { small: "", medium: "", large: "", xlarge: "" } },
+      ]);
+      storageGetSpy.mockResolvedValue(
+        aFakeIndividualTrackerInternalStateWith({
+          matchIds: ["match-old"],
+          discoveredMatches: {
+            "match-old": aFakeIndividualTrackerMatchSummaryWith({
+              matchId: "match-old",
+              isMatchmaking: false,
+              teamRosterSignature: "0:1111111111,2222222222|1:3333333333,4444444444",
+            }),
+          },
+          activeSeries: {
+            title: "Series",
+            subtitle: null,
+            guildIconUrl: null,
+            startedAt: "2024-11-26T11:00:00.000Z",
+            isActive: true,
+            matchIds: ["match-old"],
+            teams: [
+              { id: 0, name: "A", players: [{ discordId: null, discordName: null, gamertag: "Alpha", xboxId: null }] },
+            ],
+          },
+        }),
+      );
+
+      await individualTrackerDO.alarm();
+      expect(lastPersistedState(storagePutSpy).activeSeries?.teams[0]?.players[0]?.xboxId).toBeNull();
+    });
+
+    it("resolves identities when discovered custom matches contain more than 100 candidates", async () => {
+      const xuids = Array.from({ length: 101 }, (_, index) => String(index + 1));
+      const userService = services.haloService.withUserClient(ownerClient);
+      vi.spyOn(services.haloService, "withUserClient").mockReturnValue(userService);
+      const lookup = vi.spyOn(userService, "getUsersByXuids").mockResolvedValue([{ xuid: "101", gamertag: "Alpha" }]);
+      storageGetSpy.mockResolvedValue(
+        aFakeIndividualTrackerInternalStateWith({
+          matchIds: ["match-old"],
+          discoveredMatches: {
+            "match-old": aFakeIndividualTrackerMatchSummaryWith({
+              teamRosterSignature: `0:${xuids.join(",")}|1:102`,
+              teamOutcomes: [],
+            }),
+          },
+          activeSeries: {
+            title: "Series",
+            subtitle: null,
+            guildIconUrl: null,
+            startedAt: "2024-11-26T11:00:00.000Z",
+            isActive: true,
+            matchIds: ["match-old"],
+            teams: [
+              { id: 0, name: "A", players: [{ discordId: null, discordName: null, gamertag: "Alpha", xboxId: null }] },
+            ],
+          },
+        }),
+      );
+
+      await individualTrackerDO.alarm();
+      expect(lookup).toHaveBeenCalledWith([...xuids, "102"], { propagateFailures: true });
+      expect(lastPersistedState(storagePutSpy).activeSeries?.teams[0]?.players[0]?.xboxId).toBe("101");
     });
 
     it("does not retroactively attach a backfilled match with an invalid (NaN) duration to the active series", async () => {
@@ -5373,6 +5522,55 @@ describe("IndividualTrackerDO", () => {
         },
       ]);
     });
+
+    it.each([
+      { oldIds: ["111"], members: ["Alpha"], preserve: true },
+      { oldIds: ["111"], members: ["Beta"], preserve: true },
+      { oldIds: [null], members: ["Alpha"], preserve: false },
+      { oldIds: ["222"], members: ["Alpha"], preserve: false },
+      { oldIds: ["111", "111"], members: ["Beta"], preserve: false },
+      { oldIds: ["111"], members: ["Alpha", "Beta"], preserve: false },
+    ])(
+      "preserves captures only for unique XUIDs with previous IDs $oldIds and members $members",
+      async ({ oldIds, members, preserve }) => {
+        expect.assertions(3);
+        const userService = services.haloService.withUserClient(ownerClient);
+        vi.spyOn(services.haloService, "withUserClient").mockReturnValue(userService);
+        vi.spyOn(userService, "getUserByGamertag").mockImplementation(async (gamertag) =>
+          Promise.resolve({ xuid: "111", gamertag }),
+        );
+        vi.spyOn(userService, "getRankedArenaCsrs").mockResolvedValue(new Map());
+        vi.spyOn(userService, "getPlayersEsras").mockResolvedValue(
+          new Map([["111", { esra: 1700, lastRankedGamePlayed: "2024-11-26T12:00:00.000Z" }]]),
+        );
+        const previous = oldIds.map((xboxId) => ({
+          discordId: "discord",
+          discordName: "Name",
+          gamertag: "Alpha",
+          xboxId,
+          currentRank: 1234,
+          currentRankSubTier: null,
+          esra: null,
+        }));
+        storageGetSpy.mockResolvedValue(
+          aFakeIndividualTrackerInternalStateWith({
+            activeSeries: { ...anActiveSeries(), teams: [{ id: 0, name: "A", players: previous }] },
+          }),
+        );
+
+        await individualTrackerDO.fetch(editSeriesRequest({ teams: [{ name: "A", members }] }));
+        const player = lastPersistedState(storagePutSpy).activeSeries?.teams[0]?.players[0];
+        if (preserve) {
+          expect(player).toEqual(Preconditions.checkExists(previous[0]));
+          expect(player).not.toHaveProperty("lastRankedGamePlayed");
+          expect(player).not.toHaveProperty("currentRankTier");
+        } else {
+          expect(player).toMatchObject({ xboxId: "111", currentRank: null, esra: 1700 });
+          expect(player?.lastRankedGamePlayed).toBe("2024-11-26T12:00:00.000Z");
+          expect(player?.gamertag).toBe(members[0]);
+        }
+      },
+    );
 
     it("broadcasts view state after edit", async () => {
       const webSocketAdapter = aFakeWebSocketHibernationAdapter();
