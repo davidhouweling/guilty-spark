@@ -24,10 +24,12 @@ import type { SeriesMatchesService } from "../../services/series-matches/types";
 import type { LivePreSeriesCache } from "../../services/live-pre-series/cache";
 import type { LivePreSeriesScope } from "../../services/live-pre-series/types";
 import { ComponentLoaderStatus } from "../component-loader/component-loader";
+import { gameModeIconSrc, gameModeIconSrcForModeName } from "../individual-tracker/game-mode-icon";
 import type { LiveTrackerParams, LiveTrackerSnapshot, LiveTrackerStoreApi } from "./live-tracker-store";
 import type {
   LiveTrackerViewModel,
   LiveTrackerMatchRenderModel,
+  LiveTrackerPendingMatchHeaderViewModel,
   LiveTrackerMatchSubstitutions,
   LiveTrackerSubstitutionRenderModel,
   LiveTrackerStateRenderModel,
@@ -368,6 +370,7 @@ export class LiveTrackerPresenter {
       statusClassName,
       iconUrl,
       state,
+      pendingMatchHeaders: LiveTrackerPresenter.presentPendingMatchHeaders(state?.matches ?? []),
       sortedSubstitutions,
       matchSubstitutions: LiveTrackerPresenter.groupMatchSubstitutions(
         state?.matches.filter((match) => renderedMatchIds.has(match.matchId)) ?? [],
@@ -424,6 +427,33 @@ export class LiveTrackerPresenter {
       byMatchId.set(match.matchId, before);
     }
     return { byMatchId, trailing: substitutions.slice(next) };
+  }
+
+  private static presentPendingMatchHeaders(
+    matches: readonly LiveTrackerMatchRenderModel[],
+  ): LiveTrackerPendingMatchHeaderViewModel[] {
+    return matches.map((match, index) => {
+      const gameModeIconUrl =
+        match.gameInfo == null
+          ? gameModeIconSrcForModeName(match.gameType)
+          : gameModeIconSrc(match.gameInfo.gameVariantCategory);
+      return {
+        matchId: match.matchId,
+        title: `Match ${String(index + 1)}: ${match.gameTypeAndMap}`,
+        metadata: [
+          {
+            label: "Score",
+            value: match.gameSubScore == null ? match.gameScore : `${match.gameScore} (${match.gameSubScore})`,
+          },
+          { label: "Duration", value: match.duration },
+          { label: "Start time", value: new Date(match.startTime).toLocaleString() },
+          { label: "End time", value: new Date(match.endTime).toLocaleString() },
+        ],
+        backgroundStyle: { "--match-bg": `url(${match.gameMapThumbnailUrl})` },
+        ...(gameModeIconUrl == null ? {} : { gameModeIconUrl }),
+        gameModeAlt: match.gameType,
+      };
+    });
   }
 
   // Helper function to compare params

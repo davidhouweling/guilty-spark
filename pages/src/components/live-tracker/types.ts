@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import type {
   LiveTrackerMatchSummary,
   LiveTrackerStatus,
@@ -34,6 +35,22 @@ export interface LiveTrackerMatchRenderModel {
   readonly startTime: string;
   readonly endTime: string;
   readonly gameInfo?: LiveTrackerMatchSummary["gameInfo"];
+}
+
+export type LiveTrackerMatchHeaderStyle = CSSProperties & { readonly "--match-bg": string };
+
+export interface LiveTrackerMatchHeaderMetadata {
+  readonly label: string;
+  readonly value: string;
+}
+
+export interface LiveTrackerPendingMatchHeaderViewModel {
+  readonly matchId: string;
+  readonly title: string;
+  readonly metadata: readonly LiveTrackerMatchHeaderMetadata[];
+  readonly backgroundStyle: LiveTrackerMatchHeaderStyle;
+  readonly gameModeIconUrl?: string;
+  readonly gameModeAlt: string;
 }
 
 export interface LiveTrackerSubstitutionRenderModel {
@@ -124,6 +141,7 @@ export interface LiveTrackerViewModel {
   readonly statusText: string;
   readonly statusClassName: string;
   readonly state: LiveTrackerStateRenderModel | null;
+  readonly pendingMatchHeaders: readonly LiveTrackerPendingMatchHeaderViewModel[];
   readonly sortedSubstitutions: readonly LiveTrackerSubstitutionRenderModel[];
   readonly matchSubstitutions: LiveTrackerMatchSubstitutions;
   readonly availablePlayers: readonly LiveTrackerAvailablePlayer[];

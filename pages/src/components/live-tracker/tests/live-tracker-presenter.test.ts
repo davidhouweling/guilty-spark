@@ -14,6 +14,7 @@ import {
   aFakeSeriesTeamWith,
 } from "@guilty-spark/shared/contracts/stats/fakes/detail.fake";
 import { aFakePlayerWith, aFakeTeamWith } from "@guilty-spark/shared/contracts/stats/fakes/detail-primitives.fake";
+import { gameModeIconSrc } from "../../individual-tracker/game-mode-icon";
 import type { MatchAnalyticsService } from "../../../services/stats/match-analytics-types";
 import { LiveTrackerPresenter } from "../live-tracker-presenter";
 import { SeriesAnalyticsController } from "../../../controllers/series-analytics/series-analytics-controller";
@@ -180,6 +181,40 @@ function presentSnapshot(snapshot: LiveTrackerSnapshot): LiveTrackerViewModel {
         );
   return LiveTrackerPresenter.present(snapshot, detailModel);
 }
+
+describe("LiveTrackerPresenter pending match headers", () => {
+  it("uses the game category icon when the display name is unrecognized", () => {
+    const summary = Preconditions.checkExists(sampleLiveTrackerStateMessage.data.matchSummaries[0]);
+    const message = {
+      ...sampleLiveTrackerStateMessage,
+      data: {
+        ...sampleLiveTrackerStateMessage.data,
+        matchSummaries: [
+          {
+            ...summary,
+            gameType: "Custom Mode",
+            gameTypeAndMap: "Custom Mode: Aquarius",
+            gameInfo: {
+              mapAssetId: "map-a",
+              mapVersionId: "v1",
+              gameVariantCategory: GameVariantCategory.MultiplayerOddball,
+            },
+          },
+        ],
+      },
+    };
+    const snapshot = {
+      ...new MockLiveTrackerStore().getSnapshot(),
+      lastStateMessage: message,
+    };
+
+    const viewModel = presentSnapshot(snapshot);
+
+    expect(viewModel.pendingMatchHeaders[0]?.gameModeIconUrl).toBe(
+      gameModeIconSrc(GameVariantCategory.MultiplayerOddball),
+    );
+  });
+});
 
 describe("LiveTrackerPresenter substitution framing", () => {
   it("reconciles live notices only with current detail and retains fallback and final state", () => {
