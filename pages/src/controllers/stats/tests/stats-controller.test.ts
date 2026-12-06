@@ -35,22 +35,6 @@ describe("StatsController", () => {
     });
   });
 
-  describe("getSeriesStats", () => {
-    it("throws before loadSeries is called", () => {
-      const controller = new StatsController();
-      expect(() => controller.getSeriesStats()).toThrow();
-    });
-
-    it("returns both teamData and playerData after loadSeries", () => {
-      const controller = new StatsController();
-      const match = aFakeMatchStatsWith();
-      controller.loadSeries([match], aPlayerMap(), aFakeMedalMetadata());
-      const { teamData, playerData } = controller.getSeriesStats();
-      expect(teamData.length).toBeGreaterThan(0);
-      expect(playerData.length).toBeGreaterThan(0);
-    });
-  });
-
   describe("getKillMatrix", () => {
     it("throws before loadAnalytics is called", () => {
       const controller = new StatsController();
@@ -72,7 +56,7 @@ describe("StatsController", () => {
   });
 
   describe("getPlayers", () => {
-    it("throws before loadMatch or loadSeries is called", () => {
+    it("throws before loadMatch is called", () => {
       const controller = new StatsController();
       expect(() => controller.getPlayers()).toThrow();
     });
@@ -101,14 +85,6 @@ describe("StatsController", () => {
       const charlie = players.find((p) => p.gamertag === "Charlie");
       expect(alpha?.teamId).toBe(0);
       expect(charlie?.teamId).toBe(1);
-    });
-
-    it("returns players with team context after loadSeries", () => {
-      const controller = new StatsController();
-      controller.loadSeries([aFakeMatchStatsWith()], aPlayerMap(), aFakeMedalMetadata());
-      const players = controller.getPlayers();
-      expect(players.length).toBeGreaterThan(0);
-      expect(players.every((p) => p.teamId != null)).toBe(true);
     });
   });
 
@@ -148,18 +124,6 @@ describe("StatsController", () => {
       );
       expect(() => controller.getMatchStats()).not.toThrow();
       expect(() => controller.getKillMatrix()).not.toThrow();
-    });
-
-    it("loadSeries does not satisfy getMatchStats", () => {
-      const controller = new StatsController();
-      controller.loadSeries([aFakeMatchStatsWith()], aPlayerMap(), aFakeMedalMetadata());
-      expect(() => controller.getMatchStats()).toThrow();
-    });
-
-    it("loadMatch does not satisfy getSeriesStats", () => {
-      const controller = new StatsController();
-      controller.loadMatch(aFakeMatchStatsWith(), aPlayerMap(), aFakeMedalMetadata());
-      expect(() => controller.getSeriesStats()).toThrow();
     });
   });
 });
