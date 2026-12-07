@@ -223,6 +223,9 @@ describe("IndividualTrackerDO", () => {
       const started = lastPersistedState(storagePutSpy);
       expect(started.status).toBe("active");
       expect(started.selectedMatchIds).toEqual([]);
+      ownerClient.getPlayerMatches.mockResolvedValueOnce([aFakePlayerMatch("new-game", "2024-11-26T12:01:00.000Z")]);
+      await individualTrackerDO.alarm();
+      expect(lastPersistedState(storagePutSpy).selectedMatchIds).toEqual(["new-game"]);
       ownerClient.getMatchStats.mockResolvedValue(
         aFakeMatchStatsWith({
           MatchId: "m1",
@@ -232,16 +235,16 @@ describe("IndividualTrackerDO", () => {
       const retry = await individualTrackerDO.fetch(
         new Request("http://do/select-matches", {
           method: "PUT",
-          body: JSON.stringify(selection),
+          body: JSON.stringify({ ...selection, mergeExisting: true }),
         }),
       );
       expect(retry.status).toBe(200);
       expect(lastPersistedState(storagePutSpy)).toMatchObject({
         trackerId: started.trackerId,
         startTime: started.startTime,
-        selectedMatchIds: ["m1"],
+        selectedMatchIds: ["m1", "new-game"],
       });
-      expect(storagePutSpy).toHaveBeenCalledTimes(2);
+      expect(storagePutSpy).toHaveBeenCalledTimes(3);
     });
 
     it("reports unexpected import errors without exposing internals or removing started state", async () => {
@@ -1121,11 +1124,11 @@ describe("IndividualTrackerDO", () => {
   });
 
   describe("handleSelectMatches()", () => {
-    const selectRequest = (matchIds: string[], seriesGroups: unknown[] = []): Request =>
+    const selectRequest = (matchIds: string[], seriesGroups: unknown[] = [], mergeExisting = false): Request =>
       new Request("http://do/select-matches", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ matchIds, seriesGroups }),
+        body: JSON.stringify({ matchIds, seriesGroups, mergeExisting }),
       });
 
     it("returns 404 when no state exists", async () => {
@@ -1134,6 +1137,50 @@ describe("IndividualTrackerDO", () => {
       const response = await individualTrackerDO.fetch(selectRequest(["match-1"]));
 
       expect(response.status).toBe(404);
+    });
+
+    it("merges selections and group overrides without trimming active series on import retry", async () => {
+      storageGetSpy.mockResolvedValue(
+        aFakeIndividualTrackerInternalStateWith({
+          matchIds: ["old-1", "old-2", "new-1", "new-2", "short"],
+          selectedMatchIds: ["new-1", "new-2"],
+          discoveredMatches: Object.fromEntries(
+            ["old-1", "old-2", "new-1", "new-2", "short"].map((matchId) => [
+              matchId,
+              aFakeIndividualTrackerMatchSummaryWith({ matchId }),
+            ]),
+          ),
+          seriesGroupOverrides: [
+            { matchIds: ["new-1", "new-2"], titleOverride: "New", subtitleOverride: null },
+            { matchIds: ["old-2", "old-1"], titleOverride: "Stale", subtitleOverride: null },
+          ],
+          activeSeries: {
+            title: "Active",
+            subtitle: null,
+            guildIconUrl: null,
+            teams: [],
+            matchIds: ["new-1", "short"],
+            startedAt: new Date().toISOString(),
+            isActive: true,
+          },
+        }),
+      );
+      const groups = [{ matchIds: ["old-1", "old-2"], titleOverride: "Chosen", subtitleOverride: null }];
+      const response = await individualTrackerDO.fetch(selectRequest(["old-1", "old-2"], groups, true));
+
+      expect(response.status).toBe(200);
+      const updated = lastPersistedState(storagePutSpy);
+      expect(updated.selectedMatchIds).toEqual(["new-1", "new-2", "old-1", "old-2"]);
+      expect(updated.activeSeries?.matchIds).toEqual(["new-1", "short"]);
+      expect(updated.seriesGroupOverrides).toEqual([
+        { matchIds: ["new-1", "new-2"], titleOverride: "New", subtitleOverride: null },
+        ...groups,
+      ]);
+
+      storageGetSpy.mockResolvedValue(updated);
+      storagePutSpy.mockClear();
+      expect((await individualTrackerDO.fetch(selectRequest(["old-1", "old-2"], groups, true))).status).toBe(200);
+      expect(storagePutSpy).not.toHaveBeenCalled();
     });
 
     it("sets selectedMatchIds from the request body and returns success", async () => {

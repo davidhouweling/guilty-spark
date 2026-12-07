@@ -143,6 +143,19 @@ describe("RealIndividualTrackerService", () => {
     expect(result).toEqual({ tracker: FAKE_TRACKER });
   });
 
+  it("requests a merge when retrying an import", async () => {
+    fetchSpy.mockResolvedValueOnce(jsonResponse({ success: true }));
+    await service.syncMatchesToTracker({ trackerId: "tracker-1", selectedMatchIds: ["old"], mergeExisting: true });
+
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "https://api.example.com/api/individual-tracker/manage/tracker-1/matches",
+      expect.objectContaining({
+        method: "PUT",
+        body: JSON.stringify({ matchIds: ["old"], seriesGroups: [], mergeExisting: true }),
+      }),
+    );
+  });
+
   it.each([{ success: true } as const, { success: false, error: "Import failed" } as const])(
     "sends selection with start and preserves import result %o",
     async (importResult) => {

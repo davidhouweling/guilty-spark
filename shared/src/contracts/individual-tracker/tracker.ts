@@ -64,6 +64,9 @@ export type SelectMatchesSeriesGroup = z.infer<typeof selectMatchesSeriesGroupSc
 export const selectMatchesRequestSchema = z.object({
   matchIds: z.array(z.string().min(1)),
   seriesGroups: z.array(selectMatchesSeriesGroupSchema).default([]),
+  // Import retries retain current selections and group overrides; an incoming
+  // override wins when it names the same set of matches.
+  mergeExisting: z.boolean().optional(),
 });
 export type SelectMatchesRequest = z.infer<typeof selectMatchesRequestSchema>;
 
@@ -84,7 +87,8 @@ export type StartTrackerRequest = z.infer<typeof startTrackerRequestSchema>;
 // Start and optional import run on the backend. A connected caller receives HTTP 200
 // once started, including importResult when selection was supplied. On import failure,
 // retain tracker.trackerId and retry PUT /api/individual-tracker/manage/:trackerId/matches
-// with the same selection, never start again. Omitted selection skips import entirely.
+// with the same selection and mergeExisting: true, never start again. Omitted
+// selection skips import entirely.
 // Worker waitUntil covers up to 30s after response/disconnect; once the DO receives
 // start, its waitUntil prevents eviction for up to 15min after disconnect or until
 // settlement. Neither boundary guarantees completion or recovery after runtime failure.
