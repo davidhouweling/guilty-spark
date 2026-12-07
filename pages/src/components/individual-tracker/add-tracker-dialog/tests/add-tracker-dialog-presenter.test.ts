@@ -198,6 +198,84 @@ describe("AddTrackerDialogPresenter", () => {
       });
     });
 
+    it.each(["loading", "failed"])("clears the previous player's choices when new history is %s", async (status) => {
+      let resolveHistory!: (value: Awaited<ReturnType<IndividualTrackerService["getCondensedMatchHistory"]>>) => void;
+      let rejectHistory!: (error: Error) => void;
+      const service = aFakeIndividualTrackerServiceWith();
+      vi.spyOn(service, "searchGamertag").mockResolvedValue(
+        aFakeTrackerSearchResultWith({ gamertag: "Player B", xuid: "player-b" }),
+      );
+      const history = vi.spyOn(service, "getCondensedMatchHistory").mockImplementation(
+        async () =>
+          new Promise((resolve, reject) => {
+            resolveHistory = resolve;
+            rejectHistory = reject;
+          }),
+      );
+      const start = vi.spyOn(service, "startTracker");
+      const { store, presenter } = buildPresenter({ service });
+      store.batchUpdate({
+        result: aFakeTrackerSearchResultWith({ xuid: "player-a" }),
+        matches: [aFakePreparedMatchHistoryEntryWith({ matchId: "a1" })],
+        activeGroupings: [["a1", "a2"]],
+        selectedMatchIds: ["a1", "a2"],
+        seriesGroups: [{ matchIds: ["a1", "a2"], titleOverride: "Finals", subtitleOverride: null }],
+        hasMore: true,
+      });
+      presenter.setQuery("Player B");
+      presenter.search();
+      await vi.waitFor(() => {
+        expect(store.getSnapshot().result?.xuid).toBe("player-b");
+      });
+      expect(store.getSnapshot()).toMatchObject({
+        matches: [],
+        activeGroupings: [],
+        selectedMatchIds: [],
+        seriesGroups: [],
+        hasMore: false,
+      });
+      if (status === "failed") {
+        rejectHistory(new Error("History unavailable"));
+        await vi.waitFor(() => {
+          expect(store.getSnapshot().searchError).toBe("History unavailable");
+        });
+      }
+      presenter.startTracker();
+      expect(start).toHaveBeenCalledExactlyOnceWith({ gamertag: "Player B", xuid: "player-b" });
+      if (status === "loading") {
+        resolveHistory({ matches: [], suggestedGroupings: [] });
+        await history.mock.results[0]?.value;
+      }
+    });
+
+    it("retains choices for the same XUID while history reloads", async () => {
+      let resolveHistory!: (value: Awaited<ReturnType<IndividualTrackerService["getCondensedMatchHistory"]>>) => void;
+      const service = aFakeIndividualTrackerServiceWith();
+      vi.spyOn(service, "searchGamertag").mockResolvedValue(
+        aFakeTrackerSearchResultWith({ gamertag: "Renamed", xuid: "same-player" }),
+      );
+      const history = vi.spyOn(service, "getCondensedMatchHistory").mockImplementation(
+        async () =>
+          new Promise((resolve) => {
+            resolveHistory = resolve;
+          }),
+      );
+      const { store, presenter } = buildPresenter({ service });
+      store.batchUpdate({
+        result: aFakeTrackerSearchResultWith({ xuid: "same-player" }),
+        matches: [aFakePreparedMatchHistoryEntryWith({ matchId: "m1" })],
+        selectedMatchIds: ["m1"],
+      });
+      presenter.setQuery("Same player");
+      presenter.search();
+      await vi.waitFor(() => {
+        expect(history).toHaveBeenCalledOnce();
+      });
+      expect(store.getSnapshot().selectedMatchIds).toEqual(["m1"]);
+      resolveHistory({ matches: [], suggestedGroupings: [] });
+      await history.mock.results[0]?.value;
+    });
+
     it("sets searchError when service throws", async () => {
       const service = aFakeIndividualTrackerServiceWith();
       vi.spyOn(service, "searchGamertag").mockRejectedValue(new Error("Network error"));

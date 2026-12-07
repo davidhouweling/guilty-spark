@@ -298,7 +298,15 @@ export class AddTrackerDialogPresenter {
         });
         return;
       }
-      this.config.store.batchUpdate({ searching: false, result: found, loadingMatches: true });
+      const previousXuid = this.config.store.getSnapshot().result?.xuid;
+      this.config.store.batchUpdate({
+        searching: false,
+        result: found,
+        loadingMatches: true,
+        ...(previousXuid === found.xuid
+          ? {}
+          : { matches: [], activeGroupings: [], hasMore: false, selectedMatchIds: [], seriesGroups: [] }),
+      });
       this.runLoadInitialMatches(found.xuid);
     } catch (err: unknown) {
       if (this.isDisposed || generation !== this.generation) {
