@@ -15,6 +15,8 @@ export interface AddTrackerDialogSnapshot {
   readonly hideShortGames: boolean;
   readonly busy: boolean;
   readonly startOutcomeUnknown: boolean;
+  readonly importing: boolean;
+  readonly importError: string | null;
   readonly completion: "pending" | "notified" | null;
 }
 
@@ -37,6 +39,8 @@ export class AddTrackerDialogStore {
       hideShortGames: true,
       busy: false,
       startOutcomeUnknown: false,
+      importing: false,
+      importError: null,
       completion: null,
     };
   }

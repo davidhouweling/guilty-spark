@@ -1,8 +1,10 @@
+import type { StartTrackerResponse } from "@guilty-spark/shared/contracts/individual-tracker/tracker";
 import type { IndividualTrackerSeriesGroup } from "../series-group-metadata";
 import type {
   IndividualTrackerService,
   PreparedMatchHistoryEntry,
   TrackerSearchResult,
+  TrackerSyncMatchesRequest,
 } from "../../../services/individual-tracker/types";
 import { applyAddToAdjacentGroup, applyBreakFromGroup } from "../grouping-utils";
 import { alignSeriesGroupsToGroupings } from "../series-group-metadata";
@@ -32,6 +34,8 @@ export interface AddTrackerDialogViewModel {
   readonly seriesGroups: readonly IndividualTrackerSeriesGroup[];
   readonly hideShortGames: boolean;
   readonly busy: boolean;
+  readonly importing: boolean;
+  readonly importError: string | null;
   readonly completion: AddTrackerDialogSnapshot["completion"];
   readonly canStart: boolean;
 }
@@ -42,6 +46,7 @@ export class AddTrackerDialogPresenter {
   private isOpen = true;
   private generation = 0;
   private initialMatchesGeneration: number | null = null;
+  private pendingImport: TrackerSyncMatchesRequest | null = null;
 
   public constructor(config: Config) {
     this.config = config;
@@ -73,10 +78,14 @@ export class AddTrackerDialogPresenter {
       seriesGroups: snapshot.seriesGroups,
       hideShortGames: snapshot.hideShortGames,
       busy: snapshot.busy,
+      importing: snapshot.importing,
+      importError: snapshot.importError,
       completion: snapshot.completion,
       canStart:
-        snapshot.completion === "pending" ||
-        (snapshot.completion == null && snapshot.result != null && !snapshot.busy && !snapshot.startOutcomeUnknown),
+        !snapshot.busy &&
+        (snapshot.completion === "pending" ||
+          snapshot.importError != null ||
+          (snapshot.completion == null && snapshot.result != null && !snapshot.startOutcomeUnknown)),
     };
   }
 
@@ -121,6 +130,8 @@ export class AddTrackerDialogPresenter {
       hideShortGames: true,
       busy: false,
       startOutcomeUnknown: false,
+      importing: false,
+      importError: null,
       completion: null,
     });
   }
@@ -220,22 +231,46 @@ export class AddTrackerDialogPresenter {
       return;
     }
     const snapshot = this.config.store.getSnapshot();
+    if (snapshot.busy) {
+      return;
+    }
     if (snapshot.completion === "pending") {
       this.finish();
       return;
     }
-    if (snapshot.result == null || snapshot.busy || snapshot.completion != null || snapshot.startOutcomeUnknown) {
+    if (snapshot.importError != null && this.pendingImport != null) {
+      this.config.store.batchUpdate({ busy: true, importing: true, importError: null });
+      void this.importMatchesAsync(this.pendingImport);
       return;
     }
+    if (
+      snapshot.result == null ||
+      snapshot.completion != null ||
+      snapshot.importError != null ||
+      snapshot.startOutcomeUnknown
+    ) {
+      return;
+    }
+    const selectedMatchIds = [...new Set(snapshot.selectedMatchIds)];
+    const selected = new Set(selectedMatchIds);
+    const seriesGroups = snapshot.seriesGroups
+      .map((group) => ({ ...group, matchIds: group.matchIds.filter((id) => selected.has(id)) }))
+      .filter((group) => group.matchIds.length >= 2);
     const resumeInitialMatches = this.initialMatchesGeneration === this.generation;
     this.generation++;
     this.config.store.batchUpdate({ busy: true, searchError: null, searching: false, loadingMatches: false });
-    this.runStartTracker(snapshot.result.gamertag, snapshot.result.xuid, resumeInitialMatches);
+    void this.doStartTracker(
+      snapshot.result.gamertag,
+      snapshot.result.xuid,
+      selectedMatchIds,
+      seriesGroups,
+      resumeInitialMatches,
+    );
   }
 
   private isLocked(): boolean {
     const snapshot = this.config.store.getSnapshot();
-    return this.isDisposed || snapshot.busy || snapshot.completion != null;
+    return this.isDisposed || snapshot.busy || snapshot.completion != null || snapshot.importError != null;
   }
 
   private applyGroupingsUpdate(nextGroupings: readonly (readonly string[])[]): void {
@@ -268,7 +303,15 @@ export class AddTrackerDialogPresenter {
         });
         return;
       }
-      this.config.store.batchUpdate({ searching: false, result: found, loadingMatches: true });
+      const previousXuid = this.config.store.getSnapshot().result?.xuid;
+      this.config.store.batchUpdate({
+        searching: false,
+        result: found,
+        loadingMatches: true,
+        ...(previousXuid === found.xuid
+          ? {}
+          : { matches: [], activeGroupings: [], hasMore: false, selectedMatchIds: [], seriesGroups: [] }),
+      });
       this.runLoadInitialMatches(found.xuid);
     } catch (err: unknown) {
       if (this.isDisposed || generation !== this.generation) {
@@ -351,13 +394,27 @@ export class AddTrackerDialogPresenter {
     }
   }
 
-  private runStartTracker(gamertag: string, xuid: string, resumeInitialMatches: boolean): void {
-    void this.doStartTracker(gamertag, xuid, resumeInitialMatches);
-  }
-
-  private async doStartTracker(gamertag: string, xuid: string, resumeInitialMatches: boolean): Promise<void> {
+  private async doStartTracker(
+    gamertag: string,
+    xuid: string,
+    selectedMatchIds: readonly string[],
+    seriesGroups: readonly IndividualTrackerSeriesGroup[],
+    resumeInitialMatches: boolean,
+  ): Promise<void> {
+    let response: StartTrackerResponse;
     try {
-      await this.config.individualTrackerService.startTracker({ gamertag, xuid });
+      response = await this.config.individualTrackerService.startTracker({
+        gamertag,
+        xuid,
+        ...(selectedMatchIds.length === 0
+          ? {}
+          : {
+              selection: {
+                matchIds: [...selectedMatchIds],
+                seriesGroups: seriesGroups.map((group) => ({ ...group, matchIds: [...group.matchIds] })),
+              },
+            }),
+      });
       if (this.isDisposed) {
         return;
       }
@@ -380,14 +437,47 @@ export class AddTrackerDialogPresenter {
       }
       return;
     }
-    this.finish();
+    if (selectedMatchIds.length === 0 || response.importResult?.success === true) {
+      this.finish();
+      return;
+    }
+    this.pendingImport = { trackerId: response.tracker.trackerId, selectedMatchIds, seriesGroups, mergeExisting: true };
+    this.showImportFailure(response.importResult?.error ?? "Import result was not returned.");
+  }
+
+  private async importMatchesAsync(request: TrackerSyncMatchesRequest): Promise<void> {
+    try {
+      await this.config.individualTrackerService.syncMatchesToTracker(request);
+    } catch (error: unknown) {
+      if (!this.isDisposed) {
+        this.showImportFailure(error instanceof Error ? error.message : "Unknown error.");
+      }
+      return;
+    }
+    if (!this.isDisposed) {
+      this.finish();
+    }
+  }
+
+  private showImportFailure(detail: string): void {
+    this.config.store.batchUpdate({
+      busy: false,
+      importing: false,
+      importError: `Tracker created, but importing past games failed: ${detail} Retry the import.`,
+    });
   }
 
   private finish(): void {
     if (this.config.store.getSnapshot().completion === "notified") {
       return;
     }
-    this.config.store.batchUpdate({ busy: false, completion: this.isOpen ? "notified" : "pending" });
+    this.pendingImport = null;
+    this.config.store.batchUpdate({
+      busy: false,
+      importing: false,
+      importError: null,
+      completion: this.isOpen ? "notified" : "pending",
+    });
     if (this.isOpen) {
       this.config.onTrackerStarted();
     }

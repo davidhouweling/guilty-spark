@@ -80,6 +80,9 @@ function LiveTrackersSectionInternal({
             onStartUnconfirmedClosed={(): void => {
               controller.handleUnconfirmedStartClosed();
             }}
+            onImportPendingClosed={(): void => {
+              void controller.refresh();
+            }}
           />
           {snapshot.matchSelectionDialogState != null && (
             <MatchSelectionDialogSection
