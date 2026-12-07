@@ -1,4 +1,3 @@
-import type { HaloInfiniteClient } from "halo-infinite-api";
 import { describe, expect, it, vi } from "vitest";
 import { waitFor } from "@testing-library/react";
 import { ComponentLoaderStatus } from "../../../component-loader/component-loader";
@@ -55,50 +54,6 @@ function aSeriesTabWith(overrides: Partial<ViewerSeriesTab> = {}): ViewerSeriesT
   };
 }
 
-function aUsersFor(
-  xuids: readonly string[],
-): { xuid: string; gamertag: string; gamerpic: { small: string; medium: string; large: string; xlarge: string } }[] {
-  return xuids.map((xuid) => ({
-    xuid,
-    gamertag: `Spartan ${xuid}`,
-    gamerpic: { small: "", medium: "", large: "", xlarge: "" },
-  }));
-}
-
-function aMedalsMetadataFile(): Awaited<ReturnType<HaloInfiniteClient["getMedalsMetadataFile"]>> {
-  return {
-    difficulties: ["normal", "heroic", "legendary", "mythic"],
-    types: ["spree", "mode", "multikill", "proficiency", "skill", "style"],
-    sprites: {
-      small: { path: "small.png", columns: 16, size: 72 },
-      medium: { path: "medium.png", columns: 16, size: 128 },
-      "extra-large": { path: "large.png", columns: 16, size: 256 },
-    },
-    medals: [
-      {
-        name: { value: "Killing Spree", translations: {} },
-        description: { value: "Kill 5 enemies without dying", translations: {} },
-        spriteIndex: 1,
-        sortingWeight: 100,
-        difficultyIndex: 1,
-        typeIndex: 0,
-        personalScore: 10,
-        nameId: 622331684,
-      },
-      {
-        name: { value: "Double Kill", translations: {} },
-        description: { value: "Kill 2 enemies in quick succession", translations: {} },
-        spriteIndex: 2,
-        sortingWeight: 50,
-        difficultyIndex: 1,
-        typeIndex: 2,
-        personalScore: 10,
-        nameId: 1169571763,
-      },
-    ],
-  };
-}
-
 function aPresenter(): OverlayPagePresenter {
   const store = new OverlayPageStore();
   const haloClient = aFakeHaloClientWith({
@@ -117,10 +72,7 @@ describe("OverlayPagePresenter", () => {
   it("loads condensed details when a selected match is not in the timeline", async () => {
     const store = new OverlayPageStore();
     const getMatchStats = vi.fn(async () => Promise.resolve(aFakeMatchStatsWith({ MatchId: "match-1" })));
-    const haloClient = aFakeHaloClientWith({
-      getMatchStats,
-      getUsers: vi.fn(async (xuids: string[]) => Promise.resolve(aUsersFor(xuids))),
-    });
+    const haloClient = aFakeHaloClientWith({ getMatchStats });
     const seriesMatchesService = aFakeSeriesMatchesServiceWith();
     const getMatchDetails = vi.spyOn(seriesMatchesService, "getMatchDetails");
 
@@ -148,34 +100,6 @@ describe("OverlayPagePresenter", () => {
     expect(getMatchDetails).toHaveBeenCalledOnce();
     expect(getMatchDetails).toHaveBeenCalledWith(["match-1"], "tracker-1");
     expect(getMatchStats).not.toHaveBeenCalled();
-  });
-
-  it("loads analytics for preloaded matches in one batch service call", async () => {
-    const store = new OverlayPageStore();
-    const matchAnalyticsService = aFakeMatchAnalyticsServiceWith();
-    const getBatchMatchAnalytics = vi.spyOn(matchAnalyticsService, "getBatchMatchAnalytics");
-    const haloClient = aFakeHaloClientWith({
-      getMatchStats: vi.fn(async (matchId: string) => Promise.resolve(aFakeMatchStatsWith({ MatchId: matchId }))),
-    });
-    const presenter = new OverlayPagePresenter({
-      store,
-      haloClient,
-      medalMetadataResolver: new HaloMedalMetadataResolver(haloClient),
-      matchAnalyticsService,
-      seriesMatchesService: aFakeSeriesMatchesServiceWith(),
-    });
-    const matchIds = Array.from({ length: 12 }, (_, index) => `match-${index.toString()}`);
-
-    presenter.preloadMatchStats(matchIds);
-
-    await waitFor(() => {
-      expect([...store.getSnapshot().matchStatsByMatchId.values()]).toHaveLength(matchIds.length);
-      expect([...store.getSnapshot().matchStatsByMatchId.values()].every((state) => state.status === "loaded")).toBe(
-        true,
-      );
-    });
-    expect(getBatchMatchAnalytics).toHaveBeenCalledOnce();
-    expect(getBatchMatchAnalytics).toHaveBeenCalledWith(matchIds, ["killMatrix", "scoreProgression"], undefined);
   });
 
   it("reports selected-match detail failures without fetching raw stats", async () => {
@@ -283,73 +207,6 @@ describe("OverlayPagePresenter", () => {
     expect(getMatchStats).not.toHaveBeenCalled();
   });
 
-  it("resolves medal metadata from the proxied medals file and caches it across loads", async () => {
-    const store = new OverlayPageStore();
-    const getMedalsMetadataFile = vi.fn(async () => Promise.resolve(aMedalsMetadataFile()));
-    const haloClient = aFakeHaloClientWith({
-      getMatchStats: vi.fn(async (matchId: string) => Promise.resolve(aFakeMatchStatsWith({ MatchId: matchId }))),
-      getUsers: vi.fn(async (xuids: string[]) => Promise.resolve(aUsersFor(xuids))),
-      getMedalsMetadataFile,
-    });
-
-    const presenter = new OverlayPagePresenter({
-      store,
-      haloClient,
-      medalMetadataResolver: new HaloMedalMetadataResolver(haloClient),
-      matchAnalyticsService: aFakeMatchAnalyticsServiceWith(),
-      seriesMatchesService: aFakeSeriesMatchesServiceWith(),
-    });
-
-    presenter.preloadMatchStats(["match-1", "match-2"]);
-
-    await waitFor(() => {
-      expect(store.getSnapshot().matchStatsByMatchId.get("match-1")?.status).toBe("loaded");
-      expect(store.getSnapshot().matchStatsByMatchId.get("match-2")?.status).toBe("loaded");
-    });
-
-    const firstState = store.getSnapshot().matchStatsByMatchId.get("match-1");
-    expect(firstState).toMatchObject({ status: "loaded" });
-    if (firstState?.status !== "loaded") {
-      throw new Error("expected loaded overlay match stats state");
-    }
-
-    expect(firstState.medalMetadata).toEqual({
-      622331684: { name: "Killing Spree", sortingWeight: 100 },
-      1169571763: { name: "Double Kill", sortingWeight: 50 },
-    });
-    expect(getMedalsMetadataFile).toHaveBeenCalledTimes(1);
-  });
-
-  it("preloads stats for all provided matches", async () => {
-    const store = new OverlayPageStore();
-    const getMatchStats = vi
-      .fn(async (matchId: string) => Promise.resolve(aFakeMatchStatsWith({ MatchId: matchId })))
-      .mockName("getMatchStats");
-    const haloClient = aFakeHaloClientWith({
-      getMatchStats,
-      getUsers: vi.fn(async (xuids: string[]) => Promise.resolve(aUsersFor(xuids))),
-    });
-
-    const presenter = new OverlayPagePresenter({
-      store,
-      haloClient,
-      medalMetadataResolver: new HaloMedalMetadataResolver(haloClient),
-      matchAnalyticsService: aFakeMatchAnalyticsServiceWith(),
-      seriesMatchesService: aFakeSeriesMatchesServiceWith(),
-    });
-
-    presenter.preloadMatchStats(["match-1", "match-2", "match-3"]);
-
-    await waitFor(() => {
-      expect(store.getSnapshot().matchStatsByMatchId.get("match-1")?.status).toBe("loaded");
-      expect(store.getSnapshot().matchStatsByMatchId.get("match-2")?.status).toBe("loaded");
-      expect(store.getSnapshot().matchStatsByMatchId.get("match-3")?.status).toBe("loaded");
-    });
-
-    presenter.preloadMatchStats(["match-1", "match-2"]);
-    expect(getMatchStats).toHaveBeenCalledTimes(3);
-  });
-
   it("selects a series by id", () => {
     const store = new OverlayPageStore();
     const haloClient = aFakeHaloClientWith({
@@ -434,10 +291,7 @@ describe("OverlayPagePresenter", () => {
         .fn(async (matchId: string) => Promise.resolve(aFakeMatchStatsWith({ MatchId: matchId })))
         .mockName("getMatchStats");
       const store = new OverlayPageStore();
-      const haloClient = aFakeHaloClientWith({
-        getMatchStats,
-        getUsers: vi.fn(async (xuids: string[]) => Promise.resolve(aUsersFor(xuids))),
-      });
+      const haloClient = aFakeHaloClientWith({ getMatchStats });
       const seriesMatchesService = aFakeSeriesMatchesServiceWith();
       const getMatchDetails = vi.spyOn(seriesMatchesService, "getMatchDetails");
       const getSeriesDetail = vi.spyOn(seriesMatchesService, "getSeriesDetail");

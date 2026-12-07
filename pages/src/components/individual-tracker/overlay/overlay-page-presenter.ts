@@ -1,7 +1,6 @@
 import type { HaloInfiniteClient } from "halo-infinite-api";
 import { getDurationInIsoString } from "@guilty-spark/shared/halo/duration";
 import type { MatchDetail } from "@guilty-spark/shared/contracts/stats/detail";
-import { getPlayerXuid } from "@guilty-spark/shared/halo/match-stats";
 import type { MatchAnalytics } from "@guilty-spark/shared/contracts/stats/match-analytics";
 import { SeriesAnalyticsController } from "../../../controllers/series-analytics/series-analytics-controller";
 import { SeriesDetailController } from "../../../controllers/series-detail/series-detail-controller";
@@ -56,7 +55,7 @@ export class OverlayPagePresenter {
   private readonly config: OverlayPagePresenterConfig;
   private readonly statsDetailController = new StatsDetailController();
   private readonly seriesStatsPresenter = new SeriesDetailStatsViewModelPresenter(this.statsDetailController);
-  private readonly loads = new Map<string, { token: symbol; source: "raw" | "detail" }>();
+  private readonly loads = new Map<string, symbol>();
   private readonly seriesIds = new Set<string>();
   private readonly seriesIdByMatchId = new Map<string, string>();
   private readonly seriesDetailController: SeriesDetailController;
@@ -94,31 +93,6 @@ export class OverlayPagePresenter {
     this.seriesIdByMatchId.clear();
     this.seriesDetailController.reset();
     this.config.store.reset();
-  }
-
-  public preloadMatchStats(matchIds: readonly string[]): void {
-    const matchIdsToLoad: string[] = [];
-    for (const matchId of matchIds) {
-      const existingState = this.config.store.getSnapshot().matchStatsByMatchId.get(matchId);
-      if (
-        existingState?.status === "loaded" ||
-        (existingState?.status === "loading" && this.loads.get(matchId)?.source === "raw")
-      ) {
-        continue;
-      }
-
-      matchIdsToLoad.push(matchId);
-    }
-    if (matchIdsToLoad.length === 0) {
-      return;
-    }
-
-    const analyticsPromise = this.loadMatchAnalyticsAsync(matchIdsToLoad);
-    for (const matchId of matchIdsToLoad) {
-      const token = Symbol();
-      this.loads.set(matchId, { token, source: "raw" });
-      void this.loadMatchStatsAsync(matchId, token, analyticsPromise);
-    }
   }
 
   public preloadTimelineMatchStats(timeline: readonly ViewerTimelineItem[]): void {
@@ -164,16 +138,14 @@ export class OverlayPagePresenter {
   private preloadStandaloneMatchStats(matchIds: readonly string[]): void {
     const pending = [...new Set(matchIds)].filter((matchId) => {
       const state = this.config.store.getSnapshot().matchStatsByMatchId.get(matchId);
-      return (
-        state?.status !== "condensed" && !(state?.status === "loading" && this.loads.get(matchId)?.source === "detail")
-      );
+      return state?.status !== "condensed" && !(state?.status === "loading" && this.loads.has(matchId));
     });
     if (pending.length === 0) {
       return;
     }
     for (const matchId of pending) {
       const token = Symbol();
-      this.loads.set(matchId, { token, source: "detail" });
+      this.loads.set(matchId, token);
       void this.loadStandaloneMatchStatsAsync(matchId, token);
     }
   }
@@ -224,7 +196,6 @@ export class OverlayPagePresenter {
       (item) => item.type === "series" && item.series.matches.some((match) => match.matchId === matchId),
     );
     const seriesId = this.seriesIdByMatchId.get(matchId) ?? (series?.type === "series" ? series.series.id : undefined);
-    const standalone = seriesId == null;
     this.config.store.setSelectedMatchId(matchId);
 
     const existingState = this.config.store.getSnapshot().matchStatsByMatchId.get(matchId);
@@ -232,22 +203,15 @@ export class OverlayPagePresenter {
       this.seriesDetailController.loadAnalytics(seriesId, "scoreProgression", matchId);
       return;
     }
-    if (standalone && existingState?.status === "condensed") {
+    if (existingState?.status === "condensed") {
       this.loadStandaloneAnalytics(matchId, existingState);
       return;
     }
-    if (
-      (!standalone && existingState?.status === "loaded") ||
-      (existingState?.status === "loading" && this.loads.get(matchId)?.source === (standalone ? "detail" : "raw"))
-    ) {
+    if (existingState?.status === "loading" && this.loads.has(matchId)) {
       return;
     }
 
-    if (standalone) {
-      this.preloadStandaloneMatchStats([matchId]);
-    } else {
-      this.preloadMatchStats([matchId]);
-    }
+    this.preloadStandaloneMatchStats([matchId]);
   }
 
   public selectSeries(seriesId: string): void {
@@ -321,76 +285,11 @@ export class OverlayPagePresenter {
     );
   }
 
-  private async loadMatchStatsAsync(
-    matchId: string,
-    token: symbol,
-    analyticsPromise: Promise<OverlayAnalyticsLoadResult> = this.loadMatchAnalyticsAsync([matchId]),
-  ): Promise<void> {
-    this.config.store.setMatchStatsState(matchId, { status: "loading" });
-
-    try {
-      const stats = await this.config.haloClient.getMatchStats(matchId);
-      if (this.shouldAbort() || this.loads.get(matchId)?.token !== token) {
-        return;
-      }
-
-      const xuids = stats.Players.filter((player) => player.PlayerType === 1).map((player) => getPlayerXuid(player));
-
-      const [users, medalMetadata] = await Promise.all([
-        this.config.haloClient.getUsers(xuids).catch(() => []),
-        this.config.medalMetadataResolver.getMedalMetadataForMatch(stats),
-      ]);
-
-      if (this.shouldAbort() || this.loads.get(matchId)?.token !== token) {
-        return;
-      }
-
-      const playerMap = new Map(users.map((user) => [user.xuid, user.gamertag]));
-      for (const xuid of xuids) {
-        if (!playerMap.has(xuid)) {
-          playerMap.set(xuid, xuid);
-        }
-      }
-
-      this.config.store.setMatchStatsState(matchId, {
-        status: "loaded",
-        stats,
-        playerMap,
-        medalMetadata,
-        analytics: null,
-        analyticsStatus: ComponentLoaderStatus.LOADING,
-      });
-
-      const analyticsResult = await analyticsPromise;
-      if (this.shouldAbort() || this.loads.get(matchId)?.token !== token) {
-        return;
-      }
-
-      this.config.store.setMatchStatsState(matchId, {
-        status: "loaded",
-        stats,
-        playerMap,
-        medalMetadata,
-        analytics: analyticsResult.analyticsByMatchId[matchId] ?? null,
-        analyticsStatus: analyticsResult.status,
-      });
-    } catch {
-      if (this.shouldAbort() || this.loads.get(matchId)?.token !== token) {
-        return;
-      }
-
-      this.config.store.setMatchStatsState(matchId, {
-        status: "error",
-        message: "Failed to load match stats",
-      });
-    }
-  }
-
   private async loadStandaloneMatchStatsAsync(matchId: string, token: symbol): Promise<void> {
     this.config.store.setMatchStatsState(matchId, { status: "loading" });
     try {
       const response = await this.config.seriesMatchesService.getMatchDetails([matchId], this.config.trackerId);
-      if (this.shouldAbort() || this.loads.get(matchId)?.token !== token) {
+      if (this.shouldAbort() || this.loads.get(matchId) !== token) {
         return;
       }
       const result = response.results.find((item) => item.matchId === matchId);
@@ -403,7 +302,7 @@ export class OverlayPagePresenter {
         this.loadStandaloneAnalytics(matchId, state);
       }
     } catch {
-      if (this.shouldAbort() || this.loads.get(matchId)?.token !== token) {
+      if (this.shouldAbort() || this.loads.get(matchId) !== token) {
         return;
       }
       this.config.store.setMatchStatsState(matchId, { status: "error", message: "Failed to load match stats" });
@@ -411,7 +310,7 @@ export class OverlayPagePresenter {
   }
 
   private loadStandaloneAnalytics(matchId: string, state: Extract<MatchStatsState, { status: "condensed" }>): void {
-    const token = this.loads.get(matchId)?.token;
+    const token = this.loads.get(matchId);
     if (token == null || state.panel.scoreProgressionStatus !== ComponentLoaderStatus.PENDING) {
       return;
     }
@@ -421,7 +320,7 @@ export class OverlayPagePresenter {
 
   private async loadStandaloneAnalyticsAsync(matchId: string, detail: MatchDetail, token: symbol): Promise<void> {
     const analytics = await this.loadMatchAnalyticsAsync([matchId], this.config.trackerId);
-    if (this.shouldAbort() || this.loads.get(matchId)?.token !== token) {
+    if (this.shouldAbort() || this.loads.get(matchId) !== token) {
       return;
     }
     this.setStandaloneMatchState(matchId, detail, analytics.analyticsByMatchId[matchId] ?? null, analytics.status);
@@ -478,7 +377,7 @@ export class OverlayPagePresenter {
     detail: MatchDetail,
     analytics: SeriesMatchAnalyticsState | undefined,
   ): void {
-    this.loads.set(matchId, { token: Symbol(), source: "detail" });
+    this.loads.set(matchId, Symbol());
     this.setCondensedMatchState(
       matchId,
       detail,
