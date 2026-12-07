@@ -78,6 +78,41 @@ export const matchDetailResultSchema = z
   });
 export type MatchDetailResult = z.infer<typeof matchDetailResultSchema>;
 
+export const coreMatchDetailQuerySchema = z.object({ matchId: matchIdSchema });
+
+// One standalone match; consumers request matches sequentially. Every seriesTeamId
+// is null, not a configured side: only the full series result supplies orientation
+// and totals. Match-local team IDs and player/stat rows remain usable immediately.
+// "pending" means not attempted, not background work or a successful empty result:
+// render name placeholders and do not treat null asset/medal metadata as final.
+// Medal arrays contain source counts (including genuinely empty arrays), but their
+// metadata is pending. Fetch enriched/series detail separately; its errors remain
+// errors, not empty enrichment. Unavailable describes match-fetch failures; an
+// unexpected preparation failure is an HTTP error rather than a resolved detail.
+export const coreMatchDetailSchema = z
+  .discriminatedUnion("status", [
+    z.object({
+      status: z.literal("resolved"),
+      matchId: matchIdSchema,
+      detail: matchDetailSchema,
+      enrichment: z.object({
+        playerNames: z.literal("pending"),
+        medalMetadata: z.literal("pending"),
+        assets: z.literal("pending"),
+      }),
+    }),
+    z.object({
+      status: z.literal("unavailable"),
+      matchId: matchIdSchema,
+      reason: z.enum(["not-found", "forbidden", "fetch-failed"]),
+    }),
+  ])
+  .refine((result) => result.status !== "resolved" || result.matchId === result.detail.matchId, {
+    error: "Resolved match identity does not match requested identity",
+  });
+export const coreMatchDetailContract = defineContract(coreMatchDetailSchema);
+export type CoreMatchDetail = z.infer<typeof coreMatchDetailSchema>;
+
 export const matchDetailQuerySchema = z.object({
   matchIds: z
     .string()

@@ -2,7 +2,7 @@ import { RequestError } from "halo-infinite-api";
 import type { MatchStats } from "halo-infinite-api";
 import { Preconditions } from "@guilty-spark/shared/base/preconditions";
 import { matchDetailBatchSchema } from "@guilty-spark/shared/contracts/stats/detail";
-import type { MatchDetailResult } from "@guilty-spark/shared/contracts/stats/detail";
+import type { CoreMatchDetail, MatchDetailResult } from "@guilty-spark/shared/contracts/stats/detail";
 import type { Player } from "@guilty-spark/shared/contracts/stats/detail-primitives";
 import { getPlayerXuid } from "@guilty-spark/shared/halo/match-stats";
 import type { LogService } from "../log/types";
@@ -51,6 +51,23 @@ async function loadMatches(
     loadedMatches.push(await loadMatch(haloService, matchId, logService));
   }
   return loadedMatches;
+}
+
+export async function prepareCoreMatchDetail(
+  haloService: HaloService,
+  matchId: string,
+  logService: LogService,
+): Promise<CoreMatchDetail> {
+  const match = await loadMatch(haloService, matchId, logService);
+  if ("status" in match) {
+    return match;
+  }
+  return {
+    status: "resolved",
+    matchId,
+    detail: mapMatchDetail(match, { mapName: null, modeName: null, mapThumbnailUrl: null }),
+    enrichment: { playerNames: "pending", medalMetadata: "pending", assets: "pending" },
+  };
 }
 
 async function loadRosterOptions(haloService: HaloService, matches: MatchStats[]): Promise<MatchDetailRosterOptions> {
