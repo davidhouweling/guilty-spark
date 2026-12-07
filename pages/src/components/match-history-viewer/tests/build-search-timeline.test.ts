@@ -72,7 +72,7 @@ describe("buildSearchTimelineData", () => {
 
   it("groups consecutive custom matches sharing a roster signature into a series with a stable, member-set-derived id", () => {
     const entries = [
-      // Listed newest-first (as getMatchHistory returns), to prove the function re-sorts.
+      // Listed newest-first to prove the function re-sorts.
       aFakeMatchHistoryEntryWith({
         matchId: "m-1",
         isMatchmaking: false,

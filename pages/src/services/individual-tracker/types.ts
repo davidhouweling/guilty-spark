@@ -110,11 +110,6 @@ export type MatchHistoryDisplayEntry = Pick<
   | "mapThumbnailUrl"
 > & { readonly matchmakingPlaylist?: string | null | undefined };
 
-export interface TrackerMatchHistoryResponse {
-  readonly matches: readonly TrackerMatchHistoryEntry[];
-  readonly suggestedGroupings: readonly (readonly string[])[];
-}
-
 export interface TrackerSyncSeriesGroup {
   readonly matchIds: readonly string[];
   readonly titleOverride: string | null;
@@ -200,12 +195,6 @@ export interface IndividualTrackerService {
   getTrackerStatus(trackerId: string): Promise<TrackerResponse>;
   searchGamertag(query: string): Promise<TrackerSearchResult | null>;
   getSearchEsra(xuid: string): Promise<SearchEsra>;
-  getMatchHistory(
-    xuid: string,
-    start: number,
-    count: number,
-    category?: "custom" | "all",
-  ): Promise<TrackerMatchHistoryResponse>;
   getCondensedMatchHistory(request: CondensedMatchHistoryRequest): Promise<PreparedMatchHistoryPage>;
   syncMatchesToTracker(request: TrackerSyncMatchesRequest): Promise<void>;
   generateMaps(request: GenerateMapsRequest): Promise<readonly LiveTrackerMap[]>;

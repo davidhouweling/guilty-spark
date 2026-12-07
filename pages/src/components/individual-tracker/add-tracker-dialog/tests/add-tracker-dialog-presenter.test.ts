@@ -112,7 +112,6 @@ describe("AddTrackerDialogPresenter", () => {
           suggestedGroupings: [],
         },
       });
-      const rawHistorySpy = vi.spyOn(service, "getMatchHistory");
       const condensedHistorySpy = vi.spyOn(service, "getCondensedMatchHistory");
       const { store, presenter } = buildPresenter({ service });
 
@@ -134,7 +133,6 @@ describe("AddTrackerDialogPresenter", () => {
         category: "all",
         includeUnavailableDetails: true,
       });
-      expect(rawHistorySpy).not.toHaveBeenCalled();
     });
 
     it("keeps condensed match order, group metadata, and errors while paginating", async () => {

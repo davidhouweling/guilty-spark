@@ -1,4 +1,4 @@
-import type { MapAsset, PlaylistCsrContainer } from "halo-infinite-api";
+import type { PlaylistCsrContainer } from "halo-infinite-api";
 
 export const RANKED_ARENA_PLAYLIST_ID = "edfef3ac-9cbe-4fa2-b949-8f29deafd483";
 
@@ -39,18 +39,4 @@ export function formatDisplayDateTime(value: string): string {
     second: "numeric",
     hour12: true,
   }).format(date);
-}
-
-export function getMapThumbnailUrl(asset: MapAsset): string {
-  const thumbnailFile = asset.Files.FileRelativePaths.find((file) => file.includes("thumbnail"));
-  if (thumbnailFile != null) {
-    return `${asset.Files.Prefix}${thumbnailFile}`;
-  }
-
-  const heroFile = asset.Files.FileRelativePaths.find((file) => file.includes("hero"));
-  if (heroFile != null) {
-    return `${asset.Files.Prefix}${heroFile}`;
-  }
-
-  return "data:,";
 }
