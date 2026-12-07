@@ -4,6 +4,8 @@ import {
   aFakeCondensedMatchHistoryEntryWith,
   aFakeIndividualTrackerServiceWith,
   aFakePreparedMatchHistoryEntryWith,
+  aFakeTrackerSearchResultWith,
+  aFakeTrackerWith,
 } from "../../../../services/individual-tracker/fakes/individual-tracker.fake";
 import { AddTrackerDialogStore } from "../add-tracker-dialog-store";
 import { AddTrackerDialogPresenter } from "../add-tracker-dialog-presenter";
@@ -46,6 +48,27 @@ describe("AddTrackerDialogPresenter", () => {
   });
 
   describe("search", () => {
+    it("ignores a search response after close and reopen", async () => {
+      let resolveSearch!: (result: null) => void;
+      const service = aFakeIndividualTrackerServiceWith();
+      const search = vi.spyOn(service, "searchGamertag").mockImplementation(
+        async () =>
+          new Promise<null>((resolve) => {
+            resolveSearch = resolve;
+          }),
+      );
+      const { store, presenter } = buildPresenter({ service });
+      presenter.setQuery("Chief");
+      presenter.search();
+      presenter.setOpen(false);
+      presenter.setOpen(true);
+      presenter.setQuery("New query");
+      resolveSearch(null);
+      await search.mock.results[0]?.value;
+      expect(store.getSnapshot().query).toBe("New query");
+      expect(store.getSnapshot().searchError).toBeNull();
+    });
+
     it("sets searching flag while searching", async () => {
       let resolveSearch!: (v: null) => void;
       const service = aFakeIndividualTrackerServiceWith({
@@ -193,7 +216,7 @@ describe("AddTrackerDialogPresenter", () => {
     it("ignores stale responses after dispose", async () => {
       let resolveSearch!: (v: null) => void;
       const service = aFakeIndividualTrackerServiceWith({ searchResult: null });
-      vi.spyOn(service, "searchGamertag").mockImplementation(
+      const search = vi.spyOn(service, "searchGamertag").mockImplementation(
         async () =>
           new Promise<null>((resolve) => {
             resolveSearch = resolve;
@@ -206,7 +229,7 @@ describe("AddTrackerDialogPresenter", () => {
       presenter.dispose();
       resolveSearch(null);
 
-      await Promise.resolve();
+      await search.mock.results[0]?.value;
 
       expect(store.getSnapshot().searching).toBe(true);
     });
@@ -281,6 +304,183 @@ describe("AddTrackerDialogPresenter", () => {
   });
 
   describe("startTracker", () => {
+    it("reloads interrupted initial history after a failed start and ignores its stale response", async () => {
+      let resolveHistory!: (value: Awaited<ReturnType<IndividualTrackerService["getCondensedMatchHistory"]>>) => void;
+      const service = aFakeIndividualTrackerServiceWith();
+      const history = vi
+        .spyOn(service, "getCondensedMatchHistory")
+        .mockImplementationOnce(
+          async () =>
+            new Promise((resolve) => {
+              resolveHistory = resolve;
+            }),
+        )
+        .mockResolvedValueOnce({
+          matches: [aFakePreparedMatchHistoryEntryWith({ matchId: "reloaded" })],
+          suggestedGroupings: [],
+        });
+      vi.spyOn(service, "startTracker").mockRejectedValue(new Error("Start failed"));
+      const { store, presenter } = buildPresenter({ service });
+      presenter.setQuery("Chief");
+      presenter.search();
+      await vi.waitFor(() => {
+        expect(history).toHaveBeenCalledOnce();
+      });
+
+      presenter.startTracker();
+      await vi.waitFor(() => {
+        expect(store.getSnapshot().matches[0]?.matchId).toBe("reloaded");
+      });
+      expect(store.getSnapshot().searchError).toBe("Start failed");
+      resolveHistory({ matches: [aFakePreparedMatchHistoryEntryWith({ matchId: "stale" })], suggestedGroupings: [] });
+      await history.mock.results[0]?.value;
+      expect(store.getSnapshot().matches[0]?.matchId).toBe("reloaded");
+      expect(history).toHaveBeenCalledTimes(2);
+    });
+
+    it("reports both errors when reloading interrupted history also fails", async () => {
+      let resolveHistory!: (value: Awaited<ReturnType<IndividualTrackerService["getCondensedMatchHistory"]>>) => void;
+      const service = aFakeIndividualTrackerServiceWith();
+      const history = vi
+        .spyOn(service, "getCondensedMatchHistory")
+        .mockImplementationOnce(
+          async () =>
+            new Promise((resolve) => {
+              resolveHistory = resolve;
+            }),
+        )
+        .mockRejectedValueOnce(new Error("History failed"));
+      vi.spyOn(service, "startTracker").mockRejectedValue(new Error("Start failed"));
+      const { store, presenter } = buildPresenter({ service });
+      presenter.setQuery("Chief");
+      presenter.search();
+      await vi.waitFor(() => {
+        expect(history).toHaveBeenCalledOnce();
+      });
+
+      presenter.startTracker();
+      await vi.waitFor(() => {
+        expect(store.getSnapshot().searchError).toBe("Start failed History failed");
+      });
+      expect(store.getSnapshot().loadingMatches).toBe(false);
+      resolveHistory({ matches: [], suggestedGroupings: [] });
+      await history.mock.results[0]?.value;
+    });
+
+    it("allows starting while history is loading and clears the stale loading state", () => {
+      const service = aFakeIndividualTrackerServiceWith();
+      const start = vi.spyOn(service, "startTracker");
+      const { store, presenter } = buildPresenter({ service });
+      store.batchUpdate({ result: aFakeTrackerSearchResultWith(), loadingMatches: true });
+      expect(AddTrackerDialogPresenter.present(store.getSnapshot()).canStart).toBe(true);
+      presenter.startTracker();
+      expect(start).toHaveBeenCalledOnce();
+      expect(store.getSnapshot().loadingMatches).toBe(false);
+    });
+
+    it("ignores an older history response after a failed start", async () => {
+      let resolveHistory!: (value: Awaited<ReturnType<IndividualTrackerService["getCondensedMatchHistory"]>>) => void;
+      const service = aFakeIndividualTrackerServiceWith();
+      vi.spyOn(service, "getCondensedMatchHistory").mockImplementation(
+        async () =>
+          new Promise((resolve) => {
+            resolveHistory = resolve;
+          }),
+      );
+      vi.spyOn(service, "startTracker").mockRejectedValue(new Error("Start failed"));
+      const { store, presenter } = buildPresenter({ service });
+      store.batchUpdate({ result: aFakeTrackerSearchResultWith() });
+      const loading = presenter.loadMore();
+      presenter.startTracker();
+      resolveHistory({ matches: [aFakePreparedMatchHistoryEntryWith()], suggestedGroupings: [] });
+      await loading;
+      await vi.waitFor(() => {
+        expect(store.getSnapshot().searchError).toBe("Start failed");
+      });
+      expect(store.getSnapshot().matches).toEqual([]);
+      expect(store.getSnapshot().loadingMatches).toBe(false);
+    });
+
+    it("locks choices and starts once without sending selection", async () => {
+      let resolveStart!: (value: Awaited<ReturnType<IndividualTrackerService["startTracker"]>>) => void;
+      const service = aFakeIndividualTrackerServiceWith();
+      const start = vi.spyOn(service, "startTracker").mockImplementation(
+        async () =>
+          new Promise((resolve) => {
+            resolveStart = resolve;
+          }),
+      );
+      const sync = vi.spyOn(service, "syncMatchesToTracker");
+      const onTrackerStarted = vi.fn<() => void>();
+      const { store, presenter } = buildPresenter({ service, onTrackerStarted });
+      store.batchUpdate({
+        result: aFakeTrackerSearchResultWith(),
+        selectedMatchIds: ["m1"],
+        seriesGroups: [{ matchIds: ["m1", "m2"], titleOverride: "Finals", subtitleOverride: null }],
+      });
+
+      presenter.startTracker();
+      presenter.startTracker();
+      presenter.toggleMatch("m1");
+      presenter.setSeriesGroupTitle(0, "Changed");
+      presenter.setQuery("Changed");
+      expect(start).toHaveBeenCalledExactlyOnceWith({ gamertag: "Fake Spartan", xuid: "2533274800000001" });
+      expect(store.getSnapshot().selectedMatchIds).toEqual(["m1"]);
+      expect(store.getSnapshot().seriesGroups[0]?.titleOverride).toBe("Finals");
+      expect(store.getSnapshot().query).toBe("");
+      resolveStart({ tracker: aFakeTrackerWith() });
+      await vi.waitFor(() => {
+        expect(onTrackerStarted).toHaveBeenCalledOnce();
+      });
+      expect(sync).not.toHaveBeenCalled();
+    });
+
+    it("defers completion while externally closed and finishes only once after reopening", async () => {
+      let resolveStart!: (value: Awaited<ReturnType<IndividualTrackerService["startTracker"]>>) => void;
+      const service = aFakeIndividualTrackerServiceWith();
+      const start = vi.spyOn(service, "startTracker").mockImplementation(
+        async () =>
+          new Promise((resolve) => {
+            resolveStart = resolve;
+          }),
+      );
+      const onTrackerStarted = vi.fn<() => void>();
+      const { store, presenter } = buildPresenter({ service, onTrackerStarted });
+      store.batchUpdate({ result: aFakeTrackerSearchResultWith() });
+      presenter.startTracker();
+      presenter.setOpen(false);
+      resolveStart({ tracker: aFakeTrackerWith() });
+      await vi.waitFor(() => {
+        expect(store.getSnapshot().completion).toBe("pending");
+      });
+      expect(onTrackerStarted).not.toHaveBeenCalled();
+      presenter.setOpen(true);
+      presenter.startTracker();
+      presenter.startTracker();
+      expect(start).toHaveBeenCalledOnce();
+      expect(onTrackerStarted).toHaveBeenCalledOnce();
+    });
+
+    it("ignores a start response after disposal", async () => {
+      let resolveStart!: (value: Awaited<ReturnType<IndividualTrackerService["startTracker"]>>) => void;
+      const service = aFakeIndividualTrackerServiceWith();
+      const start = vi.spyOn(service, "startTracker").mockImplementation(
+        async () =>
+          new Promise((resolve) => {
+            resolveStart = resolve;
+          }),
+      );
+      const onTrackerStarted = vi.fn<() => void>();
+      const { store, presenter } = buildPresenter({ service, onTrackerStarted });
+      store.batchUpdate({ result: aFakeTrackerSearchResultWith() });
+      presenter.startTracker();
+      presenter.dispose();
+      resolveStart({ tracker: aFakeTrackerWith() });
+      await start.mock.results[0]?.value;
+      expect(onTrackerStarted).not.toHaveBeenCalled();
+      expect(store.getSnapshot().busy).toBe(true);
+    });
+
     it("calls onTrackerStarted after a successful start", async () => {
       const onTrackerStarted = vi.fn<() => void>();
       const service = aFakeIndividualTrackerServiceWith();
@@ -418,6 +618,7 @@ describe("AddTrackerDialogPresenter", () => {
         seriesGroups: [],
         hideShortGames: true,
         busy: false,
+        completion: null,
       };
 
       const model = AddTrackerDialogPresenter.present(snapshot);
@@ -446,6 +647,7 @@ describe("AddTrackerDialogPresenter", () => {
         seriesGroups: [],
         hideShortGames: true,
         busy: false,
+        completion: null,
       };
 
       const model = AddTrackerDialogPresenter.present(snapshot);

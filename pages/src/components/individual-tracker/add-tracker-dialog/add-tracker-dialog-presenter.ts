@@ -31,12 +31,16 @@ export interface AddTrackerDialogViewModel {
   readonly seriesGroups: readonly IndividualTrackerSeriesGroup[];
   readonly hideShortGames: boolean;
   readonly busy: boolean;
+  readonly completion: AddTrackerDialogSnapshot["completion"];
   readonly canStart: boolean;
 }
 
 export class AddTrackerDialogPresenter {
   private readonly config: Config;
   private isDisposed = false;
+  private isOpen = true;
+  private generation = 0;
+  private initialMatchesGeneration: number | null = null;
 
   public constructor(config: Config) {
     this.config = config;
@@ -66,7 +70,9 @@ export class AddTrackerDialogPresenter {
       seriesGroups: snapshot.seriesGroups,
       hideShortGames: snapshot.hideShortGames,
       busy: snapshot.busy,
-      canStart: snapshot.result != null && !snapshot.busy,
+      completion: snapshot.completion,
+      canStart:
+        snapshot.completion === "pending" || (snapshot.completion == null && snapshot.result != null && !snapshot.busy),
     };
   }
 
@@ -74,10 +80,25 @@ export class AddTrackerDialogPresenter {
     this.isDisposed = true;
   }
 
-  public reset(): void {
+  public setOpen(isOpen: boolean): void {
     if (this.isDisposed) {
       return;
     }
+    this.isOpen = isOpen;
+    const snapshot = this.config.store.getSnapshot();
+    if (!isOpen && snapshot.completion === "notified") {
+      this.config.store.batchUpdate({ completion: null });
+    }
+    if (!isOpen && !snapshot.busy && snapshot.completion !== "pending") {
+      this.reset();
+    }
+  }
+
+  public reset(): void {
+    if (this.isLocked()) {
+      return;
+    }
+    this.generation++;
     this.config.store.batchUpdate({
       query: "",
       searching: false,
@@ -91,18 +112,19 @@ export class AddTrackerDialogPresenter {
       seriesGroups: [],
       hideShortGames: true,
       busy: false,
+      completion: null,
     });
   }
 
   public setQuery(query: string): void {
-    if (this.isDisposed) {
+    if (this.isLocked()) {
       return;
     }
     this.config.store.setQuery(query);
   }
 
   public search(): void {
-    if (this.isDisposed) {
+    if (this.isLocked()) {
       return;
     }
     const snapshot = this.config.store.getSnapshot();
@@ -115,7 +137,7 @@ export class AddTrackerDialogPresenter {
   }
 
   public async loadMore(): Promise<void> {
-    if (this.isDisposed) {
+    if (this.isLocked()) {
       return Promise.resolve();
     }
     const snapshot = this.config.store.getSnapshot();
@@ -127,7 +149,7 @@ export class AddTrackerDialogPresenter {
   }
 
   public toggleMatch(matchId: string): void {
-    if (this.isDisposed) {
+    if (this.isLocked()) {
       return;
     }
     const { selectedMatchIds } = this.config.store.getSnapshot();
@@ -138,7 +160,7 @@ export class AddTrackerDialogPresenter {
   }
 
   public breakGroup(matchId: string): void {
-    if (this.isDisposed) {
+    if (this.isLocked()) {
       return;
     }
     const { activeGroupings, matches } = this.config.store.getSnapshot();
@@ -147,7 +169,7 @@ export class AddTrackerDialogPresenter {
   }
 
   public addToGroup(matchId: string, direction: "above" | "below"): void {
-    if (this.isDisposed) {
+    if (this.isLocked()) {
       return;
     }
     const { activeGroupings, matches } = this.config.store.getSnapshot();
@@ -156,14 +178,14 @@ export class AddTrackerDialogPresenter {
   }
 
   public setHideShortGames(hideShortGames: boolean): void {
-    if (this.isDisposed) {
+    if (this.isLocked()) {
       return;
     }
     this.config.store.setHideShortGames(hideShortGames);
   }
 
   public setSeriesGroupTitle(groupIndex: number, value: string | null): void {
-    if (this.isDisposed) {
+    if (this.isLocked()) {
       return;
     }
     const { seriesGroups } = this.config.store.getSnapshot();
@@ -174,7 +196,7 @@ export class AddTrackerDialogPresenter {
   }
 
   public setSeriesGroupSubtitle(groupIndex: number, value: string | null): void {
-    if (this.isDisposed) {
+    if (this.isLocked()) {
       return;
     }
     const { seriesGroups } = this.config.store.getSnapshot();
@@ -189,11 +211,22 @@ export class AddTrackerDialogPresenter {
       return;
     }
     const snapshot = this.config.store.getSnapshot();
-    if (snapshot.result == null || snapshot.busy) {
+    if (snapshot.completion === "pending") {
+      this.finish();
       return;
     }
-    this.config.store.setBusy(true);
-    this.runStartTracker(snapshot.result.gamertag, snapshot.result.xuid);
+    if (snapshot.result == null || snapshot.busy || snapshot.completion != null) {
+      return;
+    }
+    const resumeInitialMatches = this.initialMatchesGeneration === this.generation;
+    this.generation++;
+    this.config.store.batchUpdate({ busy: true, searchError: null, searching: false, loadingMatches: false });
+    this.runStartTracker(snapshot.result.gamertag, snapshot.result.xuid, resumeInitialMatches);
+  }
+
+  private isLocked(): boolean {
+    const snapshot = this.config.store.getSnapshot();
+    return this.isDisposed || snapshot.busy || snapshot.completion != null;
   }
 
   private applyGroupingsUpdate(nextGroupings: readonly (readonly string[])[]): void {
@@ -210,9 +243,10 @@ export class AddTrackerDialogPresenter {
   }
 
   private async doSearch(gamertag: string): Promise<void> {
+    const { generation } = this;
     try {
       const found = await this.config.individualTrackerService.searchGamertag(gamertag);
-      if (this.isDisposed) {
+      if (this.isDisposed || generation !== this.generation) {
         return;
       }
       if (found == null) {
@@ -228,7 +262,7 @@ export class AddTrackerDialogPresenter {
       this.config.store.batchUpdate({ searching: false, result: found, loadingMatches: true });
       this.runLoadInitialMatches(found.xuid);
     } catch (err: unknown) {
-      if (this.isDisposed) {
+      if (this.isDisposed || generation !== this.generation) {
         return;
       }
       this.config.store.batchUpdate({
@@ -240,10 +274,12 @@ export class AddTrackerDialogPresenter {
   }
 
   private runLoadInitialMatches(xuid: string): void {
+    this.initialMatchesGeneration = this.generation;
     void this.doLoadInitialMatches(xuid);
   }
 
   private async doLoadInitialMatches(xuid: string): Promise<void> {
+    const { generation } = this;
     try {
       const firstResponse = await this.config.individualTrackerService.getCondensedMatchHistory({
         xuid,
@@ -252,9 +288,10 @@ export class AddTrackerDialogPresenter {
         category: "all",
         includeUnavailableDetails: true,
       });
-      if (this.isDisposed) {
+      if (this.isDisposed || generation !== this.generation) {
         return;
       }
+      this.initialMatchesGeneration = null;
       const nextSeriesGroups = alignSeriesGroupsToGroupings(firstResponse.suggestedGroupings, []);
       this.config.store.batchUpdate({
         matches: firstResponse.matches,
@@ -265,17 +302,21 @@ export class AddTrackerDialogPresenter {
         loadingMatches: false,
       });
     } catch (err: unknown) {
-      if (this.isDisposed) {
+      if (this.isDisposed || generation !== this.generation) {
         return;
       }
+      this.initialMatchesGeneration = null;
+      const { searchError } = this.config.store.getSnapshot();
+      const historyError = err instanceof Error ? err.message : "Failed to load match history.";
       this.config.store.batchUpdate({
         loadingMatches: false,
-        searchError: err instanceof Error ? err.message : "Failed to load match history.",
+        searchError: searchError == null ? historyError : `${searchError} ${historyError}`,
       });
     }
   }
 
   private async doLoadMore(xuid: string, offset: number): Promise<void> {
+    const { generation } = this;
     try {
       const nextResponse = await this.config.individualTrackerService.getCondensedMatchHistory({
         xuid,
@@ -284,7 +325,7 @@ export class AddTrackerDialogPresenter {
         category: "all",
         includeUnavailableDetails: true,
       });
-      if (this.isDisposed) {
+      if (this.isDisposed || generation !== this.generation) {
         return;
       }
       const currentMatches = this.config.store.getSnapshot().matches;
@@ -294,25 +335,23 @@ export class AddTrackerDialogPresenter {
         loadingMatches: false,
       });
     } catch {
-      if (this.isDisposed) {
+      if (this.isDisposed || generation !== this.generation) {
         return;
       }
       this.config.store.setLoadingMatches(false);
     }
   }
 
-  private runStartTracker(gamertag: string, xuid: string): void {
-    void this.doStartTracker(gamertag, xuid);
+  private runStartTracker(gamertag: string, xuid: string, resumeInitialMatches: boolean): void {
+    void this.doStartTracker(gamertag, xuid, resumeInitialMatches);
   }
 
-  private async doStartTracker(gamertag: string, xuid: string): Promise<void> {
+  private async doStartTracker(gamertag: string, xuid: string, resumeInitialMatches: boolean): Promise<void> {
     try {
       await this.config.individualTrackerService.startTracker({ gamertag, xuid });
       if (this.isDisposed) {
         return;
       }
-      this.config.store.setBusy(false);
-      this.config.onTrackerStarted();
     } catch (err: unknown) {
       if (this.isDisposed) {
         return;
@@ -320,7 +359,23 @@ export class AddTrackerDialogPresenter {
       this.config.store.batchUpdate({
         busy: false,
         searchError: err instanceof Error ? err.message : "Failed to start tracker.",
+        loadingMatches: resumeInitialMatches,
       });
+      if (resumeInitialMatches) {
+        this.runLoadInitialMatches(xuid);
+      }
+      return;
+    }
+    this.finish();
+  }
+
+  private finish(): void {
+    if (this.config.store.getSnapshot().completion === "notified") {
+      return;
+    }
+    this.config.store.batchUpdate({ busy: false, completion: this.isOpen ? "notified" : "pending" });
+    if (this.isOpen) {
+      this.config.onTrackerStarted();
     }
   }
 }

@@ -1,5 +1,5 @@
 import type React from "react";
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type { IndividualTrackerService } from "../../../services/individual-tracker/types";
 import { AddTrackerDialogPresenter } from "./add-tracker-dialog-presenter";
 import { AddTrackerDialogStore } from "./add-tracker-dialog-store";
@@ -42,10 +42,8 @@ function AddTrackerDialogSectionInternal({
     [store, individualTrackerService],
   );
 
-  useEffect(() => {
-    if (!isOpen) {
-      presenter.reset();
-    }
+  useLayoutEffect(() => {
+    presenter.setOpen(isOpen);
   }, [presenter, isOpen]);
 
   useEffect(() => {
@@ -70,6 +68,7 @@ function AddTrackerDialogSectionInternal({
     <AddTrackerDialog
       open={isOpen}
       busy={model.busy}
+      completion={model.completion}
       query={model.query}
       searching={model.searching}
       searchError={model.searchError}
@@ -83,7 +82,11 @@ function AddTrackerDialogSectionInternal({
       seriesGroups={model.seriesGroups}
       hideShortGames={model.hideShortGames}
       canStart={model.canStart}
-      onClose={onClose}
+      onClose={(): void => {
+        if (!store.getSnapshot().busy) {
+          onClose();
+        }
+      }}
       onQueryChange={(value): void => {
         presenter.setQuery(value);
       }}
