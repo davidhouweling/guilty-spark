@@ -1,6 +1,8 @@
 import type { AutoRouterType } from "itty-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockInstance } from "vitest";
+import { mock } from "vitest-mock-extended";
+import { startTrackerContract } from "@guilty-spark/shared/contracts/individual-tracker/tracker";
 import { Preconditions } from "@guilty-spark/shared/base/preconditions";
 import type {
   DeleteTrackerResponse,
@@ -235,6 +237,81 @@ describe("/api/individual-tracker manage routes", () => {
     expect(body.tracker.gamertag).toBe("ResolvedTag");
     expect(body.tracker.status).toBe("active");
     expect(startSpy).toHaveBeenCalledWith("http://do/start", expect.objectContaining({ method: "POST" }));
+    expect(Object.keys(body)).toEqual(["tracker"]);
+    const rawStartBody = startSpy.mock.calls[0]?.[1]?.body;
+    if (typeof rawStartBody !== "string") {
+      throw new Error("Expected start body to be a JSON string");
+    }
+    expect(JSON.parse(rawStartBody)).not.toHaveProperty("selection");
+  });
+
+  it.each([{ success: true }, { success: false, error: "Failed to hydrate matches: m1" }])(
+    "returns the created tracker and joined import result: $success",
+    async (importResult) => {
+      const waitUntilSpy = vi.fn<ExecutionContext["waitUntil"]>();
+      const ctx = mock<ExecutionContext>({ waitUntil: waitUntilSpy });
+      const doStub = aFakeIndividualTrackerDOWith();
+      const fetchSpy = vi.spyOn(doStub, "fetch").mockResolvedValue(
+        Response.json({
+          success: true,
+          state: aFakeIndividualTrackerStateWith({ trackerId: "new-tracker" }),
+          importResult,
+        }),
+      );
+      const localEnv = aFakeEnvWith({ INDIVIDUAL_TRACKER_DO: aFakeDurableObjectNamespaceWith(doStub) });
+      const services = installFakeServicesWith({ env: localEnv });
+      vi.spyOn(services.authService, "validateSession").mockResolvedValue(aFakeAuthSessionWith());
+      const createSpy = vi
+        .spyOn(services.individualTrackerService, "createTracker")
+        .mockResolvedValue(aFakeIndividualTrackersRow({ TrackerId: "new-tracker" }));
+      const deleteSpy = vi.spyOn(services.individualTrackerService, "deleteTracker");
+      individualTrackerRoutesRegisterHandler(router, () => services);
+      const selection = {
+        matchIds: ["m1", "m2"],
+        seriesGroups: [{ matchIds: ["m1", "m2"], titleOverride: "Finals", subtitleOverride: null }],
+      };
+      const response = (await router.fetch(
+        postRequest("/api/individual-tracker/manage/start", { gamertag: "Foo", xuid: "xuid-foo", selection }),
+        localEnv,
+        ctx,
+      )) as Response;
+      expect(response.status).toBe(200);
+      const result = await startTrackerContract.fromResponse(response);
+      expect(result.tracker.trackerId).toBe("new-tracker");
+      expect(result.importResult).toEqual(importResult);
+      expect(fetchSpy).toHaveBeenCalledOnce();
+      const rawStartBody = fetchSpy.mock.calls[0]?.[1]?.body;
+      if (typeof rawStartBody !== "string") {
+        throw new Error("Expected start body to be a JSON string");
+      }
+      expect(JSON.parse(rawStartBody)).toMatchObject({ selection });
+      expect(deleteSpy).not.toHaveBeenCalled();
+      expect(waitUntilSpy).toHaveBeenCalledOnce();
+      expect(waitUntilSpy.mock.invocationCallOrder[0]).toBeLessThan(
+        Preconditions.checkExists(createSpy.mock.invocationCallOrder[0]),
+      );
+      await expect(waitUntilSpy.mock.calls[0]?.[0]).resolves.toBeInstanceOf(Response);
+    },
+  );
+
+  it("rejects invalid selection before creating a tracker", async () => {
+    const services = installFakeServicesWith({ env });
+    vi.spyOn(services.authService, "validateSession").mockResolvedValue(aFakeAuthSessionWith());
+    const createSpy = vi.spyOn(services.individualTrackerService, "createTracker");
+    individualTrackerRoutesRegisterHandler(router, () => services);
+    const response = (await router.fetch(
+      postRequest("/api/individual-tracker/manage/start", {
+        gamertag: "Foo",
+        xuid: "xuid-foo",
+        selection: {
+          matchIds: ["m1"],
+          seriesGroups: [{ matchIds: ["m1"], titleOverride: null, subtitleOverride: null }],
+        },
+      }),
+      env,
+    )) as Response;
+    expect(response.status).toBe(400);
+    expect(createSpy).not.toHaveBeenCalled();
   });
 
   it("attaches a series seed to the DO start request when the player is in an active series", async () => {

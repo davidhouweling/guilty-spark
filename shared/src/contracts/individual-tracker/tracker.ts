@@ -32,13 +32,6 @@ export const trackerSchema = z.object({
 });
 export type Tracker = z.infer<typeof trackerSchema>;
 
-export const startTrackerRequestSchema = z.object({
-  gamertag: z.string().min(1),
-  xuid: z.string().min(1),
-  searchStartTime: z.iso.datetime().optional(),
-});
-export type StartTrackerRequest = z.infer<typeof startTrackerRequestSchema>;
-
 export const selectActiveTrackerRequestSchema = z.object({
   trackerId: z.string().min(1),
 });
@@ -73,6 +66,35 @@ export const selectMatchesRequestSchema = z.object({
   seriesGroups: z.array(selectMatchesSeriesGroupSchema).default([]),
 });
 export type SelectMatchesRequest = z.infer<typeof selectMatchesRequestSchema>;
+
+export const trackerImportResultSchema = z.discriminatedUnion("success", [
+  z.object({ success: z.literal(true) }),
+  z.object({ success: z.literal(false), error: z.string() }),
+]);
+export type TrackerImportResult = z.infer<typeof trackerImportResultSchema>;
+
+export const startTrackerRequestSchema = z.object({
+  gamertag: z.string().min(1),
+  xuid: z.string().min(1),
+  searchStartTime: z.iso.datetime().optional(),
+  selection: selectMatchesRequestSchema.optional(),
+});
+export type StartTrackerRequest = z.infer<typeof startTrackerRequestSchema>;
+
+// Start and optional import run on the backend. A connected caller receives HTTP 200
+// once started, including importResult when selection was supplied. On import failure,
+// retain tracker.trackerId and retry PUT /api/individual-tracker/manage/:trackerId/matches
+// with the same selection, never start again. Omitted selection skips import entirely.
+// Worker waitUntil covers up to 30s after response/disconnect; once the DO receives
+// start, its waitUntil prevents eviction for up to 15min after disconnect or until
+// settlement. Neither boundary guarantees completion or recovery after runtime failure.
+// If disconnected before receiving the result, inspect existing trackers, not restart.
+// https://developers.cloudflare.com/workers/runtime-apis/context/#waituntil
+// https://developers.cloudflare.com/durable-objects/api/state/#waituntil
+export const startTrackerContract = defineContract(
+  trackerContract.schema.extend({ importResult: trackerImportResultSchema.optional() }),
+);
+export type StartTrackerResponse = z.infer<typeof startTrackerContract.schema>;
 
 export const selectMatchesContract = defineContract(z.object({ success: z.literal(true) }));
 export type SelectMatchesResponse = z.infer<typeof selectMatchesContract.schema>;

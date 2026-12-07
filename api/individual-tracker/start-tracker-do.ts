@@ -2,6 +2,7 @@ import { individualTrackerStartContract } from "@guilty-spark/shared/contracts/d
 import type {
   IndividualTrackerDoState,
   IndividualTrackerStartRequest,
+  IndividualTrackerStartResponse,
 } from "@guilty-spark/shared/contracts/durable-objects/individual-tracker/lifecycle";
 
 export function trackerDoStub(env: Env, userId: string, trackerId: string): DurableObjectStub {
@@ -15,10 +16,10 @@ export function assertDoOk(response: Response): void {
   }
 }
 
-export async function startTrackerDo(
+export async function startTrackerDoWithImport(
   env: Env,
   startRequest: IndividualTrackerStartRequest,
-): Promise<IndividualTrackerDoState> {
+): Promise<IndividualTrackerStartResponse> {
   const stub = trackerDoStub(env, startRequest.userId, startRequest.trackerId);
   const response = await stub.fetch("http://do/start", {
     method: "POST",
@@ -26,6 +27,12 @@ export async function startTrackerDo(
     body: JSON.stringify(startRequest),
   });
   assertDoOk(response);
-  const result = await individualTrackerStartContract.fromResponse(response);
-  return result.state;
+  return await individualTrackerStartContract.fromResponse(response);
+}
+
+export async function startTrackerDo(
+  env: Env,
+  startRequest: IndividualTrackerStartRequest,
+): Promise<IndividualTrackerDoState> {
+  return (await startTrackerDoWithImport(env, startRequest)).state;
 }
