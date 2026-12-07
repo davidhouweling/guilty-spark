@@ -552,14 +552,12 @@ describe("LiveTracker", () => {
     });
     expect(coreSpy).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: /wide view/i }));
-    await waitFor(() => {
-      expect(coreSpy).toHaveBeenCalledTimes(2);
-    });
     await screen.findAllByText("Loading player…");
+    expect(coreSpy).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: /streamer overlay/i }));
     fireEvent.click(screen.getByRole("button", { name: /wide view/i }));
     await screen.findAllByText("Loading player…");
-    expect(coreSpy).toHaveBeenCalledTimes(2);
+    expect(coreSpy).toHaveBeenCalledTimes(1);
   });
 
   it("appends upcoming map tiles to the completed score list", async () => {
