@@ -34,6 +34,17 @@ describe("installSeriesMatchesService", () => {
       matchId: "match-1",
       detail: { matchId: "match-1" },
     });
+    const core = await service.getMatchCore(" match-1 ");
+    expect(core).toMatchObject({
+      status: "resolved",
+      matchId: "match-1",
+      enrichment: { playerNames: "pending", medalMetadata: "pending", assets: "pending" },
+      detail: {
+        matchId: "match-1",
+        map: { name: null, thumbnailUrl: null },
+        teams: [{ seriesTeamId: null }, { seriesTeamId: null }],
+      },
+    });
     const matchIds = Array.from({ length: 31 }, (_, index) => `match-${index.toString()}`);
     const series = await service.getSeriesDetail("series", matchIds);
     expect(series.seriesId).toBe("series");

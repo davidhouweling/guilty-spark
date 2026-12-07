@@ -311,6 +311,8 @@ export function createOverlaySetupPage(config: CreateOverlaySetupPageConfig): ()
           anchorMatchId,
         ): ReturnType<SeriesMatchesService["getSeriesMatches"]> =>
           config.seriesMatchesService.getSeriesMatches(matchIds, undefined, anchorMatchId),
+        getMatchCore: async (matchId): ReturnType<SeriesMatchesService["getMatchCore"]> =>
+          config.seriesMatchesService.getMatchCore(matchId),
         getMatchDetails: async (matchIds): ReturnType<SeriesMatchesService["getMatchDetails"]> =>
           config.seriesMatchesService.getMatchDetails(matchIds),
         getSeriesDetail: async (

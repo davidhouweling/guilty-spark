@@ -1,6 +1,8 @@
 import { seriesMatchesContract } from "@guilty-spark/shared/contracts/stats/series-matches";
 import {
   MATCH_DETAIL_BATCH_LIMIT,
+  coreMatchDetailContract,
+  coreMatchDetailQuerySchema,
   matchDetailContract,
   matchDetailQuerySchema,
   seriesDetailContract,
@@ -41,6 +43,21 @@ export class RealSeriesMatchesService implements SeriesMatchesService {
       credentials: "include",
     });
     return seriesMatchesContract.fromResponse(response);
+  }
+
+  async getMatchCore(matchId: string, trackerId?: string): ReturnType<SeriesMatchesService["getMatchCore"]> {
+    const query = coreMatchDetailQuerySchema.parse({ matchId });
+    const url = createApiUrl(this.apiHost, "/api/stats/match-core");
+    url.searchParams.set("matchId", query.matchId);
+    const normalizedTrackerId = normalizeTrackerId(trackerId);
+    if (normalizedTrackerId != null) {
+      url.searchParams.set("trackerId", normalizedTrackerId);
+    }
+    const response = await fetch(url.toString(), { credentials: "include" });
+    if (!response.ok) {
+      throw new Error(`Core match request failed with status ${response.status.toString()}`);
+    }
+    return coreMatchDetailContract.fromResponse(response);
   }
 
   async getMatchDetails(
