@@ -304,6 +304,66 @@ describe("AddTrackerDialogPresenter", () => {
   });
 
   describe("startTracker", () => {
+    it("blocks another start after an unconfirmed failure until the dialog closes", async () => {
+      const service = aFakeIndividualTrackerServiceWith();
+      const start = vi.spyOn(service, "startTracker").mockRejectedValue(new Error("Connection lost"));
+      const onStartUnconfirmedClosed = vi.fn<() => void>();
+      const store = new AddTrackerDialogStore();
+      const presenter = new AddTrackerDialogPresenter({
+        store,
+        individualTrackerService: service,
+        onTrackerStarted: vi.fn(),
+        onStartUnconfirmedClosed,
+      });
+      store.batchUpdate({ result: aFakeTrackerSearchResultWith() });
+
+      presenter.startTracker();
+      await vi.waitFor(() => {
+        expect(store.getSnapshot().startOutcomeUnknown).toBe(true);
+      });
+      expect(AddTrackerDialogPresenter.present(store.getSnapshot()).canStart).toBe(false);
+      expect(AddTrackerDialogPresenter.present(store.getSnapshot()).searchError).toContain("inspect existing trackers");
+      presenter.startTracker();
+      presenter.reset();
+      expect(start).toHaveBeenCalledOnce();
+      expect(store.getSnapshot().startOutcomeUnknown).toBe(true);
+
+      presenter.setOpen(false);
+      expect(onStartUnconfirmedClosed).toHaveBeenCalledOnce();
+      presenter.setOpen(true);
+      expect(store.getSnapshot().startOutcomeUnknown).toBe(false);
+      store.batchUpdate({ result: aFakeTrackerSearchResultWith() });
+      expect(AddTrackerDialogPresenter.present(store.getSnapshot()).canStart).toBe(true);
+    });
+
+    it("refreshes and clears an unconfirmed start if the dialog was externally closed while starting", async () => {
+      let rejectStart!: (reason: Error) => void;
+      const service = aFakeIndividualTrackerServiceWith();
+      vi.spyOn(service, "startTracker").mockImplementation(
+        async () =>
+          new Promise((_, reject) => {
+            rejectStart = reject;
+          }),
+      );
+      const onStartUnconfirmedClosed = vi.fn<() => void>();
+      const store = new AddTrackerDialogStore();
+      const presenter = new AddTrackerDialogPresenter({
+        store,
+        individualTrackerService: service,
+        onTrackerStarted: vi.fn(),
+        onStartUnconfirmedClosed,
+      });
+      store.batchUpdate({ result: aFakeTrackerSearchResultWith() });
+      presenter.startTracker();
+      presenter.setOpen(false);
+      rejectStart(new Error("Connection lost"));
+      await vi.waitFor(() => {
+        expect(onStartUnconfirmedClosed).toHaveBeenCalledOnce();
+      });
+      expect(store.getSnapshot().startOutcomeUnknown).toBe(false);
+      expect(store.getSnapshot().result).toBeNull();
+    });
+
     it("reloads interrupted initial history after a failed start and ignores its stale response", async () => {
       let resolveHistory!: (value: Awaited<ReturnType<IndividualTrackerService["getCondensedMatchHistory"]>>) => void;
       const service = aFakeIndividualTrackerServiceWith();
@@ -618,6 +678,7 @@ describe("AddTrackerDialogPresenter", () => {
         seriesGroups: [],
         hideShortGames: true,
         busy: false,
+        startOutcomeUnknown: false,
         completion: null,
       };
 
@@ -647,6 +708,7 @@ describe("AddTrackerDialogPresenter", () => {
         seriesGroups: [],
         hideShortGames: true,
         busy: false,
+        startOutcomeUnknown: false,
         completion: null,
       };
 
