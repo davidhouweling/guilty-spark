@@ -180,6 +180,49 @@ it("retries after a parent rejects closing the import failure", async () => {
   });
 });
 
+it("refreshes once when import fails after the parent closes the busy dialog", async () => {
+  let resolveStart!: (value: Awaited<ReturnType<IndividualTrackerService["startTracker"]>>) => void;
+  const service = aFakeIndividualTrackerServiceWith({
+    condensedMatchHistory: {
+      matches: [aFakeCondensedMatchHistoryEntryWith({ matchId: "m1" })],
+      suggestedGroupings: [],
+    },
+  });
+  vi.spyOn(service, "startTracker").mockImplementation(
+    async () =>
+      new Promise((resolve) => {
+        resolveStart = resolve;
+      }),
+  );
+  const onImportPendingClosed = vi.fn<() => void>();
+  const Section = createAddTrackerDialogSection({ individualTrackerService: service });
+  const props = { onClose: vi.fn<() => void>(), onTrackerStarted: vi.fn<() => void>(), onImportPendingClosed };
+  const { container, rerender } = render(<Section {...props} isOpen={true} />);
+  fireEvent.change(screen.getByLabelText("Gamertag"), { target: { value: "Chief" } });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  await screen.findByText("Slayer: Live Fire");
+  const match = container.querySelector<HTMLInputElement>("#match-m1");
+  if (match == null) {
+    throw new Error("Missing match selection");
+  }
+  fireEvent.click(match);
+  fireEvent.click(screen.getByRole("button", { name: "Start tracker" }));
+  rerender(<Section {...props} isOpen={false} />);
+  expect(onImportPendingClosed).not.toHaveBeenCalled();
+  act(() => {
+    resolveStart({ tracker: aFakeTrackerWith(), importResult: { success: false, error: "offline" } });
+  });
+  await waitFor(() => {
+    expect(onImportPendingClosed).toHaveBeenCalledOnce();
+  });
+  rerender(<Section {...props} isOpen={false} />);
+  expect(onImportPendingClosed).toHaveBeenCalledOnce();
+  rerender(<Section {...props} isOpen={true} />);
+  expect(screen.getByRole("button", { name: "Retry import" })).toBeVisible();
+  rerender(<Section {...props} isOpen={false} />);
+  expect(onImportPendingClosed).toHaveBeenCalledTimes(2);
+});
+
 it("refreshes the manager on failed import close and retries after reopening", async () => {
   let resolveSync!: () => void;
   const service = aFakeIndividualTrackerServiceWith({

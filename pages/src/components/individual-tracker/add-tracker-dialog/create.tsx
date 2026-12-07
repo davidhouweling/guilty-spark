@@ -35,7 +35,7 @@ function AddTrackerDialogSectionInternal({
   onStartUnconfirmedClosedRef.current = onStartUnconfirmedClosed;
   const onImportPendingClosedRef = useRef(onImportPendingClosed);
   onImportPendingClosedRef.current = onImportPendingClosed;
-  const wasOpen = useRef(isOpen);
+  const notifiedImportClose = useRef(false);
 
   const { individualTrackerService } = config;
   const store = useMemo(() => new AddTrackerDialogStore(), []);
@@ -56,11 +56,7 @@ function AddTrackerDialogSectionInternal({
 
   useLayoutEffect(() => {
     presenter.setOpen(isOpen);
-    if (wasOpen.current && !isOpen && store.getSnapshot().importError != null) {
-      onImportPendingClosedRef.current();
-    }
-    wasOpen.current = isOpen;
-  }, [presenter, store, isOpen]);
+  }, [presenter, isOpen]);
 
   useEffect(() => {
     return (): void => {
@@ -73,6 +69,15 @@ function AddTrackerDialogSectionInternal({
     () => store.getSnapshot(),
     () => store.getSnapshot(),
   );
+
+  useLayoutEffect(() => {
+    if (isOpen) {
+      notifiedImportClose.current = false;
+    } else if (snapshot.importError != null && !notifiedImportClose.current) {
+      notifiedImportClose.current = true;
+      onImportPendingClosedRef.current();
+    }
+  }, [isOpen, snapshot.importError]);
 
   const model = useMemo(() => AddTrackerDialogPresenter.present(snapshot), [snapshot]);
 
