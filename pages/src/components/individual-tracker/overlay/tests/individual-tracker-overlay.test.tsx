@@ -26,8 +26,6 @@ import {
   aFakeTrackerSeriesGroupWith,
   aFakeTrackerViewStateWith,
 } from "../../../../services/individual-tracker/fakes/view.fake";
-import { ComponentLoaderStatus } from "../../../component-loader/component-loader";
-import { aFakeMatchStatsWith } from "../../../../controllers/stats/fakes/data";
 import { StatsDetailController } from "../../../../controllers/stats/stats-detail-controller";
 import { buildViewerRenderModel } from "../../viewer/viewer-render-model";
 import { IndividualTrackerOverlayPresenter } from "../individual-tracker-overlay-presenter";
@@ -36,8 +34,7 @@ import { IndividualTrackerOverlay } from "../individual-tracker-overlay";
 import { OverlayPagePresenter } from "../overlay-page-presenter";
 import { OverlayPageStore } from "../overlay-page-store";
 import { projectStandaloneMatchStats } from "../standalone-match-stats";
-import { aFakeHaloClientWith } from "../../../../services/fakes/halo-client.fake";
-import { HaloMedalMetadataResolver } from "../../../../services/halo/medal-metadata-resolver";
+import { aFakeCondensedMatchStatsWith } from "../fakes/overlay-match-stats.fake";
 import { aFakeMatchAnalyticsServiceWith } from "../../../../services/stats/fakes/match-analytics.fake";
 import { aFakeSeriesMatchesServiceWith } from "../../../../services/series-matches/fakes/series-matches.fake";
 import containerStyles from "../../../container/container.module.css";
@@ -175,17 +172,13 @@ function installTeamDetailsSwapSpy(): {
 }
 
 describe("IndividualTrackerOverlay", () => {
-  it("shows the shared inferred changes on a selected series match without requesting raw stats", async () => {
+  it("shows shared inferred changes on a selected series match", async () => {
     const data = aFakeSeriesDetailWithRosterChanges();
     const store = new OverlayPageStore();
-    const haloClient = aFakeHaloClientWith();
-    const rawFetch = vi.spyOn(haloClient, "getMatchStats");
     const seriesMatchesService = aFakeSeriesMatchesServiceWith();
     vi.spyOn(seriesMatchesService, "getSeriesDetail").mockResolvedValue(data);
     const presenter = new OverlayPagePresenter({
       store,
-      haloClient,
-      medalMetadataResolver: new HaloMedalMetadataResolver(haloClient),
       matchAnalyticsService: aFakeMatchAnalyticsServiceWith(),
       seriesMatchesService,
     });
@@ -218,7 +211,6 @@ describe("IndividualTrackerOverlay", () => {
       />,
     );
     expect(screen.getAllByText(/^Inferred roster change/).map((notice) => notice.textContent)).toEqual(expected);
-    expect(rawFetch).not.toHaveBeenCalled();
     store.setSeriesDetailsState(data.seriesId, { status: "loading" });
     const refreshing = presenter.present(store.getSnapshot());
     rerender(
@@ -259,7 +251,7 @@ describe("IndividualTrackerOverlay", () => {
     cleanup();
   });
 
-  it("shows projected standalone medals without warning on the overlay or fetching raw stats", async () => {
+  it("shows projected standalone medals without warning on the overlay", async () => {
     const first = aFakePlayerWith({
       playerId: "first",
       gamertag: "Same",
@@ -292,8 +284,6 @@ describe("IndividualTrackerOverlay", () => {
       players: [second, first],
     });
     const store = new OverlayPageStore();
-    const haloClient = aFakeHaloClientWith();
-    const rawFetch = vi.spyOn(haloClient, "getMatchStats");
     const matchAnalyticsService = aFakeMatchAnalyticsServiceWith();
     const analytics = vi.spyOn(matchAnalyticsService, "getBatchMatchAnalytics");
     const seriesMatchesService = aFakeSeriesMatchesServiceWith();
@@ -303,8 +293,6 @@ describe("IndividualTrackerOverlay", () => {
     });
     const presenter = new OverlayPagePresenter({
       store,
-      haloClient,
-      medalMetadataResolver: new HaloMedalMetadataResolver(haloClient),
       matchAnalyticsService,
       seriesMatchesService,
     });
@@ -404,7 +392,6 @@ describe("IndividualTrackerOverlay", () => {
     rerender(<IndividualTrackerOverlay {...props} viewModel={filtered} />);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(details).toHaveBeenCalledOnce();
-    expect(rawFetch).not.toHaveBeenCalled();
   });
 
   it("renders without crashing when the timeline is empty", () => {
@@ -443,19 +430,7 @@ describe("IndividualTrackerOverlay", () => {
       <IndividualTrackerOverlay
         {...aPropsWith({
           renderModel: aRenderModel({ matches: [aFakeTrackerMatchSummaryWith({ matchId: "m-1" })] }),
-          matchStatsState: {
-            status: "loaded",
-            stats: aFakeMatchStatsWith(),
-            playerMap: new Map([
-              ["1111111111", "Alpha"],
-              ["2222222222", "Bravo"],
-              ["3333333333", "Charlie"],
-              ["4444444444", "Delta"],
-            ]),
-            medalMetadata: {},
-            analytics: null,
-            analyticsStatus: ComponentLoaderStatus.LOADED,
-          },
+          matchStatsState: aFakeCondensedMatchStatsWith("m-1"),
           selectedMatchId: "m-1",
         })}
       />,
@@ -555,19 +530,7 @@ describe("IndividualTrackerOverlay", () => {
       <IndividualTrackerOverlay
         {...aPropsWith({
           renderModel: aRenderModel({ matches: [aFakeTrackerMatchSummaryWith({ matchId: "m-1" })] }),
-          matchStatsState: {
-            status: "loaded",
-            stats: aFakeMatchStatsWith(),
-            playerMap: new Map([
-              ["1111111111", "Alpha"],
-              ["2222222222", "Bravo"],
-              ["3333333333", "Charlie"],
-              ["4444444444", "Delta"],
-            ]),
-            medalMetadata: {},
-            analytics: null,
-            analyticsStatus: ComponentLoaderStatus.LOADED,
-          },
+          matchStatsState: aFakeCondensedMatchStatsWith("m-1"),
           selectedMatchId: "m-1",
           onDeselect,
         })}

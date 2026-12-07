@@ -5,8 +5,6 @@ import {
   aFakeSeriesPlayerWith,
   aFakeSeriesTeamWith,
 } from "@guilty-spark/shared/contracts/stats/fakes/detail.fake";
-import { ComponentLoaderStatus } from "../../../component-loader/component-loader";
-import { aFakeMatchStatsWith, aFakeMedalMetadata } from "../../../../controllers/stats/fakes/data";
 import { gameModeIconSrc } from "../../game-mode-icon";
 import type {
   IndividualTrackerViewerRenderModel,
@@ -16,8 +14,8 @@ import type {
   ViewerTimelineItem,
 } from "../../viewer/types";
 import { IndividualTrackerOverlayPresenter } from "../individual-tracker-overlay-presenter";
-import type { MatchStatsState } from "../individual-tracker-overlay-presenter";
 import { MATCHMAKING_SUMMARY_TAB_SERIES_ID } from "../types";
+import { aFakeCondensedMatchStatsWith } from "../fakes/overlay-match-stats.fake";
 import haloTrophyIconPng from "../../../../assets/halo-trophy-icon.png";
 
 function aRenderModelWith(
@@ -87,22 +85,6 @@ function aSeriesWith(overrides: Partial<ViewerSeriesTab> = {}): ViewerSeriesTab 
     plannedMatches: overrides.plannedMatches ?? [],
     iconMatches: overrides.iconMatches ?? matches,
     colorHex: overrides.colorHex,
-  };
-}
-
-function aLoadedMatchStatsWith(matchId: string): Extract<MatchStatsState, { status: "loaded" }> {
-  return {
-    status: "loaded",
-    stats: aFakeMatchStatsWith({ MatchId: matchId }),
-    playerMap: new Map<string, string>([
-      ["1111111111", "TrackedPlayer"],
-      ["2222222222", "PlayerTwo"],
-      ["3333333333", "PlayerThree"],
-      ["4444444444", "PlayerFour"],
-    ]),
-    medalMetadata: aFakeMedalMetadata(),
-    analytics: null,
-    analyticsStatus: ComponentLoaderStatus.LOADED,
   };
 }
 
@@ -340,7 +322,7 @@ describe("individual-tracker-overlay-presenter", () => {
       streamerSettings: {
         visibleSections: { maxPreviousGamesToShow: 1 },
       } satisfies StreamerViewSettings,
-      matchStatsByMatchId: new Map([["m1", aLoadedMatchStatsWith("m1")]]),
+      matchStatsByMatchId: new Map([["m1", aFakeCondensedMatchStatsWith("m1")]]),
       selectedMatchId: null,
     });
 
@@ -1270,6 +1252,7 @@ describe("individual-tracker-overlay-presenter", () => {
 
     const model = presenter.present({
       renderModel: aRenderModelWith({
+        gamertag: "Spartan One",
         timeline: [{ type: "match", match: aMatchWith({ matchId }) }],
       }),
       streamerSettings: {
@@ -1277,31 +1260,14 @@ describe("individual-tracker-overlay-presenter", () => {
           matchmakingMyStatsOnly: true,
         },
       },
-      matchStatsByMatchId: new Map([
-        [
-          matchId,
-          {
-            status: "loaded" as const,
-            stats: aFakeMatchStatsWith({ MatchId: matchId }),
-            playerMap: new Map<string, string>([
-              ["1111111111", "TrackedPlayer"],
-              ["2222222222", "PlayerTwo"],
-              ["3333333333", "PlayerThree"],
-              ["4444444444", "PlayerFour"],
-            ]),
-            medalMetadata: aFakeMedalMetadata(),
-            analytics: null,
-            analyticsStatus: ComponentLoaderStatus.LOADED,
-          },
-        ],
-      ]),
+      matchStatsByMatchId: new Map([[matchId, aFakeCondensedMatchStatsWith(matchId)]]),
       selectedMatchId: null,
     });
 
     const rows = model.tickerMatchGroups[0]?.rows ?? [];
     expect(rows).toHaveLength(1);
     expect(rows[0]?.type).toBe("player");
-    expect(rows[0]?.name).toBe("TrackedPlayer");
+    expect(rows[0]?.name).toBe("Spartan One");
   });
 
   it("uses player perspective ticker color slot for matchmaking tracked-player rows", () => {
@@ -1309,7 +1275,7 @@ describe("individual-tracker-overlay-presenter", () => {
 
     const model = presenter.present({
       renderModel: aRenderModelWith({
-        gamertag: "PlayerThree",
+        gamertag: "Spartan Two",
         timeline: [{ type: "match", match: aMatchWith({ matchId }) }],
         teamColors: [
           { id: "tracked", name: "Tracked", hex: "#00AA11" },
@@ -1321,36 +1287,20 @@ describe("individual-tracker-overlay-presenter", () => {
           matchmakingMyStatsOnly: true,
         },
       },
-      matchStatsByMatchId: new Map([
-        [
-          matchId,
-          {
-            status: "loaded" as const,
-            stats: aFakeMatchStatsWith({ MatchId: matchId }),
-            playerMap: new Map<string, string>([
-              ["1111111111", "TrackedPlayer"],
-              ["2222222222", "PlayerTwo"],
-              ["3333333333", "PlayerThree"],
-              ["4444444444", "PlayerFour"],
-            ]),
-            medalMetadata: aFakeMedalMetadata(),
-            analytics: null,
-            analyticsStatus: ComponentLoaderStatus.LOADED,
-          },
-        ],
-      ]),
+      matchStatsByMatchId: new Map([[matchId, aFakeCondensedMatchStatsWith(matchId)]]),
       selectedMatchId: null,
     });
 
     const rows = model.tickerMatchGroups[0]?.rows ?? [];
     expect(rows).toHaveLength(1);
-    expect(rows[0]?.teamId).toBe(1);
+    expect(rows[0]?.teamId).toBe(19);
     expect(rows[0]?.teamColorIndex).toBe(0);
   });
 
   it("shows only the tracked player row in-series ticker when inSeriesMyStatsOnly is enabled", () => {
     const model = presenter.present({
       renderModel: aRenderModelWith({
+        gamertag: "Spartan One",
         timeline: [
           {
             type: "series",
@@ -1366,31 +1316,14 @@ describe("individual-tracker-overlay-presenter", () => {
           inSeriesMyStatsOnly: true,
         },
       },
-      matchStatsByMatchId: new Map([
-        [
-          "series-match-1",
-          {
-            status: "loaded" as const,
-            stats: aFakeMatchStatsWith({ MatchId: "series-match-1" }),
-            playerMap: new Map<string, string>([
-              ["1111111111", "TrackedPlayer"],
-              ["2222222222", "PlayerTwo"],
-              ["3333333333", "PlayerThree"],
-              ["4444444444", "PlayerFour"],
-            ]),
-            medalMetadata: aFakeMedalMetadata(),
-            analytics: null,
-            analyticsStatus: ComponentLoaderStatus.LOADED,
-          },
-        ],
-      ]),
+      matchStatsByMatchId: new Map([["series-match-1", aFakeCondensedMatchStatsWith("series-match-1")]]),
       selectedMatchId: "series-match-1",
     });
 
     const rows = model.tickerMatchGroups[0]?.rows ?? [];
     expect(rows).toHaveLength(1);
     expect(rows[0]?.type).toBe("player");
-    expect(rows[0]?.name).toBe("TrackedPlayer");
+    expect(rows[0]?.name).toBe("Spartan One");
   });
 
   it("builds ticker groups for each loaded match and rotates by tab labels", () => {
@@ -1407,38 +1340,8 @@ describe("individual-tracker-overlay-presenter", () => {
         },
       } satisfies StreamerViewSettings,
       matchStatsByMatchId: new Map([
-        [
-          "match-1",
-          {
-            status: "loaded" as const,
-            stats: aFakeMatchStatsWith({ MatchId: "match-1" }),
-            playerMap: new Map<string, string>([
-              ["1111111111", "TrackedPlayer"],
-              ["2222222222", "PlayerTwo"],
-              ["3333333333", "PlayerThree"],
-              ["4444444444", "PlayerFour"],
-            ]),
-            medalMetadata: aFakeMedalMetadata(),
-            analytics: null,
-            analyticsStatus: ComponentLoaderStatus.LOADED,
-          },
-        ],
-        [
-          "match-2",
-          {
-            status: "loaded" as const,
-            stats: aFakeMatchStatsWith({ MatchId: "match-2" }),
-            playerMap: new Map<string, string>([
-              ["1111111111", "TrackedPlayer"],
-              ["2222222222", "PlayerTwo"],
-              ["3333333333", "PlayerThree"],
-              ["4444444444", "PlayerFour"],
-            ]),
-            medalMetadata: aFakeMedalMetadata(),
-            analytics: null,
-            analyticsStatus: ComponentLoaderStatus.LOADED,
-          },
-        ],
+        ["match-1", aFakeCondensedMatchStatsWith("match-1")],
+        ["match-2", aFakeCondensedMatchStatsWith("match-2")],
       ]),
       selectedMatchId: null,
     });
@@ -1464,35 +1367,18 @@ describe("individual-tracker-overlay-presenter", () => {
         styleFlags: {
           selectedSlayerStats: ["Kills"],
           showObjectiveStats: false,
-          medalRarityFilter: [1],
+          medalRarityFilter: [0],
         },
       } satisfies StreamerViewSettings,
-      matchStatsByMatchId: new Map([
-        [
-          matchId,
-          {
-            status: "loaded" as const,
-            stats: aFakeMatchStatsWith({ MatchId: matchId }),
-            playerMap: new Map<string, string>([
-              ["1111111111", "TrackedPlayer"],
-              ["2222222222", "PlayerTwo"],
-              ["3333333333", "PlayerThree"],
-              ["4444444444", "PlayerFour"],
-            ]),
-            medalMetadata: aFakeMedalMetadata(),
-            analytics: null,
-            analyticsStatus: ComponentLoaderStatus.LOADED,
-          },
-        ],
-      ]),
+      matchStatsByMatchId: new Map([[matchId, aFakeCondensedMatchStatsWith(matchId)]]),
       selectedMatchId: null,
     });
 
     const rows = model.tickerMatchGroups[0]?.rows ?? [];
-    const trackedPlayerRow = rows.find((row) => row.type === "player" && row.name === "TrackedPlayer");
+    const playerRow = rows.find((row) => row.type === "player");
 
-    expect(trackedPlayerRow?.stats.map((stat) => stat.name)).toEqual(["Kills"]);
-    expect(trackedPlayerRow?.medals.map((medal) => medal.name)).toEqual(["Killing Spree"]);
+    expect(playerRow?.stats.map((stat) => stat.name)).toEqual(["Kills"]);
+    expect(playerRow?.medals.map((medal) => medal.name)).toEqual(["Double Kill"]);
   });
 
   it("hides ticker in-series when inSeriesShowTicker is false", () => {
