@@ -35,6 +35,7 @@ export interface CondensedMatchHistoryRequest {
   readonly count: number;
   readonly category?: "all" | "custom" | undefined;
   readonly gamertag?: string | undefined;
+  readonly includeUnavailableDetails?: boolean | undefined;
 }
 
 export interface TrackerSearchResult {

@@ -1,4 +1,5 @@
 import type {
+  CondensedMatchHistoryDetailStatus,
   CondensedMatchHistoryEntry,
   CondensedMatchHistoryPage,
 } from "@guilty-spark/shared/contracts/individual-tracker/match-history";
@@ -15,6 +16,7 @@ import type { MatchStats, PlayerMatchHistory } from "halo-infinite-api";
 export interface MatchHistoryMappingInput {
   readonly match: PlayerMatchHistory;
   readonly detail: MatchStats | null;
+  readonly detailStatus?: CondensedMatchHistoryDetailStatus | undefined;
   readonly mapName: string;
   readonly modeName: string;
   readonly mapThumbnailUrl: string;
@@ -28,6 +30,9 @@ function mapHistoryEntry(
 ): CondensedMatchHistoryEntry {
   const { match, mapName, modeName, mapThumbnailUrl, matchmakingPlaylist } = input;
   const detail = input.detail?.MatchId === match.MatchId ? input.detail : null;
+  const detailStatus =
+    input.detailStatus ??
+    (input.detail == null ? "unavailable" : input.detail.MatchId === match.MatchId ? "available" : "mismatched");
   const info = match.MatchInfo;
   const isMatchmaking = info.Playlist != null;
   const contribution = detail == null ? undefined : accumulateMatchStatsForPlayer(undefined, detail, xuid);
@@ -55,6 +60,7 @@ function mapHistoryEntry(
     modeName,
     mapThumbnailUrl,
     outcome: getMatchOutcomeLabel(match.Outcome),
+    detailStatus,
     isMatchmaking,
     matchmakingPlaylist: isMatchmaking ? matchmakingPlaylist : null,
     category: isMatchmaking

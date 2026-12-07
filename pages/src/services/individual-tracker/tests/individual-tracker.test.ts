@@ -364,6 +364,30 @@ describe("RealIndividualTrackerService", () => {
         );
       });
 
+      it("opts into unavailable detail entries only when requested", async () => {
+        const unavailable = aFakeCondensedMatchHistoryEntryWith({
+          detailStatus: "unavailable",
+          score: null,
+          teams: [],
+        });
+        fetchSpy.mockResolvedValueOnce(
+          condensedMatchHistoryPageContract.toResponse({ matches: [unavailable], suggestedGroupings: [] }),
+        );
+
+        const page = await service.getCondensedMatchHistory({
+          xuid: "123",
+          start: 0,
+          count: 25,
+          includeUnavailableDetails: true,
+        });
+
+        expect(fetchSpy).toHaveBeenCalledWith(
+          "https://api.example.com/api/individual-tracker/search/123/matches?start=0&count=25&category=all&includeUnavailableDetails=true",
+          { credentials: "include" },
+        );
+        expect(page.matches[0]?.detailStatus).toBe("unavailable");
+      });
+
       it.each([
         { matches: [] },
         {

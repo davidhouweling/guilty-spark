@@ -1,7 +1,7 @@
 import type React from "react";
 import { useMemo } from "react";
 import type { IndividualTrackerSeriesGroup } from "../series-group-metadata";
-import type { TrackerMatchHistoryEntry, TrackerSearchResult } from "../../../services/individual-tracker/types";
+import type { PreparedMatchHistoryEntry, TrackerSearchResult } from "../../../services/individual-tracker/types";
 import { Alert } from "../../alert/alert";
 import { Heading } from "../../heading/heading";
 import { Button } from "../../button/button";
@@ -19,7 +19,8 @@ interface AddTrackerDialogProps {
   readonly searching: boolean;
   readonly searchError: string | null;
   readonly result: TrackerSearchResult | null;
-  readonly visibleMatches: readonly TrackerMatchHistoryEntry[] | null;
+  readonly visibleMatches: readonly PreparedMatchHistoryEntry[] | null;
+  readonly hasUnavailableMatchDetails: boolean;
   readonly activeGroupings: readonly (readonly string[])[];
   readonly loadingMatches: boolean;
   readonly hasMore: boolean;
@@ -49,6 +50,7 @@ export function AddTrackerDialog({
   searchError,
   result,
   visibleMatches,
+  hasUnavailableMatchDetails,
   activeGroupings,
   loadingMatches,
   hasMore,
@@ -125,24 +127,31 @@ export function AddTrackerDialog({
         {result == null ? (
           <p className={styles.mutedText}>Search for a gamertag first to load recent matches.</p>
         ) : (
-          <MatchHistorySection
-            entries={loadingMatches && visibleMatches == null ? null : (visibleMatches ?? [])}
-            loadingCount={3}
-            showGroupings={true}
-            allowManualGrouping={true}
-            groupings={activeGroupings}
-            allowSelection={true}
-            selectedMatchIds={selectedMatchIds}
-            seriesGroups={seriesGroups}
-            hasMore={hasMore}
-            onLoadMore={onLoadMore}
-            onMatchToggle={onMatchToggle}
-            onBreakFromGroup={onBreakFromGroup}
-            onAddToAboveGroup={onAddToAboveGroup}
-            onAddToBelowGroup={onAddToBelowGroup}
-            onSeriesGroupTitleChange={onSeriesGroupTitleChange}
-            onSeriesGroupSubtitleChange={onSeriesGroupSubtitleChange}
-          />
+          <>
+            {hasUnavailableMatchDetails && (
+              <Alert variant="warning">
+                Some match details are unavailable. Scores, teams, and automatic groups may be incomplete.
+              </Alert>
+            )}
+            <MatchHistorySection
+              entries={loadingMatches && visibleMatches == null ? null : (visibleMatches ?? [])}
+              loadingCount={3}
+              showGroupings={true}
+              allowManualGrouping={true}
+              groupings={activeGroupings}
+              allowSelection={true}
+              selectedMatchIds={selectedMatchIds}
+              seriesGroups={seriesGroups}
+              hasMore={hasMore}
+              onLoadMore={onLoadMore}
+              onMatchToggle={onMatchToggle}
+              onBreakFromGroup={onBreakFromGroup}
+              onAddToAboveGroup={onAddToAboveGroup}
+              onAddToBelowGroup={onAddToBelowGroup}
+              onSeriesGroupTitleChange={onSeriesGroupTitleChange}
+              onSeriesGroupSubtitleChange={onSeriesGroupSubtitleChange}
+            />
+          </>
         )}
       </section>
     </Dialog>

@@ -75,6 +75,7 @@ function AddTrackerDialogSectionInternal({
       searchError={model.searchError}
       result={model.result}
       visibleMatches={model.visibleMatches}
+      hasUnavailableMatchDetails={model.hasUnavailableMatchDetails}
       activeGroupings={model.activeGroupings}
       loadingMatches={model.loadingMatches}
       hasMore={model.hasMore}

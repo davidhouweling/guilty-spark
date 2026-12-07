@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { GameVariantCategory } from "halo-infinite-api";
 import type { IndividualTrackerService } from "../../../../services/individual-tracker/types";
-import { aFakeIndividualTrackerServiceWith } from "../../../../services/individual-tracker/fakes/individual-tracker.fake";
+import {
+  aFakeCondensedMatchHistoryEntryWith,
+  aFakeIndividualTrackerServiceWith,
+  aFakePreparedMatchHistoryEntryWith,
+} from "../../../../services/individual-tracker/fakes/individual-tracker.fake";
 import { AddTrackerDialogStore } from "../add-tracker-dialog-store";
 import { AddTrackerDialogPresenter } from "../add-tracker-dialog-presenter";
 
@@ -80,31 +83,14 @@ describe("AddTrackerDialogPresenter", () => {
     });
 
     it("sets result and loads matches on success", async () => {
-      const matchHistory = {
-        matches: [
-          {
-            matchId: "m1",
-            startTime: "Jan 1, 2026, 12:00:00 AM",
-            endTime: "Jan 1, 2026, 12:10:00 AM",
-            mapAssetId: "map-1",
-            mapVersionId: "map-v-1",
-            modeAssetId: "mode-1",
-            modeVersionId: "mode-v-1",
-            gameVariantCategory: GameVariantCategory.MultiplayerSlayer,
-            duration: "10m 0s",
-            mapName: "Aquarius",
-            modeName: "Slayer",
-            outcome: "Win" as const,
-            resultString: "Win - 50:40",
-            isMatchmaking: false,
-            category: "custom" as const,
-            teams: [],
-            mapThumbnailUrl: "data:,",
-          },
-        ],
-        suggestedGroupings: [],
-      };
-      const service = aFakeIndividualTrackerServiceWith({ matchHistory });
+      const service = aFakeIndividualTrackerServiceWith({
+        condensedMatchHistory: {
+          matches: [aFakeCondensedMatchHistoryEntryWith({ matchId: "m1" })],
+          suggestedGroupings: [],
+        },
+      });
+      const rawHistorySpy = vi.spyOn(service, "getMatchHistory");
+      const condensedHistorySpy = vi.spyOn(service, "getCondensedMatchHistory");
       const { store, presenter } = buildPresenter({ service });
 
       presenter.setQuery("Chief");
@@ -118,6 +104,75 @@ describe("AddTrackerDialogPresenter", () => {
       expect(store.getSnapshot().matches).toHaveLength(1);
       expect(store.getSnapshot().searching).toBe(false);
       expect(store.getSnapshot().loadingMatches).toBe(false);
+      expect(condensedHistorySpy).toHaveBeenCalledWith({
+        xuid: "2533274800000001",
+        start: 0,
+        count: 25,
+        category: "all",
+        includeUnavailableDetails: true,
+      });
+      expect(rawHistorySpy).not.toHaveBeenCalled();
+    });
+
+    it("keeps condensed match order, group metadata, and errors while paginating", async () => {
+      const service = aFakeIndividualTrackerServiceWith();
+      const condensedHistorySpy = vi
+        .spyOn(service, "getCondensedMatchHistory")
+        .mockResolvedValueOnce({
+          matches: [
+            aFakePreparedMatchHistoryEntryWith({
+              matchId: "m1",
+              mapName: "Live Fire",
+              detailStatus: "unavailable",
+            }),
+            aFakePreparedMatchHistoryEntryWith({ matchId: "m2", mapName: "Aquarius" }),
+          ],
+          suggestedGroupings: [["m1", "m2"]],
+        })
+        .mockResolvedValueOnce({
+          matches: [aFakePreparedMatchHistoryEntryWith({ matchId: "m3" })],
+          suggestedGroupings: [],
+        });
+      const { store, presenter } = buildPresenter({ service });
+      presenter.setQuery("Chief");
+      presenter.search();
+
+      await vi.waitFor(() => {
+        expect(store.getSnapshot().matches).toHaveLength(2);
+      });
+      expect(store.getSnapshot().matches.map((match) => match.matchId)).toEqual(["m1", "m2"]);
+      expect(store.getSnapshot().matches[0]?.mapName).toBe("Live Fire");
+      expect(store.getSnapshot().activeGroupings).toEqual([["m1", "m2"]]);
+      expect(AddTrackerDialogPresenter.present(store.getSnapshot()).hasUnavailableMatchDetails).toBe(true);
+      presenter.setSeriesGroupTitle(0, "Finals");
+      presenter.setSeriesGroupSubtitle(0, "Best of three");
+      expect(store.getSnapshot().seriesGroups[0]).toMatchObject({
+        titleOverride: "Finals",
+        subtitleOverride: "Best of three",
+      });
+
+      await presenter.loadMore();
+
+      expect(store.getSnapshot().matches.map((match) => match.matchId)).toEqual(["m1", "m2", "m3"]);
+      expect(condensedHistorySpy).toHaveBeenNthCalledWith(2, {
+        xuid: "2533274800000001",
+        start: 2,
+        count: 25,
+        category: "all",
+        includeUnavailableDetails: true,
+      });
+    });
+
+    it("surfaces condensed history failures in the existing search error", async () => {
+      const service = aFakeIndividualTrackerServiceWith();
+      vi.spyOn(service, "getCondensedMatchHistory").mockRejectedValue(new Error("History unavailable"));
+      const { store, presenter } = buildPresenter({ service });
+      presenter.setQuery("Chief");
+      presenter.search();
+
+      await vi.waitFor(() => {
+        expect(store.getSnapshot().searchError).toBe("History unavailable");
+      });
     });
 
     it("sets searchError when service throws", async () => {
@@ -178,55 +233,16 @@ describe("AddTrackerDialogPresenter", () => {
 
   describe("breakGroup", () => {
     it("removes a single-element group from groupings", () => {
-      const matchHistory = {
-        matches: [
-          {
-            matchId: "m1",
-            startTime: "Jan 1, 2026, 12:00:00 AM",
-            endTime: "Jan 1, 2026, 12:10:00 AM",
-            mapAssetId: "a",
-            mapVersionId: "b",
-            modeAssetId: "c",
-            modeVersionId: "d",
-            gameVariantCategory: GameVariantCategory.MultiplayerSlayer,
-            duration: "10m",
-            mapName: "A",
-            modeName: "Slayer",
-            outcome: "Win" as const,
-            resultString: "W",
-            isMatchmaking: false,
-            category: "custom" as const,
-            teams: [],
-            mapThumbnailUrl: "data:,",
-          },
-          {
-            matchId: "m2",
-            startTime: "Jan 1, 2026, 12:15:00 AM",
-            endTime: "Jan 1, 2026, 12:25:00 AM",
-            mapAssetId: "a",
-            mapVersionId: "b",
-            modeAssetId: "c",
-            modeVersionId: "d",
-            gameVariantCategory: 6 as const,
-            duration: "10m",
-            mapName: "B",
-            modeName: "Slayer",
-            outcome: "Win" as const,
-            resultString: "W",
-            isMatchmaking: false,
-            category: "custom" as const,
-            teams: [],
-            mapThumbnailUrl: "data:,",
-          },
-        ],
-        suggestedGroupings: [["m1", "m2"]],
-      };
-      const service = aFakeIndividualTrackerServiceWith({ matchHistory });
+      const matches = [
+        aFakePreparedMatchHistoryEntryWith({ matchId: "m1" }),
+        aFakePreparedMatchHistoryEntryWith({ matchId: "m2" }),
+      ];
+      const service = aFakeIndividualTrackerServiceWith();
       const { store, presenter } = buildPresenter({ service });
 
       store.batchUpdate({
-        matches: matchHistory.matches,
-        activeGroupings: matchHistory.suggestedGroupings,
+        matches,
+        activeGroupings: [["m1", "m2"]],
         result: {
           gamertag: "Chief",
           xuid: "xuid-1",
@@ -416,48 +432,12 @@ describe("AddTrackerDialogPresenter", () => {
         searchError: null,
         result: null,
         matches: [
-          {
+          aFakePreparedMatchHistoryEntryWith({
             matchId: "short",
-            startTime: "Jan 1, 2026, 12:00:00 AM",
-            endTime: "Jan 1, 2026, 12:01:00 AM",
             startTimeIso: "2026-01-01T00:00:00.000Z",
             endTimeIso: "2026-01-01T00:01:00.000Z",
-            mapAssetId: "a",
-            mapVersionId: "b",
-            modeAssetId: "c",
-            modeVersionId: "d",
-            gameVariantCategory: 6 as const,
-            duration: "1m",
-            mapName: "A",
-            modeName: "Slayer",
-            outcome: "Win" as const,
-            resultString: "W",
-            isMatchmaking: false,
-            category: "custom" as const,
-            teams: [],
-            mapThumbnailUrl: "data:,",
-          },
-          {
-            matchId: "long",
-            startTime: "Jan 1, 2026, 12:15:00 AM",
-            endTime: "Jan 1, 2026, 12:25:00 AM",
-            startTimeIso: "2026-01-01T00:15:00.000Z",
-            endTimeIso: "2026-01-01T00:25:00.000Z",
-            mapAssetId: "a",
-            mapVersionId: "b",
-            modeAssetId: "c",
-            modeVersionId: "d",
-            gameVariantCategory: 6 as const,
-            duration: "10m",
-            mapName: "B",
-            modeName: "Slayer",
-            outcome: "Win" as const,
-            resultString: "W",
-            isMatchmaking: false,
-            category: "custom" as const,
-            teams: [],
-            mapThumbnailUrl: "data:,",
-          },
+          }),
+          aFakePreparedMatchHistoryEntryWith({ matchId: "long", durationIso: "PT10M" }),
         ],
         activeGroupings: [],
         loadingMatches: false,

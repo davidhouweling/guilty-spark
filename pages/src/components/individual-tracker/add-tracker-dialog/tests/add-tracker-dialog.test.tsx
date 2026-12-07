@@ -1,10 +1,10 @@
-import { GameVariantCategory } from "halo-infinite-api";
 import "@testing-library/jest-dom/vitest";
 
 import type React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { TrackerMatchHistoryEntry, TrackerSearchResult } from "../../../../services/individual-tracker/types";
+import type { PreparedMatchHistoryEntry, TrackerSearchResult } from "../../../../services/individual-tracker/types";
+import { aFakePreparedMatchHistoryEntryWith } from "../../../../services/individual-tracker/fakes/individual-tracker.fake";
 import { AddTrackerDialog } from "../add-tracker-dialog";
 
 vi.mock("../../../icons/rank-icon", () => ({
@@ -42,26 +42,8 @@ function aFakeSearchResult(overrides?: Partial<TrackerSearchResult>): TrackerSea
   };
 }
 
-function aFakeMatch(matchId: string): TrackerMatchHistoryEntry {
-  return {
-    matchId,
-    startTime: "Jan 1, 2026, 12:00:00 AM",
-    endTime: "Jan 1, 2026, 12:10:00 AM",
-    mapAssetId: "map-1",
-    mapVersionId: "map-v-1",
-    modeAssetId: "mode-1",
-    modeVersionId: "mode-v-1",
-    gameVariantCategory: GameVariantCategory.MultiplayerSlayer,
-    duration: "10m 0s",
-    mapName: "Aquarius",
-    modeName: "Slayer",
-    outcome: "Win",
-    resultString: "Win - 50:40",
-    isMatchmaking: false,
-    category: "custom",
-    teams: [],
-    mapThumbnailUrl: "data:,",
-  };
+function aFakeMatch(matchId: string): PreparedMatchHistoryEntry {
+  return aFakePreparedMatchHistoryEntryWith({ matchId, mapName: "Aquarius" });
 }
 
 const defaultProps = {
@@ -72,6 +54,7 @@ const defaultProps = {
   searchError: null,
   result: null,
   visibleMatches: null,
+  hasUnavailableMatchDetails: false,
   activeGroupings: [] as readonly (readonly string[])[],
   loadingMatches: false,
   hasMore: false,
@@ -160,6 +143,19 @@ describe("AddTrackerDialog", () => {
     );
 
     expect(screen.getByText("Slayer: Aquarius")).toBeInTheDocument();
+  });
+
+  it("warns when match details are unavailable", () => {
+    render(
+      <AddTrackerDialog
+        {...defaultProps}
+        result={aFakeSearchResult()}
+        visibleMatches={[aFakePreparedMatchHistoryEntryWith({ matchId: "m1", detailStatus: "unavailable" })]}
+        hasUnavailableMatchDetails={true}
+      />,
+    );
+
+    expect(screen.getByText(/Some match details are unavailable/)).toBeInTheDocument();
   });
 
   it("calls onStartTracker when Start tracker is clicked", async () => {

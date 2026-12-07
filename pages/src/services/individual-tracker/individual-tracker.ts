@@ -350,6 +350,9 @@ export class RealIndividualTrackerService implements IndividualTrackerService {
     if (request.gamertag != null) {
       url.searchParams.set("gamertag", request.gamertag);
     }
+    if (request.includeUnavailableDetails === true) {
+      url.searchParams.set("includeUnavailableDetails", "true");
+    }
 
     const response = await fetch(url.toString(), { credentials: "include" });
     if (!response.ok) {

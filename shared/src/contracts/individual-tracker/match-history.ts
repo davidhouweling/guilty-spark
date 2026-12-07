@@ -19,6 +19,9 @@ const highlightContributionSchema = numericSummarySchema.extend({
   totalLifeSpawns: z.number(),
 });
 
+export const condensedMatchHistoryDetailStatusSchema = z.enum(["available", "unavailable", "mismatched"]);
+export type CondensedMatchHistoryDetailStatus = z.infer<typeof condensedMatchHistoryDetailStatusSchema>;
+
 // Dates, duration and score numbers are formatted in the browser's locale and time zone.
 export const condensedMatchHistoryEntrySchema = z.object({
   matchId: z.string(),
@@ -37,6 +40,7 @@ export const condensedMatchHistoryEntrySchema = z.object({
   isMatchmaking: z.boolean(),
   matchmakingPlaylist: z.string().nullable(),
   category: z.enum(["matchmaking", "custom", "local", "unknown"]),
+  detailStatus: condensedMatchHistoryDetailStatusSchema.optional(),
   teams: z.array(z.array(z.string())),
   teamRosterSignature: z.string().nullable(),
   teamCount: z.number().int().nonnegative().nullable(),

@@ -1,12 +1,12 @@
 import type { IndividualTrackerSeriesGroup } from "../series-group-metadata";
-import type { TrackerMatchHistoryEntry, TrackerSearchResult } from "../../../services/individual-tracker/types";
+import type { PreparedMatchHistoryEntry, TrackerSearchResult } from "../../../services/individual-tracker/types";
 
 export interface AddTrackerDialogSnapshot {
   readonly query: string;
   readonly searching: boolean;
   readonly searchError: string | null;
   readonly result: TrackerSearchResult | null;
-  readonly matches: readonly TrackerMatchHistoryEntry[];
+  readonly matches: readonly PreparedMatchHistoryEntry[];
   readonly activeGroupings: readonly (readonly string[])[];
   readonly loadingMatches: boolean;
   readonly hasMore: boolean;
@@ -64,7 +64,7 @@ export class AddTrackerDialogStore {
     this.update({ result });
   }
 
-  public setMatches(matches: readonly TrackerMatchHistoryEntry[]): void {
+  public setMatches(matches: readonly PreparedMatchHistoryEntry[]): void {
     this.update({ matches });
   }
 
