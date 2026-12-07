@@ -20,6 +20,7 @@ import { SettingsDialog } from "./settings/settings-dialog";
 import { useStreamerSettings } from "./settings/use-streamer-settings";
 import { DEFAULT_VIEW_MODE } from "./settings/types";
 import { StreamerOverlay } from "./streamer-overlay/streamer-overlay";
+import { LiveMatchDetailsPending } from "./live-match-details-pending";
 import {
   useTrackerInfo,
   useTrackerState,
@@ -428,6 +429,8 @@ export function LiveTrackerView(): React.ReactElement {
                     message={detailState.seriesDetailError ?? "Unable to load series stats"}
                     onRetry={onRetrySeriesDetails}
                   />
+                ) : detailState.seriesDetailStatus === ComponentLoaderStatus.LOADING && state.matches.length > 0 ? (
+                  <LiveMatchDetailsPending headers={detailState.pendingMatchHeaders} wide={viewMode === "wide"} />
                 ) : detailState.seriesDetailStatus !== ComponentLoaderStatus.LOADED ? (
                   <LoadingState text="Loading match details..." />
                 ) : (

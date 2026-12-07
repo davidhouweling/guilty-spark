@@ -20,6 +20,7 @@ import {
   aFakePlayerTeamStatsWith,
   aFakeTeamWith,
 } from "@guilty-spark/shared/contracts/stats/fakes/detail-primitives.fake";
+import { gameModeIconSrcForModeName } from "../../individual-tracker/game-mode-icon";
 import type {
   LiveTrackerConnection,
   LiveTrackerStatusListener,
@@ -36,6 +37,7 @@ import {
 } from "../../../services/live-pre-series/fakes/live-pre-series.fake";
 import type { LivePreSeriesService } from "../../../services/live-pre-series/types";
 import { createLiveTracker } from "../create";
+import pendingMatchStyles from "../live-match-details-pending.module.css";
 import containerStyles from "../../container/container.module.css";
 import seriesStatsStyles from "../../series-stats/series-stats.module.css";
 
@@ -273,6 +275,99 @@ describe("LiveTracker", () => {
       expect(document.title).toBe("Queue #3 (2:0) | Guild 1 Live Tracker - Guilty Spark");
     },
   );
+
+  it("renders ordered condensed match headers with per-match pending status before details resolve", async () => {
+    const message = aStateMessage(["m1", "m2"]);
+    const seriesMatchesService = aFakeSeriesMatchesServiceWith();
+    const firstDetail = aFakeMatchDetailWith({ matchId: "m1" });
+    const secondDetail = aFakeMatchDetailWith({ matchId: "m2" });
+    const response = aFakeSeriesDetailResponseWith({
+      seriesId: "guild:1/queue/3",
+      aggregation: { status: "unavailable", reason: "aggregation-failed" },
+      matches: {
+        matchIds: ["m1", "m2"],
+        results: [
+          { status: "resolved", matchId: "m1", detail: firstDetail },
+          { status: "resolved", matchId: "m2", detail: secondDetail },
+        ],
+      },
+    });
+    let resolveDetails: ((value: typeof response) => void) | undefined;
+    vi.spyOn(seriesMatchesService, "getSeriesDetail").mockImplementation(
+      async () =>
+        new Promise((resolve) => {
+          resolveDetails = resolve;
+        }),
+    );
+    const connection = await renderLiveTrackerWith(
+      {
+        ...message,
+        data: {
+          ...message.data,
+          seriesScore: "1:0",
+          configuredScores: {
+            seriesScore: [1, 0],
+            matches: {
+              m1: { gameScore: [10, 5], gameSubScore: [2, 1] },
+              m2: { gameScore: [20, 10], gameSubScore: null },
+            },
+          },
+          matchSummaries: [
+            {
+              ...aMatchSummary("m2"),
+              gameType: "Custom Mode",
+              gameTypeAndMap: "Custom Mode: Aquarius",
+              gameMap: "Aquarius",
+              gameScore: "20:10",
+              endTime: "2025-01-01T00:02:00.000Z",
+            },
+            {
+              ...aMatchSummary("m1"),
+              gameType: "Oddball",
+              gameTypeAndMap: "Oddball: Live Fire",
+              gameMap: "Live Fire",
+              gameScore: "10:5",
+              gameSubScore: "2:1",
+              endTime: "2025-01-01T00:01:00.000Z",
+            },
+          ],
+        },
+      },
+      aFakeMatchAnalyticsServiceWith(),
+      "?server=1&queue=3",
+      { seriesMatchesService },
+    );
+
+    connection.step();
+
+    const matchHeadings = await screen.findAllByRole("heading", { name: /^Match \d:/ });
+    expect(matchHeadings.map((heading) => heading.textContent)).toEqual([
+      "Match 1: Oddball: Live Fire",
+      "Match 2: Custom Mode: Aquarius",
+    ]);
+    expect(screen.getByText("10:5 (2:1)")).toBeInTheDocument();
+    expect(screen.getAllByText("Detailed stats are loading for this match.")).toHaveLength(2);
+    expect(screen.getAllByText(new Date("2024-12-31T23:50:00.000Z").toLocaleString())).toHaveLength(2);
+    expect(screen.getByText(new Date("2025-01-01T00:01:00.000Z").toLocaleString())).toBeInTheDocument();
+    expect(screen.getByText(new Date("2025-01-01T00:02:00.000Z").toLocaleString())).toBeInTheDocument();
+    const firstMatchAnchor = Preconditions.checkExists(document.getElementById("m1"));
+    expect(within(firstMatchAnchor).getByRole("img", { name: "Oddball" })).toHaveAttribute(
+      "src",
+      Preconditions.checkExists(gameModeIconSrcForModeName("Oddball")),
+    );
+    expect(firstMatchAnchor).toHaveClass(pendingMatchStyles.matchAnchor);
+    const secondMatchAnchor = Preconditions.checkExists(document.getElementById("m2"));
+    expect(within(secondMatchAnchor).queryByRole("img")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Series scores" })).toHaveTextContent("1:0");
+    expect(screen.queryByRole("heading", { name: "Series Totals" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+
+    Preconditions.checkExists(resolveDetails)(response);
+    await waitFor(() => {
+      expect(screen.queryByText("Detailed stats are loading for this match.")).not.toBeInTheDocument();
+      expect(screen.getAllByRole("tab", { name: "Players" })).toHaveLength(2);
+    });
+  });
 
   it("appends upcoming map tiles to the completed score list", async () => {
     const message = aStateMessage(["m1"]);
@@ -839,8 +934,9 @@ describe("LiveTracker", () => {
       expect(document.getElementById("m1")).not.toBeNull();
     });
     connection.step();
-    await screen.findByText("Loading match details...");
-    expect(document.getElementById("m1")).toBeNull();
+    await screen.findByText("Detailed stats are loading for this match.");
+    expect(screen.getByRole("heading", { name: "Match 1: Slayer: Aquarius" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Series Totals" })).not.toBeInTheDocument();
     expect(screen.getAllByText(/subbed in for/)).toHaveLength(1);
     Preconditions.checkExists(rejectRefresh)(new Error("context refresh failed"));
     await screen.findByText("context refresh failed");

@@ -39,6 +39,7 @@ function aFakeLiveTrackerViewModelWith(overrides?: Partial<LiveTrackerViewModel>
     seriesDetail: null,
     seriesDetailStatus: ComponentLoaderStatus.PENDING,
     seriesDetailError: null,
+    pendingMatchHeaders: [],
     seriesAnalyticsByMatchId: new Map(),
     detailViewModel: null,
     allMatchStats: [],
