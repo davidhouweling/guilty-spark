@@ -242,7 +242,12 @@ it("refreshes the manager on failed import close and retries after reopening", a
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
   expect(start).toHaveBeenCalledOnce();
-  expect(sync).toHaveBeenCalledWith({ trackerId: "fake-tracker-id", selectedMatchIds: ["m1"], seriesGroups: [] });
+  expect(sync).toHaveBeenCalledWith({
+    trackerId: "fake-tracker-id",
+    selectedMatchIds: ["m1"],
+    seriesGroups: [],
+    mergeExisting: true,
+  });
 });
 
 function aFakeSearchResult(overrides?: Partial<TrackerSearchResult>): TrackerSearchResult {

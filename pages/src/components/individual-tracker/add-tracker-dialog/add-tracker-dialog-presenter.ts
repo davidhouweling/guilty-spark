@@ -436,7 +436,7 @@ export class AddTrackerDialogPresenter {
       this.finish();
       return;
     }
-    this.pendingImport = { trackerId: response.tracker.trackerId, selectedMatchIds, seriesGroups };
+    this.pendingImport = { trackerId: response.tracker.trackerId, selectedMatchIds, seriesGroups, mergeExisting: true };
     this.showImportFailure(response.importResult?.error ?? "Import result was not returned.");
   }
 

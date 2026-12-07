@@ -623,6 +623,7 @@ describe("AddTrackerDialogPresenter", () => {
           trackerId: "fake-tracker-id",
           selectedMatchIds: ["m1", "m2"],
           seriesGroups: [{ matchIds: ["m1", "m2"], titleOverride: "Finals", subtitleOverride: "BO3" }],
+          mergeExisting: true,
         });
         expect(sync.mock.calls[0]).toEqual(sync.mock.calls[1]);
       },
