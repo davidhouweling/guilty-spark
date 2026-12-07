@@ -1,6 +1,6 @@
 import type { LivePreSeriesResponse } from "@guilty-spark/shared/contracts/stats/pre-series";
 import type { LiveTrackerMessage } from "@guilty-spark/shared/live-tracker/types";
-import type { SeriesDetailResponse } from "@guilty-spark/shared/contracts/stats/detail";
+import type { CoreMatchDetail, SeriesDetailResponse } from "@guilty-spark/shared/contracts/stats/detail";
 import type { LiveTrackerConnectionStatus } from "../../services/live-tracker/types";
 import type { SeriesMatchAnalyticsById } from "../series-stats/types";
 import { ComponentLoaderStatus } from "../component-loader/component-loader";
@@ -13,6 +13,12 @@ export interface LiveTrackerParams {
   readonly queue: string;
 }
 
+export type LiveMatchCoreState =
+  | { readonly status: "pending" }
+  | { readonly status: "covered" }
+  | { readonly status: "error"; readonly message: string }
+  | CoreMatchDetail;
+
 export interface LiveTrackerSnapshot {
   readonly params: LiveTrackerParams;
   readonly connectionState: LiveTrackerConnectionState;
@@ -23,6 +29,9 @@ export interface LiveTrackerSnapshot {
   readonly seriesDetail: SeriesDetailResponse | null;
   readonly seriesDetailStatus: ComponentLoaderStatus;
   readonly seriesDetailError: string | null;
+  // Core results are match-local and never replace authoritative series detail.
+  // Missing IDs are outside the snapshot (or loading is disabled); covered IDs have full detail.
+  readonly matchCoreById: ReadonlyMap<string, LiveMatchCoreState>;
   readonly seriesAnalyticsByMatchId: SeriesMatchAnalyticsById;
   readonly livePreSeriesResponse: LivePreSeriesResponse | null;
   readonly livePreSeriesStatus: ComponentLoaderStatus;
@@ -53,6 +62,7 @@ export class LiveTrackerStore implements LiveTrackerStoreApi {
       seriesDetail: null,
       seriesDetailStatus: ComponentLoaderStatus.PENDING,
       seriesDetailError: null,
+      matchCoreById: new Map(),
       seriesAnalyticsByMatchId: new Map(),
       livePreSeriesResponse: null,
       livePreSeriesStatus: ComponentLoaderStatus.PENDING,
