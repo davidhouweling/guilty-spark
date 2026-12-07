@@ -125,6 +125,7 @@ export interface TrackerSyncMatchesRequest {
   readonly trackerId: string;
   readonly selectedMatchIds: readonly string[];
   readonly seriesGroups?: readonly TrackerSyncSeriesGroup[];
+  readonly mergeExisting?: boolean;
   readonly matchGroupings?: readonly (readonly string[])[];
   readonly matches?: readonly MatchHistoryDisplayEntry[];
 }

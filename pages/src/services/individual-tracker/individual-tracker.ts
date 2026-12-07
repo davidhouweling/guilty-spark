@@ -463,6 +463,7 @@ export class RealIndividualTrackerService implements IndividualTrackerService {
         body: JSON.stringify({
           matchIds: request.selectedMatchIds,
           seriesGroups: request.seriesGroups ?? [],
+          ...(request.mergeExisting != null ? { mergeExisting: request.mergeExisting } : {}),
         }),
       },
     );

@@ -608,6 +608,7 @@ export const trackerManageRoutesRegisterHandler: RoutesRegisterHandler = (router
             titleOverride: group.titleOverride,
             subtitleOverride: group.subtitleOverride,
           })),
+          ...(parsed.data.mergeExisting != null ? { mergeExisting: parsed.data.mergeExisting } : {}),
         });
       } catch (error) {
         if (error instanceof TrackerNotFoundError) {

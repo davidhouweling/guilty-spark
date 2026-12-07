@@ -1694,12 +1694,18 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
     const body = parsed.data;
 
-    const incoming = [...new Set(body.matchIds)].sort();
+    const incoming = [
+      ...new Set(body.mergeExisting === true ? [...trackerState.selectedMatchIds, ...body.matchIds] : body.matchIds),
+    ].sort();
+    const seriesGroups =
+      body.mergeExisting === true
+        ? this.mergeSeriesGroupOverrides(trackerState.seriesGroupOverrides ?? [], body.seriesGroups)
+        : body.seriesGroups;
     const selectionChanged = incoming.join(",") !== trackerState.selectedMatchIds.join(",");
-    const seriesGroupsChanged = this.detectSeriesGroupChanges(trackerState, body.seriesGroups);
+    const seriesGroupsChanged = this.detectSeriesGroupChanges(trackerState, seriesGroups);
 
     const knownSummaries = new Map(Object.entries(trackerState.discoveredMatches));
-    const needsHydration = incoming.filter((id) => !knownSummaries.has(id));
+    const needsHydration = [...new Set(body.matchIds)].filter((id) => !knownSummaries.has(id));
 
     if (needsHydration.length > 0) {
       const hydrationResult = await this.hydrateMatchSummaries(trackerState, needsHydration);
@@ -1719,7 +1725,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       return selectMatchesContract.toResponse({ success: true });
     }
 
-    this.applySelectMatchesChanges(trackerState, incoming, body.seriesGroups, selectionChanged);
+    this.applySelectMatchesChanges(trackerState, incoming, seriesGroups, selectionChanged, body.mergeExisting === true);
 
     await this.setState(trackerState);
     this.notifyUserTracker(trackerState);
@@ -1734,11 +1740,22 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
         ["trackerId", trackerState.trackerId],
         ["gamertag", trackerState.gamertag],
         ["selectedCount", incoming.length],
-        ["seriesGroupCount", body.seriesGroups.length],
+        ["seriesGroupCount", seriesGroups.length],
       ]),
     );
 
     return selectMatchesContract.toResponse({ success: true });
+  }
+
+  private mergeSeriesGroupOverrides(
+    existing: IndividualTrackerSeriesGroupOverride[],
+    incoming: IndividualTrackerSeriesGroupOverride[],
+  ): IndividualTrackerSeriesGroupOverride[] {
+    const groups = new Map(existing.map((group) => [buildSeriesGroupKey(group.matchIds), group]));
+    for (const group of incoming) {
+      groups.set(buildSeriesGroupKey(group.matchIds), group);
+    }
+    return [...groups.values()];
   }
 
   private detectSeriesGroupChanges(
@@ -1787,6 +1804,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     incomingMatchIds: string[],
     incomingSeriesGroups: IndividualTrackerSeriesGroupOverride[],
     selectionChanged: boolean,
+    mergeExisting: boolean,
   ): void {
     trackerState.selectedMatchIds = incomingMatchIds;
     trackerState.seriesGroupOverrides = incomingSeriesGroups.map((group) => ({
@@ -1795,7 +1813,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       subtitleOverride: group.subtitleOverride,
     }));
 
-    if (selectionChanged && trackerState.activeSeries != null) {
+    if (selectionChanged && !mergeExisting && trackerState.activeSeries != null) {
       const syncedMatchIdSet = new Set(incomingMatchIds);
       trackerState.activeSeries.matchIds = trackerState.activeSeries.matchIds.filter((id) => syncedMatchIdSet.has(id));
     }

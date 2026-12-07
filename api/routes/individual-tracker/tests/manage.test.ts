@@ -923,14 +923,20 @@ describe("/api/individual-tracker manage routes", () => {
     const req = new Request("http://localhost/api/individual-tracker/manage/t1/matches", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ matchIds: ["match-1", "match-2"] }),
+      body: JSON.stringify({ matchIds: ["match-1", "match-2"], mergeExisting: true }),
     });
     const res = (await router.fetch(req, localEnv)) as Response;
 
     expect(res.status).toBe(200);
     const body = await res.json<SelectMatchesResponse>();
     expect(body.success).toBe(true);
-    expect(fetchSpy).toHaveBeenCalledWith("http://do/select-matches", expect.objectContaining({ method: "PUT" }));
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "http://do/select-matches",
+      expect.objectContaining({
+        method: "PUT",
+        body: JSON.stringify({ matchIds: ["match-1", "match-2"], seriesGroups: [], mergeExisting: true }),
+      }),
+    );
   });
 
   it("returns 404 on select matches when DO has no state (not yet started)", async () => {
