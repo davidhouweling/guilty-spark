@@ -224,8 +224,7 @@ export class OverlayPagePresenter {
       (item) => item.type === "series" && item.series.matches.some((match) => match.matchId === matchId),
     );
     const seriesId = this.seriesIdByMatchId.get(matchId) ?? (series?.type === "series" ? series.series.id : undefined);
-    const standalone =
-      timeline.some((item) => item.type === "match" && item.match.matchId === matchId) && seriesId == null;
+    const standalone = seriesId == null;
     this.config.store.setSelectedMatchId(matchId);
 
     const existingState = this.config.store.getSnapshot().matchStatsByMatchId.get(matchId);

@@ -114,35 +114,40 @@ function aPresenter(): OverlayPagePresenter {
 }
 
 describe("OverlayPagePresenter", () => {
-  it("loads match stats and builds loaded panel state", async () => {
+  it("loads condensed details when a selected match is not in the timeline", async () => {
     const store = new OverlayPageStore();
     const getMatchStats = vi.fn(async () => Promise.resolve(aFakeMatchStatsWith({ MatchId: "match-1" })));
     const haloClient = aFakeHaloClientWith({
       getMatchStats,
       getUsers: vi.fn(async (xuids: string[]) => Promise.resolve(aUsersFor(xuids))),
     });
+    const seriesMatchesService = aFakeSeriesMatchesServiceWith();
+    const getMatchDetails = vi.spyOn(seriesMatchesService, "getMatchDetails");
 
     const presenter = new OverlayPagePresenter({
       store,
       haloClient,
       medalMetadataResolver: new HaloMedalMetadataResolver(haloClient),
       matchAnalyticsService: aFakeMatchAnalyticsServiceWith(),
-      seriesMatchesService: aFakeSeriesMatchesServiceWith(),
+      seriesMatchesService,
+      trackerId: "tracker-1",
     });
 
     presenter.selectMatch("match-1");
 
     await waitFor(() => {
-      expect(store.getSnapshot().matchStatsByMatchId.get("match-1")?.status).toBe("loaded");
+      expect(store.getSnapshot().matchStatsByMatchId.get("match-1")?.status).toBe("condensed");
     });
 
     const model = presenter.present(store.getSnapshot());
     expect(model.selectedMatchId).toBe("match-1");
-    expect(model.matchStatsState?.status).toBe("loaded");
+    expect(model.matchStatsState?.status).toBe("condensed");
     expect(model.matchStatsPanelState?.status).toBe("loaded");
 
     presenter.selectMatch("match-1");
-    expect(getMatchStats).toHaveBeenCalledTimes(1);
+    expect(getMatchDetails).toHaveBeenCalledOnce();
+    expect(getMatchDetails).toHaveBeenCalledWith(["match-1"], "tracker-1");
+    expect(getMatchStats).not.toHaveBeenCalled();
   });
 
   it("loads analytics for preloaded matches in one batch service call", async () => {
@@ -173,18 +178,19 @@ describe("OverlayPagePresenter", () => {
     expect(getBatchMatchAnalytics).toHaveBeenCalledWith(matchIds, ["killMatrix", "scoreProgression"], undefined);
   });
 
-  it("maps load failures to error states", async () => {
+  it("reports selected-match detail failures without fetching raw stats", async () => {
     const store = new OverlayPageStore();
-    const haloClient = aFakeHaloClientWith({
-      getMatchStats: vi.fn(async () => Promise.reject(new Error("boom"))),
-    });
+    const haloClient = aFakeHaloClientWith();
+    const getMatchStats = vi.spyOn(haloClient, "getMatchStats");
+    const seriesMatchesService = aFakeSeriesMatchesServiceWith();
+    vi.spyOn(seriesMatchesService, "getMatchDetails").mockRejectedValue(new Error("boom"));
 
     const presenter = new OverlayPagePresenter({
       store,
       haloClient,
       medalMetadataResolver: new HaloMedalMetadataResolver(haloClient),
       matchAnalyticsService: aFakeMatchAnalyticsServiceWith(),
-      seriesMatchesService: aFakeSeriesMatchesServiceWith(),
+      seriesMatchesService,
     });
 
     presenter.selectMatch("match-1");
@@ -197,15 +203,13 @@ describe("OverlayPagePresenter", () => {
     expect(model.selectedMatchId).toBe("match-1");
     expect(model.matchStatsState?.status).toBe("error");
     expect(model.matchStatsPanelState?.status).toBe("error");
+    expect(getMatchStats).not.toHaveBeenCalled();
   });
 
-  it("keeps loaded state when users and analytics lookups fail", async () => {
+  it("keeps condensed details when selected-match analytics fail", async () => {
     const store = new OverlayPageStore();
-    const haloClient = aFakeHaloClientWith({
-      getMatchStats: vi.fn(async () => Promise.resolve(aFakeMatchStatsWith({ MatchId: "match-1" }))),
-      getUsers: vi.fn(async () => Promise.reject(new Error("users down"))),
-      getMedalsMetadataFile: vi.fn(async () => Promise.reject(new Error("medals down"))),
-    });
+    const haloClient = aFakeHaloClientWith();
+    const getMatchStats = vi.spyOn(haloClient, "getMatchStats");
 
     const matchAnalyticsService = aFakeMatchAnalyticsServiceWith();
     vi.spyOn(matchAnalyticsService, "getBatchMatchAnalytics").mockRejectedValue(new Error("analytics down"));
@@ -221,20 +225,26 @@ describe("OverlayPagePresenter", () => {
     presenter.selectMatch("match-1");
 
     await waitFor(() => {
-      expect(store.getSnapshot().matchStatsByMatchId.get("match-1")?.status).toBe("loaded");
+      const state = store.getSnapshot().matchStatsByMatchId.get("match-1");
+      expect(state?.status).toBe("condensed");
+      if (state?.status === "condensed") {
+        expect(state.panel.scoreProgressionStatus).toBe(ComponentLoaderStatus.ERROR);
+      }
     });
 
     const model = presenter.present(store.getSnapshot());
-    expect(model.matchStatsState?.status).toBe("loaded");
-    expect(model.matchStatsPanelState?.status).toBe("loaded");
+    expect(model.matchStatsState?.status).toBe("condensed");
+    expect(model.matchStatsPanelState).toMatchObject({
+      status: "loaded",
+      scoreProgressionStatus: ComponentLoaderStatus.ERROR,
+    });
+    expect(getMatchStats).not.toHaveBeenCalled();
   });
 
-  it("loads overlay stats before analytics resolves", async () => {
+  it("loads selected-match details before analytics resolves", async () => {
     const store = new OverlayPageStore();
-    const haloClient = aFakeHaloClientWith({
-      getMatchStats: vi.fn(async () => Promise.resolve(aFakeMatchStatsWith({ MatchId: "match-1" }))),
-      getUsers: vi.fn(async (xuids: string[]) => Promise.resolve(aUsersFor(xuids))),
-    });
+    const haloClient = aFakeHaloClientWith();
+    const getMatchStats = vi.spyOn(haloClient, "getMatchStats");
 
     const matchAnalyticsService = aFakeMatchAnalyticsServiceWith();
     let resolveAnalytics: ((value: Record<string, null>) => void) | undefined;
@@ -255,9 +265,9 @@ describe("OverlayPagePresenter", () => {
 
     await waitFor(() => {
       const state = store.getSnapshot().matchStatsByMatchId.get("match-1");
-      expect(state?.status).toBe("loaded");
-      if (state?.status === "loaded") {
-        expect(state.analyticsStatus).toBe(ComponentLoaderStatus.LOADING);
+      expect(state?.status).toBe("condensed");
+      if (state?.status === "condensed") {
+        expect(state.panel.scoreProgressionStatus).toBe(ComponentLoaderStatus.LOADING);
       }
     });
 
@@ -265,11 +275,12 @@ describe("OverlayPagePresenter", () => {
 
     await waitFor(() => {
       const state = store.getSnapshot().matchStatsByMatchId.get("match-1");
-      expect(state?.status).toBe("loaded");
-      if (state?.status === "loaded") {
-        expect(state.analyticsStatus).toBe(ComponentLoaderStatus.LOADED);
+      expect(state?.status).toBe("condensed");
+      if (state?.status === "condensed") {
+        expect(state.panel.scoreProgressionStatus).toBe(ComponentLoaderStatus.LOADED);
       }
     });
+    expect(getMatchStats).not.toHaveBeenCalled();
   });
 
   it("resolves medal metadata from the proxied medals file and caches it across loads", async () => {
@@ -681,12 +692,12 @@ describe("OverlayPagePresenter", () => {
       expect(getAnalytics).not.toHaveBeenCalled();
     });
 
-    it("reports unavailable standalone details as an error without a raw fallback", async () => {
+    it("reports unavailable unknown-match details as an error without a raw fallback", async () => {
       const store = new OverlayPageStore();
       const haloClient = aFakeHaloClientWith();
       const rawFetch = vi.spyOn(haloClient, "getMatchStats");
       const seriesMatchesService = aFakeSeriesMatchesServiceWith();
-      vi.spyOn(seriesMatchesService, "getMatchDetails").mockResolvedValue({
+      const getMatchDetails = vi.spyOn(seriesMatchesService, "getMatchDetails").mockResolvedValue({
         matchIds: ["match-1"],
         results: [{ status: "unavailable", matchId: "match-1", reason: "forbidden" }],
       });
@@ -698,13 +709,54 @@ describe("OverlayPagePresenter", () => {
         seriesMatchesService,
       });
 
-      presenter.selectMatch("match-1", [{ type: "match", match: aMatchTabWith() }]);
+      presenter.selectMatch("match-1");
       await waitFor(() => {
         expect(presenter.present(store.getSnapshot()).matchStatsPanelState).toEqual({
           status: "error",
           message: "Failed to load match stats",
         });
       });
+      expect(getMatchDetails).toHaveBeenCalledWith(["match-1"], undefined);
+      expect(rawFetch).not.toHaveBeenCalled();
+    });
+
+    it("keeps the active unknown-match selection when an earlier detail response arrives late", async () => {
+      const store = new OverlayPageStore();
+      const haloClient = aFakeHaloClientWith();
+      const rawFetch = vi.spyOn(haloClient, "getMatchStats");
+      const seriesMatchesService = aFakeSeriesMatchesServiceWith();
+      const firstResponse = await seriesMatchesService.getMatchDetails(["match-1"]);
+      const secondResponse = await seriesMatchesService.getMatchDetails(["match-2"]);
+      let resolveFirst: ((value: typeof firstResponse) => void) | undefined;
+      const getMatchDetails = vi.spyOn(seriesMatchesService, "getMatchDetails").mockImplementation(async (matchIds) => {
+        if (matchIds[0] === "match-1") {
+          return new Promise((resolve) => {
+            resolveFirst = resolve;
+          });
+        }
+        return secondResponse;
+      });
+      const presenter = new OverlayPagePresenter({
+        store,
+        haloClient,
+        medalMetadataResolver: new HaloMedalMetadataResolver(haloClient),
+        matchAnalyticsService: aFakeMatchAnalyticsServiceWith(),
+        seriesMatchesService,
+      });
+
+      presenter.selectMatch("match-1");
+      presenter.selectMatch("match-2");
+      await waitFor(() => {
+        expect(presenter.present(store.getSnapshot()).matchStatsState?.status).toBe("condensed");
+      });
+      resolveFirst?.(firstResponse);
+      await Promise.resolve();
+
+      expect(presenter.present(store.getSnapshot())).toMatchObject({
+        selectedMatchId: "match-2",
+        matchStatsState: { status: "condensed", detail: { matchId: "match-2" } },
+      });
+      expect(getMatchDetails).toHaveBeenCalledTimes(2);
       expect(rawFetch).not.toHaveBeenCalled();
     });
 
