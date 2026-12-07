@@ -561,7 +561,86 @@ describe("LiveTrackerPresenter live detail integration", () => {
     vi.useFakeTimers();
   });
 
-  it("pauses core requests without losing resolved cores and resumes after view changes", async () => {
+  it.each([
+    [true, false],
+    [false, false],
+    [true, true],
+    [false, true],
+  ])(
+    "retains in-flight outcomes when resume-before-completion is %s and failure is %s",
+    async (resumeBeforeCompletion, fails) => {
+      const store = new MockLiveTrackerStore();
+      const connection = new MockLiveTrackerConnection();
+      const liveTrackerService = new MockLiveTrackerService();
+      vi.spyOn(liveTrackerService, "connect").mockResolvedValue(connection);
+      const service = aFakeSeriesMatchesServiceWith();
+      const first = await service.getMatchCore("first");
+      let releaseFirst: ((value: typeof first) => void) | undefined;
+      let rejectFirst: ((error: Error) => void) | undefined;
+      const core = vi.spyOn(service, "getMatchCore").mockImplementationOnce(
+        async () =>
+          new Promise((resolve, reject) => {
+            releaseFirst = resolve;
+            rejectFirst = reject;
+          }),
+      );
+      vi.spyOn(service, "getSeriesDetail").mockImplementation(async () => new Promise(() => undefined));
+      const presenter = createPresenter({
+        getUrl: () => new URL("http://localhost/tracker?server=1&queue=3"),
+        liveTrackerService,
+        store,
+        seriesMatchesService: service,
+        enableMatchCore: true,
+      });
+      presenter.setCoreRequestsEnabled(false);
+      presenter.start();
+      await vi.runAllTimersAsync();
+      const summary = Preconditions.checkExists(sampleLiveTrackerStateMessage.data.matchSummaries[0]);
+      connection.emitMessage({
+        ...sampleLiveTrackerStateMessage,
+        data: {
+          ...sampleLiveTrackerStateMessage.data,
+          matchSummaries: [
+            { ...summary, matchId: "first" },
+            { ...summary, matchId: "second" },
+          ],
+        },
+      });
+      await vi.runAllTimersAsync();
+      expect(core).not.toHaveBeenCalled();
+      presenter.setCoreRequestsEnabled(true);
+      await vi.runAllTimersAsync();
+      expect(core.mock.calls).toEqual([["first"]]);
+      presenter.setCoreRequestsEnabled(false);
+      if (resumeBeforeCompletion) {
+        presenter.setCoreRequestsEnabled(true);
+        await vi.runAllTimersAsync();
+        expect(core.mock.calls).toEqual([["first"]]);
+      }
+      if (fails) {
+        Preconditions.checkExists(rejectFirst)(new Error("core failed"));
+      } else {
+        Preconditions.checkExists(releaseFirst)(first);
+      }
+      await vi.runAllTimersAsync();
+      expect(store.getSnapshot().matchCoreById.get("first")).toEqual(
+        fails ? { status: "error", message: "core failed" } : first,
+      );
+      if (!resumeBeforeCompletion) {
+        expect(core.mock.calls).toEqual([["first"]]);
+        presenter.setCoreRequestsEnabled(true);
+      }
+      await vi.runAllTimersAsync();
+      expect(core.mock.calls).toEqual([["first"], ["second"]]);
+      presenter.setCoreRequestsEnabled(false);
+      presenter.setCoreRequestsEnabled(true);
+      await vi.runAllTimersAsync();
+      expect(core).toHaveBeenCalledTimes(2);
+      presenter.dispose();
+    },
+  );
+
+  it("invalidates a paused in-flight core when tracker identity changes", async () => {
     const store = new MockLiveTrackerStore();
     const connection = new MockLiveTrackerConnection();
     const liveTrackerService = new MockLiveTrackerService();
@@ -583,38 +662,24 @@ describe("LiveTrackerPresenter live detail integration", () => {
       seriesMatchesService: service,
       enableMatchCore: true,
     });
-    presenter.setCoreRequestsEnabled(false);
+    const summary = Preconditions.checkExists(sampleLiveTrackerStateMessage.data.matchSummaries[0]);
+    const message = {
+      ...sampleLiveTrackerStateMessage,
+      data: { ...sampleLiveTrackerStateMessage.data, matchSummaries: [{ ...summary, matchId: "first" }] },
+    };
     presenter.start();
     await vi.runAllTimersAsync();
-    const summary = Preconditions.checkExists(sampleLiveTrackerStateMessage.data.matchSummaries[0]);
-    connection.emitMessage({
-      ...sampleLiveTrackerStateMessage,
-      data: {
-        ...sampleLiveTrackerStateMessage.data,
-        matchSummaries: [
-          { ...summary, matchId: "first" },
-          { ...summary, matchId: "second" },
-        ],
-      },
-    });
-    await vi.runAllTimersAsync();
-    expect(core).not.toHaveBeenCalled();
-    presenter.setCoreRequestsEnabled(true);
-    await vi.runAllTimersAsync();
-    expect(core.mock.calls).toEqual([["first"]]);
+    connection.emitMessage(message);
     presenter.setCoreRequestsEnabled(false);
+    connection.emitMessage({ ...message, data: { ...message.data, guildId: "other-guild" } });
     Preconditions.checkExists(releaseFirst)(first);
     await vi.runAllTimersAsync();
-    expect(core.mock.calls).toEqual([["first"]]);
     expect(store.getSnapshot().matchCoreById.get("first")?.status).toBe("pending");
+    expect(core).toHaveBeenCalledTimes(1);
     presenter.setCoreRequestsEnabled(true);
     await vi.runAllTimersAsync();
-    expect(core.mock.calls).toEqual([["first"], ["first"], ["second"]]);
+    expect(core.mock.calls).toEqual([["first"], ["first"]]);
     expect(store.getSnapshot().matchCoreById.get("first")?.status).toBe("resolved");
-    presenter.setCoreRequestsEnabled(false);
-    presenter.setCoreRequestsEnabled(true);
-    await vi.runAllTimersAsync();
-    expect(core).toHaveBeenCalledTimes(3);
     presenter.dispose();
   });
 
@@ -1115,6 +1180,7 @@ describe("LiveTrackerPresenter live detail integration", () => {
     expect([...store.getSnapshot().matchCoreById.keys()]).toEqual(["new"]);
     expect(store.getSnapshot().matchCoreById.get("new")).toEqual({ status: "pending" });
     presenter.retrySeriesDetails();
+    presenter.setCoreRequestsEnabled(false);
     presenter.dispose();
     const disposedSnapshot = store.getSnapshot();
     Preconditions.checkExists(resolveNew)(await aFakeSeriesMatchesServiceWith().getMatchCore("new"));
@@ -1157,7 +1223,9 @@ describe("LiveTrackerPresenter live detail integration", () => {
     presenter.start();
     await vi.runAllTimersAsync();
     connection.emitMessage(message("old"));
+    presenter.setCoreRequestsEnabled(false);
     connection.emitMessage(message("new"));
+    presenter.setCoreRequestsEnabled(true);
     Preconditions.checkExists(rejectOld)(new Error("stale failure"));
     await vi.runAllTimersAsync();
     expect(core.mock.calls).toEqual([["old"], ["new"]]);

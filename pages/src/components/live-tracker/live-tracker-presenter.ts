@@ -749,7 +749,7 @@ export class LiveTrackerPresenter {
     }
     this.coreRequestsEnabled = enabled;
     if (!enabled) {
-      this.resetCoreRequests();
+      this.pendingCoreMatchIds = [];
       return;
     }
     const snapshot = this.config.store.getSnapshot();
@@ -1165,7 +1165,7 @@ export class LiveTrackerPresenter {
 
   private async fetchCoreMatchesAsync(): Promise<void> {
     this.coreLoading = true;
-    while (!this.isDisposed && this.pendingCoreMatchIds.length > 0) {
+    while (!this.isDisposed && this.coreRequestsEnabled && this.pendingCoreMatchIds.length > 0) {
       const matchId = this.pendingCoreMatchIds.shift();
       if (matchId == null) {
         break;
