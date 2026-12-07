@@ -4,6 +4,7 @@ import type { CoreMatchDetail, SeriesDetailResponse } from "@guilty-spark/shared
 import type { LiveTrackerConnectionStatus } from "../../services/live-tracker/types";
 import type { SeriesMatchAnalyticsById } from "../series-stats/types";
 import { ComponentLoaderStatus } from "../component-loader/component-loader";
+import type { LiveFullMatchState } from "./types";
 
 export type LiveTrackerConnectionState = "idle" | LiveTrackerConnectionStatus;
 
@@ -32,6 +33,7 @@ export interface LiveTrackerSnapshot {
   // Core results are match-local and never replace authoritative series detail.
   // Missing IDs are outside the snapshot (or loading is disabled); covered IDs have full detail.
   readonly matchCoreById: ReadonlyMap<string, LiveMatchCoreState>;
+  readonly fullMatchById: ReadonlyMap<string, LiveFullMatchState>;
   readonly seriesAnalyticsByMatchId: SeriesMatchAnalyticsById;
   readonly livePreSeriesResponse: LivePreSeriesResponse | null;
   readonly livePreSeriesStatus: ComponentLoaderStatus;
@@ -63,6 +65,7 @@ export class LiveTrackerStore implements LiveTrackerStoreApi {
       seriesDetailStatus: ComponentLoaderStatus.PENDING,
       seriesDetailError: null,
       matchCoreById: new Map(),
+      fullMatchById: new Map(),
       seriesAnalyticsByMatchId: new Map(),
       livePreSeriesResponse: null,
       livePreSeriesStatus: ComponentLoaderStatus.PENDING,

@@ -38,9 +38,16 @@ import type {
   LiveTrackerMatchSubstitutions,
   LiveTrackerSubstitutionRenderModel,
   LiveTrackerStateRenderModel,
+  LiveFullMatchState,
 } from "./types";
 import { getMatchGameInfo, toLiveTrackerStateRenderModel } from "./state-render-model";
 import { reconcileRosterNotices } from "./reconcile-roster-notices";
+import {
+  beginFullMatches,
+  failFullMatches,
+  reconcileLiveMatches,
+  settleFullMatches,
+} from "./live-match-reconciliation";
 
 interface Config {
   readonly liveTrackerService: LiveTrackerService;
@@ -397,6 +404,7 @@ export class LiveTrackerPresenter {
       seriesDetailStatus: snapshot.seriesDetailStatus,
       seriesDetailError: snapshot.seriesDetailError,
       matchCoreById: snapshot.matchCoreById,
+      reconciledMatches: reconcileLiveMatches(snapshot.fullMatchById, snapshot.matchCoreById),
       seriesAnalyticsByMatchId: snapshot.seriesAnalyticsByMatchId,
       detailViewModel:
         detailModel == null || matchesAreCurrent
@@ -668,6 +676,7 @@ export class LiveTrackerPresenter {
         seriesDetailStatus: ComponentLoaderStatus.PENDING,
         seriesDetailError: null,
         matchCoreById: new Map(),
+        fullMatchById: new Map(),
         livePreSeriesResponse: null,
         livePreSeriesStatus: ComponentLoaderStatus.PENDING,
         livePreSeriesError: null,
@@ -707,6 +716,7 @@ export class LiveTrackerPresenter {
             seriesDetailStatus: ComponentLoaderStatus.PENDING,
             seriesDetailError: null,
             matchCoreById: new Map(),
+            fullMatchById: new Map(),
             livePreSeriesResponse: null,
             livePreSeriesStatus: ComponentLoaderStatus.PENDING,
             livePreSeriesError: null,
@@ -1022,7 +1032,12 @@ export class LiveTrackerPresenter {
     const identityChanged = this.detailIdentityKey !== request.identityKey;
     const seriesDetail = invalidateDetail ? null : currentSnapshot.seriesDetail;
     const matchCoreById = sourceChanged
-      ? this.updateCoreMatches(request.matchIds, seriesDetail, identityChanged)
+      ? this.updateCoreMatches(
+          request.matchIds,
+          seriesDetail,
+          identityChanged,
+          invalidateDetail ? new Map() : currentSnapshot.fullMatchById,
+        )
       : currentSnapshot.matchCoreById;
     this.config.store.setSnapshot({
       ...currentSnapshot,
@@ -1036,6 +1051,7 @@ export class LiveTrackerPresenter {
         : currentSnapshot.seriesDetailStatus,
       seriesDetailError: invalidateDetail ? null : currentSnapshot.seriesDetailError,
       matchCoreById,
+      fullMatchById: invalidateDetail ? new Map() : currentSnapshot.fullMatchById,
     });
     this.updateLivePreSeries(message);
 
@@ -1060,6 +1076,7 @@ export class LiveTrackerPresenter {
         seriesDetailStatus: ComponentLoaderStatus.PENDING,
         seriesDetailError: null,
         matchCoreById: new Map(),
+        fullMatchById: new Map(),
       });
       return;
     }
@@ -1077,6 +1094,7 @@ export class LiveTrackerPresenter {
     matchIds: readonly string[],
     detail: SeriesDetailResponse | null,
     identityChanged: boolean,
+    fullById: ReadonlyMap<string, LiveFullMatchState> = new Map(),
   ): ReadonlyMap<string, LiveMatchCoreState> {
     if (this.config.enableMatchCore !== true) {
       return new Map();
@@ -1088,6 +1106,11 @@ export class LiveTrackerPresenter {
     const resolved = new Set(
       detail?.matches.results.filter((result) => result.status === "resolved").map((result) => result.matchId),
     );
+    for (const [id, full] of fullById) {
+      if (full.detail != null) {
+        resolved.add(id);
+      }
+    }
     const previous = identityChanged
       ? new Map<string, LiveMatchCoreState>()
       : this.config.store.getSnapshot().matchCoreById;
@@ -1178,6 +1201,8 @@ export class LiveTrackerPresenter {
       seriesDetail: retainDetail ? current.seriesDetail : null,
       seriesDetailStatus: ComponentLoaderStatus.LOADING,
       seriesDetailError: null,
+      fullMatchById:
+        this.config.enableMatchCore === true ? beginFullMatches(request.matchIds, current.fullMatchById) : new Map(),
     });
     void this.fetchSeriesDetailAsync(request, generation);
   }
@@ -1200,10 +1225,12 @@ export class LiveTrackerPresenter {
         return;
       }
       const current = this.config.store.getSnapshot();
+      const message = error instanceof Error ? error.message : "Unable to load series stats";
       this.config.store.setSnapshot({
         ...current,
         seriesDetailStatus: ComponentLoaderStatus.ERROR,
-        seriesDetailError: error instanceof Error ? error.message : "Unable to load series stats",
+        seriesDetailError: message,
+        fullMatchById: failFullMatches(current.fullMatchById, message),
       });
     }
   }
@@ -1216,11 +1243,13 @@ export class LiveTrackerPresenter {
     const seriesDetail = hasFetchFailures ? (current.seriesDetail ?? response) : response;
     const matchIds =
       current.lastStateMessage == null ? [] : createSeriesDetailRequest(current.lastStateMessage).matchIds;
-    const matchCoreById = this.updateCoreMatches(matchIds, seriesDetail, false);
+    const fullMatchById = settleFullMatches(current.fullMatchById, response.matches.results);
+    const matchCoreById = this.updateCoreMatches(matchIds, seriesDetail, false, fullMatchById);
     this.config.store.setSnapshot({
       ...current,
       seriesDetail,
       matchCoreById,
+      fullMatchById,
       seriesDetailStatus: hasFetchFailures ? ComponentLoaderStatus.ERROR : ComponentLoaderStatus.LOADED,
       seriesDetailError: hasFetchFailures ? "Unable to load some match details" : null,
     });
