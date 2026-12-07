@@ -51,7 +51,7 @@ describe("AddTrackerDialogPresenter", () => {
     it("ignores a search response after close and reopen", async () => {
       let resolveSearch!: (result: null) => void;
       const service = aFakeIndividualTrackerServiceWith();
-      vi.spyOn(service, "searchGamertag").mockImplementation(
+      const search = vi.spyOn(service, "searchGamertag").mockImplementation(
         async () =>
           new Promise<null>((resolve) => {
             resolveSearch = resolve;
@@ -64,7 +64,7 @@ describe("AddTrackerDialogPresenter", () => {
       presenter.setOpen(true);
       presenter.setQuery("New query");
       resolveSearch(null);
-      await Promise.resolve();
+      await search.mock.results[0]?.value;
       expect(store.getSnapshot().query).toBe("New query");
       expect(store.getSnapshot().searchError).toBeNull();
     });
@@ -216,7 +216,7 @@ describe("AddTrackerDialogPresenter", () => {
     it("ignores stale responses after dispose", async () => {
       let resolveSearch!: (v: null) => void;
       const service = aFakeIndividualTrackerServiceWith({ searchResult: null });
-      vi.spyOn(service, "searchGamertag").mockImplementation(
+      const search = vi.spyOn(service, "searchGamertag").mockImplementation(
         async () =>
           new Promise<null>((resolve) => {
             resolveSearch = resolve;
@@ -229,7 +229,7 @@ describe("AddTrackerDialogPresenter", () => {
       presenter.dispose();
       resolveSearch(null);
 
-      await Promise.resolve();
+      await search.mock.results[0]?.value;
 
       expect(store.getSnapshot().searching).toBe(true);
     });
@@ -304,6 +304,69 @@ describe("AddTrackerDialogPresenter", () => {
   });
 
   describe("startTracker", () => {
+    it("reloads interrupted initial history after a failed start and ignores its stale response", async () => {
+      let resolveHistory!: (value: Awaited<ReturnType<IndividualTrackerService["getCondensedMatchHistory"]>>) => void;
+      const service = aFakeIndividualTrackerServiceWith();
+      const history = vi
+        .spyOn(service, "getCondensedMatchHistory")
+        .mockImplementationOnce(
+          async () =>
+            new Promise((resolve) => {
+              resolveHistory = resolve;
+            }),
+        )
+        .mockResolvedValueOnce({
+          matches: [aFakePreparedMatchHistoryEntryWith({ matchId: "reloaded" })],
+          suggestedGroupings: [],
+        });
+      vi.spyOn(service, "startTracker").mockRejectedValue(new Error("Start failed"));
+      const { store, presenter } = buildPresenter({ service });
+      presenter.setQuery("Chief");
+      presenter.search();
+      await vi.waitFor(() => {
+        expect(history).toHaveBeenCalledOnce();
+      });
+
+      presenter.startTracker();
+      await vi.waitFor(() => {
+        expect(store.getSnapshot().matches[0]?.matchId).toBe("reloaded");
+      });
+      expect(store.getSnapshot().searchError).toBe("Start failed");
+      resolveHistory({ matches: [aFakePreparedMatchHistoryEntryWith({ matchId: "stale" })], suggestedGroupings: [] });
+      await history.mock.results[0]?.value;
+      expect(store.getSnapshot().matches[0]?.matchId).toBe("reloaded");
+      expect(history).toHaveBeenCalledTimes(2);
+    });
+
+    it("reports both errors when reloading interrupted history also fails", async () => {
+      let resolveHistory!: (value: Awaited<ReturnType<IndividualTrackerService["getCondensedMatchHistory"]>>) => void;
+      const service = aFakeIndividualTrackerServiceWith();
+      const history = vi
+        .spyOn(service, "getCondensedMatchHistory")
+        .mockImplementationOnce(
+          async () =>
+            new Promise((resolve) => {
+              resolveHistory = resolve;
+            }),
+        )
+        .mockRejectedValueOnce(new Error("History failed"));
+      vi.spyOn(service, "startTracker").mockRejectedValue(new Error("Start failed"));
+      const { store, presenter } = buildPresenter({ service });
+      presenter.setQuery("Chief");
+      presenter.search();
+      await vi.waitFor(() => {
+        expect(history).toHaveBeenCalledOnce();
+      });
+
+      presenter.startTracker();
+      await vi.waitFor(() => {
+        expect(store.getSnapshot().searchError).toBe("Start failed History failed");
+      });
+      expect(store.getSnapshot().loadingMatches).toBe(false);
+      resolveHistory({ matches: [], suggestedGroupings: [] });
+      await history.mock.results[0]?.value;
+    });
+
     it("allows starting while history is loading and clears the stale loading state", () => {
       const service = aFakeIndividualTrackerServiceWith();
       const start = vi.spyOn(service, "startTracker");
@@ -401,7 +464,7 @@ describe("AddTrackerDialogPresenter", () => {
     it("ignores a start response after disposal", async () => {
       let resolveStart!: (value: Awaited<ReturnType<IndividualTrackerService["startTracker"]>>) => void;
       const service = aFakeIndividualTrackerServiceWith();
-      vi.spyOn(service, "startTracker").mockImplementation(
+      const start = vi.spyOn(service, "startTracker").mockImplementation(
         async () =>
           new Promise((resolve) => {
             resolveStart = resolve;
@@ -413,7 +476,7 @@ describe("AddTrackerDialogPresenter", () => {
       presenter.startTracker();
       presenter.dispose();
       resolveStart({ tracker: aFakeTrackerWith() });
-      await Promise.resolve();
+      await start.mock.results[0]?.value;
       expect(onTrackerStarted).not.toHaveBeenCalled();
       expect(store.getSnapshot().busy).toBe(true);
     });

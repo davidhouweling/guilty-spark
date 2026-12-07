@@ -40,6 +40,7 @@ export class AddTrackerDialogPresenter {
   private isDisposed = false;
   private isOpen = true;
   private generation = 0;
+  private initialMatchesGeneration: number | null = null;
 
   public constructor(config: Config) {
     this.config = config;
@@ -217,9 +218,10 @@ export class AddTrackerDialogPresenter {
     if (snapshot.result == null || snapshot.busy || snapshot.completion != null) {
       return;
     }
+    const resumeInitialMatches = this.initialMatchesGeneration === this.generation;
     this.generation++;
     this.config.store.batchUpdate({ busy: true, searchError: null, searching: false, loadingMatches: false });
-    this.runStartTracker(snapshot.result.gamertag, snapshot.result.xuid);
+    this.runStartTracker(snapshot.result.gamertag, snapshot.result.xuid, resumeInitialMatches);
   }
 
   private isLocked(): boolean {
@@ -272,6 +274,7 @@ export class AddTrackerDialogPresenter {
   }
 
   private runLoadInitialMatches(xuid: string): void {
+    this.initialMatchesGeneration = this.generation;
     void this.doLoadInitialMatches(xuid);
   }
 
@@ -288,6 +291,7 @@ export class AddTrackerDialogPresenter {
       if (this.isDisposed || generation !== this.generation) {
         return;
       }
+      this.initialMatchesGeneration = null;
       const nextSeriesGroups = alignSeriesGroupsToGroupings(firstResponse.suggestedGroupings, []);
       this.config.store.batchUpdate({
         matches: firstResponse.matches,
@@ -301,9 +305,12 @@ export class AddTrackerDialogPresenter {
       if (this.isDisposed || generation !== this.generation) {
         return;
       }
+      this.initialMatchesGeneration = null;
+      const { searchError } = this.config.store.getSnapshot();
+      const historyError = err instanceof Error ? err.message : "Failed to load match history.";
       this.config.store.batchUpdate({
         loadingMatches: false,
-        searchError: err instanceof Error ? err.message : "Failed to load match history.",
+        searchError: searchError == null ? historyError : `${searchError} ${historyError}`,
       });
     }
   }
@@ -335,11 +342,11 @@ export class AddTrackerDialogPresenter {
     }
   }
 
-  private runStartTracker(gamertag: string, xuid: string): void {
-    void this.doStartTracker(gamertag, xuid);
+  private runStartTracker(gamertag: string, xuid: string, resumeInitialMatches: boolean): void {
+    void this.doStartTracker(gamertag, xuid, resumeInitialMatches);
   }
 
-  private async doStartTracker(gamertag: string, xuid: string): Promise<void> {
+  private async doStartTracker(gamertag: string, xuid: string, resumeInitialMatches: boolean): Promise<void> {
     try {
       await this.config.individualTrackerService.startTracker({ gamertag, xuid });
       if (this.isDisposed) {
@@ -352,7 +359,11 @@ export class AddTrackerDialogPresenter {
       this.config.store.batchUpdate({
         busy: false,
         searchError: err instanceof Error ? err.message : "Failed to start tracker.",
+        loadingMatches: resumeInitialMatches,
       });
+      if (resumeInitialMatches) {
+        this.runLoadInitialMatches(xuid);
+      }
       return;
     }
     this.finish();
