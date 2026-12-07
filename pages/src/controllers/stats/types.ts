@@ -12,6 +12,7 @@ export interface MatchDetailAnalyticsInput {
   readonly teamColors: readonly TeamColor[];
   readonly teamSize: number | null;
   readonly teamNameByTeamId?: ReadonlyMap<number, string> | undefined;
+  readonly pendingCore?: boolean | undefined;
 }
 
 export interface MatchDetailAnalyticsData {

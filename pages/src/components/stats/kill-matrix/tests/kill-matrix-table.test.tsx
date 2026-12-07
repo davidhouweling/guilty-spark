@@ -58,6 +58,27 @@ describe("KillMatrixTable", () => {
     expect(screen.getByText("Deaths")).toBeInTheDocument();
   });
 
+  it("uses neutral match-team labels in the matrix and head-to-head dialog", async () => {
+    const user = userEvent.setup();
+    const pivotData = KillMatrixFormatter.pivot([
+      {
+        key: "111:222",
+        killer: { xuid: "111", gamertag: "Loading player…", teamId: 7 },
+        victim: { xuid: "222", gamertag: "Loading player…", teamId: 9 },
+        count: 3,
+        perfects: 1,
+        classification: "enemy-kill",
+      },
+    ]);
+    render(<KillMatrixTable pivotData={pivotData} ariaLabel="Kill matrix" emptyMessage="Empty" neutralTeams={true} />);
+    expect(screen.queryByTestId("team-icon-7")).not.toBeInTheDocument();
+    expect(screen.getByText("Match team 7")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Loading player… vs Loading player… head to head" }));
+    const dialog = screen.getByRole("dialog", { name: "Head to head" });
+    expect(within(dialog).getByText("Match team 9")).toBeInTheDocument();
+    expect(within(dialog).queryByTestId("team-icon-9")).not.toBeInTheDocument();
+  });
+
   it("renders the full series matrix with latest team labels when cross-team layout is requested after swaps", async () => {
     const user = userEvent.setup();
     const model = new SeriesDetailStatsViewModelPresenter(new StatsDetailController()).present(

@@ -38,6 +38,7 @@ interface KillMatrixTableProps {
   readonly crossTeamData?: KillMatrixCrossTeamData;
   readonly swappedCrossTeamData?: KillMatrixCrossTeamData;
   readonly useCrossTeamLayout?: boolean | undefined;
+  readonly neutralTeams?: boolean | undefined;
 }
 
 export function KillMatrixTable({
@@ -54,6 +55,7 @@ export function KillMatrixTable({
   crossTeamData,
   swappedCrossTeamData,
   useCrossTeamLayout = false,
+  neutralTeams = false,
 }: KillMatrixTableProps): React.ReactElement {
   const effectiveStatus = status ?? ComponentLoaderStatus.LOADED;
 
@@ -96,7 +98,8 @@ export function KillMatrixTable({
 
   const renderPlayerHeader = (gamertag: string, teamId: number | null): React.ReactNode => (
     <span className={styles.playerHeader}>
-      {teamId != null && <TeamIcon teamId={teamId} size="x-small" />}
+      {teamId != null &&
+        (neutralTeams ? <span>Match team {teamId}</span> : <TeamIcon teamId={teamId} size="x-small" />)}
       {gamertag}
     </span>
   );
@@ -183,7 +186,7 @@ export function KillMatrixTable({
     }
 
     return cols;
-  }, [effectiveStatus, xAxisLabel, yAxisLabel, activeCrossTeamData, teamColors]);
+  }, [effectiveStatus, xAxisLabel, yAxisLabel, activeCrossTeamData, teamColors, neutralTeams]);
 
   const columns = useMemo<SortableTableColumn<KillMatrixPivotRow>[]>(() => {
     if (effectiveStatus !== ComponentLoaderStatus.LOADED) {
@@ -248,7 +251,7 @@ export function KillMatrixTable({
     }
 
     return cols;
-  }, [effectiveStatus, yAxisLabel, activePivotData.columnHeaders, pivotData.tableRows, teamColors]);
+  }, [effectiveStatus, yAxisLabel, activePivotData.columnHeaders, pivotData.tableRows, teamColors, neutralTeams]);
 
   const firstTeamId = playerHeaders?.[0]?.teamId ?? null;
   const crossTeamRowHeaders = playerHeaders?.filter((h) => h.teamId === firstTeamId) ?? [];
@@ -314,6 +317,7 @@ export function KillMatrixTable({
     crossTeamColCount,
     isCrossTeamTransposedActive,
     teamColors,
+    neutralTeams,
   ]);
 
   const activeRowCount =
@@ -379,7 +383,7 @@ export function KillMatrixTable({
     }
 
     return cols;
-  }, [yAxisLabel, playerHeaders, teamColors]);
+  }, [yAxisLabel, playerHeaders, teamColors, neutralTeams]);
 
   const shimmerRows = useMemo(() => Array.from({ length: playerCount }, (_, i) => ({ index: i })), [playerCount]);
 
@@ -446,6 +450,7 @@ export function KillMatrixTable({
       />
       <KillMatrixH2HDialog
         data={h2hData}
+        neutralTeams={neutralTeams}
         onClose={() => {
           setH2hData(null);
         }}

@@ -73,7 +73,12 @@ interface MatchDetailSectionProps {
   readonly onAnalyticsTabSelected?: ((module: AnalyticsModule, matchId?: string) => void) | undefined;
 }
 
-function MatchDetailSection({ detail, noGutter, wide, onAnalyticsTabSelected }: MatchDetailSectionProps): ReactElement {
+export function MatchDetailSection({
+  detail,
+  noGutter,
+  wide,
+  onAnalyticsTabSelected,
+}: MatchDetailSectionProps): ReactElement {
   const statsGutter = noGutter === true || wide === true ? "0" : undefined;
 
   return (
@@ -106,6 +111,7 @@ function MatchDetailSection({ detail, noGutter, wide, onAnalyticsTabSelected }: 
           killMatrixStatus={detail.killMatrixStatus}
           scoreProgressionStatus={detail.scoreProgressionStatus}
           scoreProgressionViewData={detail.scoreProgressionViewData}
+          pendingCore={detail.pendingCore}
           onAnalyticsTabSelected={(module): void => onAnalyticsTabSelected?.(module, detail.matchId)}
         />
       ) : (

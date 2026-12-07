@@ -561,6 +561,63 @@ describe("LiveTrackerPresenter live detail integration", () => {
     vi.useFakeTimers();
   });
 
+  it("pauses core requests without losing resolved cores and resumes after view changes", async () => {
+    const store = new MockLiveTrackerStore();
+    const connection = new MockLiveTrackerConnection();
+    const liveTrackerService = new MockLiveTrackerService();
+    vi.spyOn(liveTrackerService, "connect").mockResolvedValue(connection);
+    const service = aFakeSeriesMatchesServiceWith();
+    const first = await service.getMatchCore("first");
+    let releaseFirst: ((value: typeof first) => void) | undefined;
+    const core = vi.spyOn(service, "getMatchCore").mockImplementationOnce(
+      async () =>
+        new Promise((resolve) => {
+          releaseFirst = resolve;
+        }),
+    );
+    vi.spyOn(service, "getSeriesDetail").mockImplementation(async () => new Promise(() => undefined));
+    const presenter = createPresenter({
+      getUrl: () => new URL("http://localhost/tracker?server=1&queue=3"),
+      liveTrackerService,
+      store,
+      seriesMatchesService: service,
+      enableMatchCore: true,
+    });
+    presenter.setCoreRequestsEnabled(false);
+    presenter.start();
+    await vi.runAllTimersAsync();
+    const summary = Preconditions.checkExists(sampleLiveTrackerStateMessage.data.matchSummaries[0]);
+    connection.emitMessage({
+      ...sampleLiveTrackerStateMessage,
+      data: {
+        ...sampleLiveTrackerStateMessage.data,
+        matchSummaries: [
+          { ...summary, matchId: "first" },
+          { ...summary, matchId: "second" },
+        ],
+      },
+    });
+    await vi.runAllTimersAsync();
+    expect(core).not.toHaveBeenCalled();
+    presenter.setCoreRequestsEnabled(true);
+    await vi.runAllTimersAsync();
+    expect(core.mock.calls).toEqual([["first"]]);
+    presenter.setCoreRequestsEnabled(false);
+    Preconditions.checkExists(releaseFirst)(first);
+    await vi.runAllTimersAsync();
+    expect(core.mock.calls).toEqual([["first"]]);
+    expect(store.getSnapshot().matchCoreById.get("first")?.status).toBe("pending");
+    presenter.setCoreRequestsEnabled(true);
+    await vi.runAllTimersAsync();
+    expect(core.mock.calls).toEqual([["first"], ["first"], ["second"]]);
+    expect(store.getSnapshot().matchCoreById.get("first")?.status).toBe("resolved");
+    presenter.setCoreRequestsEnabled(false);
+    presenter.setCoreRequestsEnabled(true);
+    await vi.runAllTimersAsync();
+    expect(core).toHaveBeenCalledTimes(3);
+    presenter.dispose();
+  });
+
   it("stops queued unique cores when full detail resolves first", async () => {
     const store = new MockLiveTrackerStore();
     const connection = new MockLiveTrackerConnection();
