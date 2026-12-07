@@ -243,7 +243,12 @@ export class AddTrackerDialogPresenter {
       void this.importMatchesAsync(this.pendingImport);
       return;
     }
-    if (snapshot.result == null || snapshot.completion != null || snapshot.importError != null || snapshot.startOutcomeUnknown) {
+    if (
+      snapshot.result == null ||
+      snapshot.completion != null ||
+      snapshot.importError != null ||
+      snapshot.startOutcomeUnknown
+    ) {
       return;
     }
     const selectedMatchIds = [...new Set(snapshot.selectedMatchIds)];
