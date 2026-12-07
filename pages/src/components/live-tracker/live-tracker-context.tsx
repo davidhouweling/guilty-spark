@@ -335,6 +335,7 @@ export function useSeriesDetailState(
   | "detailViewModel"
   | "seriesAnalyticsByMatchId"
   | "pendingMatchHeaders"
+  | "reconciledMatches"
 > {
   const { model } = useLiveTrackerContext();
   const presenter = useMemo(() => new SeriesDetailStatsViewModelPresenter(new StatsDetailController()), []);
@@ -363,5 +364,6 @@ export function useSeriesDetailState(
     detailViewModel,
     seriesAnalyticsByMatchId: model.seriesAnalyticsByMatchId,
     pendingMatchHeaders: model.pendingMatchHeaders,
+    reconciledMatches: model.reconciledMatches,
   };
 }

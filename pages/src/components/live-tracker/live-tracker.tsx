@@ -14,13 +14,14 @@ import { DEFAULT_TEAM_COLORS, getTeamColorOrDefault } from "../team-colors/team-
 import { gameModeIconSrc as gameModeIconFromVariantCategory } from "../individual-tracker/game-mode-icon";
 import { SeriesOverview } from "../series-overview/series-overview";
 import type { SeriesOverviewMatch, SeriesOverviewTeam } from "../series-overview/types";
-import { createSeriesStatsContent } from "../series-stats/create";
+import { SeriesStatsView } from "../series-stats/series-stats";
 import { SettingsTrigger } from "./settings/settings-trigger";
 import { SettingsDialog } from "./settings/settings-dialog";
 import { useStreamerSettings } from "./settings/use-streamer-settings";
 import { DEFAULT_VIEW_MODE } from "./settings/types";
 import { StreamerOverlay } from "./streamer-overlay/streamer-overlay";
-import { LiveMatchDetailsPending } from "./live-match-details-pending";
+import { LiveProgressiveMatches } from "./live-progressive-matches";
+import { LiveProgressiveMatchPresenter } from "./live-progressive-match-presenter";
 import {
   useTrackerInfo,
   useTrackerState,
@@ -122,7 +123,11 @@ function substitutionNotice(
   );
 }
 
-export function LiveTrackerView(): React.ReactElement {
+export function LiveTrackerView({
+  onCoreRequestsEnabled,
+}: {
+  readonly onCoreRequestsEnabled: (enabled: boolean) => void;
+}): React.ReactElement {
   // Use selector hooks to get data from context
   const trackerInfo = useTrackerInfo();
   const state = useTrackerState();
@@ -133,7 +138,7 @@ export function LiveTrackerView(): React.ReactElement {
   const { onAnalyticsTabSelected, onRetrySeriesDetails } = useSeriesDetailActions();
   const livePreSeriesState = useLivePreSeriesState();
   const { onRetryLivePreSeries } = useLivePreSeriesActions();
-  const SeriesStatsContent = useMemo(() => createSeriesStatsContent(), []);
+  const progressivePresenter = useMemo(() => new LiveProgressiveMatchPresenter(), []);
 
   const { settings, setSettings } = useStreamerSettings();
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -144,6 +149,20 @@ export function LiveTrackerView(): React.ReactElement {
     [team1Color, team2Color],
   );
   const detailState = useSeriesDetailState(teamColorsArray);
+  const progressiveMatches = useMemo(
+    () =>
+      progressivePresenter.present(
+        state?.matches ?? [],
+        detailState.pendingMatchHeaders,
+        detailState.reconciledMatches,
+        detailState.seriesDetail,
+        detailState.detailViewModel,
+        detailState.seriesAnalyticsByMatchId,
+        teamColorsArray,
+        state?.teams.map((team) => team.name) ?? [],
+      ),
+    [progressivePresenter, state, detailState, teamColorsArray],
+  );
 
   // State for view mode
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
@@ -153,6 +172,13 @@ export function LiveTrackerView(): React.ReactElement {
     }
     return DEFAULT_VIEW_MODE;
   });
+
+  useEffect(() => {
+    onCoreRequestsEnabled(viewMode !== "streamer");
+    return (): void => {
+      onCoreRequestsEnabled(false);
+    };
+  }, [viewMode, onCoreRequestsEnabled]);
 
   useEffect(() => {
     if (typeof window === "undefined") {
@@ -403,39 +429,39 @@ export function LiveTrackerView(): React.ReactElement {
                 ultrawideUp={statsGutter}
                 className={contentClassName}
               >
-                {detailState.seriesDetail != null ? (
-                  <>
-                    {detailState.seriesDetailStatus === ComponentLoaderStatus.ERROR ? (
-                      <ErrorState
-                        message={detailState.seriesDetailError ?? "Unable to load series stats"}
-                        onRetry={onRetrySeriesDetails}
-                      />
-                    ) : null}
-                    <SeriesStatsContent
-                      data={detailState.seriesDetail}
-                      analyticsByMatchId={detailState.seriesAnalyticsByMatchId}
-                      showSeriesTitle={true}
-                      showSeriesOverview={false}
-                      noGutter={true}
-                      wide={viewMode === "wide"}
-                      teamColors={teamColorsArray}
-                      beforeMatchContent={beforeMatchContent}
-                      afterMatchesContent={afterMatchesContent}
-                      onAnalyticsTabSelected={onAnalyticsTabSelected}
-                    />
-                  </>
-                ) : detailState.seriesDetailStatus === ComponentLoaderStatus.ERROR ? (
+                {detailState.seriesDetailStatus === ComponentLoaderStatus.ERROR && (
                   <ErrorState
                     message={detailState.seriesDetailError ?? "Unable to load series stats"}
                     onRetry={onRetrySeriesDetails}
                   />
-                ) : detailState.seriesDetailStatus === ComponentLoaderStatus.LOADING && state.matches.length > 0 ? (
-                  <LiveMatchDetailsPending headers={detailState.pendingMatchHeaders} wide={viewMode === "wide"} />
-                ) : detailState.seriesDetailStatus !== ComponentLoaderStatus.LOADED ? (
-                  <LoadingState text="Loading match details..." />
-                ) : (
-                  <Alert variant="warning">Series details are unavailable.</Alert>
                 )}
+                {detailState.detailViewModel != null && (
+                  <>
+                    {detailState.detailViewModel.seriesStats != null &&
+                      detailState.seriesDetail != null &&
+                      (detailState.seriesDetailStatus === ComponentLoaderStatus.ERROR ||
+                        detailState.seriesDetail.matches.matchIds.length !== state.matches.length ||
+                        state.matches.some(
+                          (match, index) => detailState.seriesDetail?.matches.matchIds[index] !== match.matchId,
+                        )) && <Alert variant="info">Series totals reflect previously loaded matches.</Alert>}
+                    <SeriesStatsView
+                      {...detailState.detailViewModel}
+                      showSeriesTitle={true}
+                      showSeriesOverview={false}
+                      noGutter={true}
+                      wide={viewMode === "wide"}
+                      showMatches={false}
+                      onAnalyticsTabSelected={onAnalyticsTabSelected}
+                    />
+                  </>
+                )}
+                <LiveProgressiveMatches
+                  matches={progressiveMatches}
+                  wide={viewMode === "wide"}
+                  beforeMatchContent={beforeMatchContent}
+                  afterMatchesContent={detailState.seriesDetail != null ? afterMatchesContent : null}
+                  onAnalyticsTabSelected={onAnalyticsTabSelected}
+                />
               </Container>
             )}
             {hasState(state) && !hasMatches && state.seriesStartedAt == null && state.playersAssociationData && (

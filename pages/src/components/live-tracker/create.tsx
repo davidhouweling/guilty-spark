@@ -56,7 +56,9 @@ function LiveTrackerInternal({ config }: LiveTrackerInternalProps): React.ReactE
       seriesMatchesService,
       livePreSeriesCache,
       analyticsController,
+      enableMatchCore: true,
     });
+    instance.setCoreRequestsEnabled(false);
     target.presenter = instance;
     return instance;
   }, [liveTrackerService, matchAnalyticsService, seriesMatchesService, livePreSeriesCache, store, config.identity]);
@@ -112,6 +114,12 @@ function LiveTrackerInternal({ config }: LiveTrackerInternalProps): React.ReactE
   const onRetryLivePreSeries = useCallback((): void => {
     presenter.retryLivePreSeries();
   }, [presenter]);
+  const onCoreRequestsEnabled = useCallback(
+    (enabled: boolean): void => {
+      presenter.setCoreRequestsEnabled(enabled);
+    },
+    [presenter],
+  );
 
   return (
     <ComponentLoader
@@ -142,7 +150,7 @@ function LiveTrackerInternal({ config }: LiveTrackerInternalProps): React.ReactE
           onRetrySeriesDetails={onRetrySeriesDetails}
           onRetryLivePreSeries={onRetryLivePreSeries}
         >
-          <LiveTrackerView />
+          <LiveTrackerView onCoreRequestsEnabled={onCoreRequestsEnabled} />
         </LiveTrackerProvider>
       }
     />

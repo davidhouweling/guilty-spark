@@ -28,7 +28,10 @@ import type {
 } from "../../../services/live-tracker/types";
 import { aFakeLiveTrackerScenarioWith } from "../../../services/live-tracker/fakes/scenario";
 import { aFakeLiveTrackerServiceWith } from "../../../services/live-tracker/fakes/live-tracker.fake";
-import { aFakeMatchAnalyticsServiceWith } from "../../../services/stats/fakes/match-analytics.fake";
+import {
+  aFakeCtfMatchAnalyticsWith,
+  aFakeMatchAnalyticsServiceWith,
+} from "../../../services/stats/fakes/match-analytics.fake";
 import { aFakeSeriesMatchesServiceWith } from "../../../services/series-matches/fakes/series-matches.fake";
 import type { SeriesMatchesService } from "../../../services/series-matches/types";
 import {
@@ -39,7 +42,6 @@ import type { LivePreSeriesService } from "../../../services/live-pre-series/typ
 import { createLiveTracker } from "../create";
 import pendingMatchStyles from "../live-match-details-pending.module.css";
 import containerStyles from "../../container/container.module.css";
-import seriesStatsStyles from "../../series-stats/series-stats.module.css";
 
 vi.mock("../../icons/team-icon", () => ({
   TeamIcon: (): React.ReactNode => <div data-testid="team-icon">Team</div>,
@@ -280,6 +282,7 @@ describe("LiveTracker", () => {
     const message = aStateMessage(["m1", "m2"]);
     const seriesMatchesService = aFakeSeriesMatchesServiceWith();
     const firstDetail = aFakeMatchDetailWith({ matchId: "m1" });
+    vi.spyOn(seriesMatchesService, "getMatchCore").mockImplementation(async () => new Promise(vi.fn()));
     const secondDetail = aFakeMatchDetailWith({ matchId: "m2" });
     const response = aFakeSeriesDetailResponseWith({
       seriesId: "guild:1/queue/3",
@@ -292,6 +295,7 @@ describe("LiveTracker", () => {
         ],
       },
     });
+
     let resolveDetails: ((value: typeof response) => void) | undefined;
     vi.spyOn(seriesMatchesService, "getSeriesDetail").mockImplementation(
       async () =>
@@ -367,6 +371,195 @@ describe("LiveTracker", () => {
       expect(screen.queryByText("Detailed stats are loading for this match.")).not.toBeInTheDocument();
       expect(screen.getAllByRole("tab", { name: "Players" })).toHaveLength(2);
     });
+  });
+
+  it.each(["wide", "standard"])("progressively reconciles match tables by id in %s mode", async (viewMode) => {
+    const service = aFakeSeriesMatchesServiceWith();
+    const analytics = aFakeMatchAnalyticsServiceWith({ analytics: aFakeCtfMatchAnalyticsWith() });
+    const analyticsSpy = vi.spyOn(analytics, "getBatchMatchAnalytics");
+    const getCore = service.getMatchCore.bind(service);
+    let releaseCore: (() => void) | undefined;
+    const coreSpy = vi.spyOn(service, "getMatchCore").mockImplementation(async (id) => {
+      if (id === "m1") {
+        await new Promise<void>((resolve) => {
+          releaseCore = resolve;
+        });
+        return getCore(id);
+      }
+      return { status: "unavailable", matchId: id, reason: "not-found" };
+    });
+    const detail1 = aFakeMatchDetailWith({ matchId: "m1" });
+    const detail2 = aFakeMatchDetailWith({ matchId: "m2" });
+    const response = aFakeSeriesDetailResponseWith({
+      matches: {
+        matchIds: ["m1", "m2"],
+        results: [
+          { status: "resolved", matchId: "m2", detail: detail2 },
+          { status: "unavailable", matchId: "m1", reason: "fetch-failed" },
+        ],
+      },
+      aggregation: { status: "unavailable", reason: "incomplete-matches" },
+    });
+    let releaseFull: ((value: typeof response) => void) | undefined;
+    vi.spyOn(service, "getSeriesDetail")
+      .mockImplementationOnce(
+        async () =>
+          new Promise((resolve) => {
+            releaseFull = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(
+        aFakeSeriesDetailResponseWith({
+          matches: {
+            matchIds: ["m1", "m2"],
+            results: [
+              { status: "resolved", matchId: "m1", detail: detail1 },
+              { status: "unavailable", matchId: "m2", reason: "fetch-failed" },
+            ],
+          },
+          aggregation: { status: "unavailable", reason: "incomplete-matches" },
+        }),
+      );
+    const connection = await renderLiveTrackerWith(
+      aStateMessage(["m1", "m2"]),
+      analytics,
+      `?server=1&queue=3&viewMode=${viewMode}`,
+      { seriesMatchesService: service },
+    );
+    connection.step();
+    await waitFor(() => {
+      expect(releaseCore).toBeDefined();
+    });
+    expect(coreSpy).toHaveBeenCalledTimes(1);
+    act(() => {
+      Preconditions.checkExists(releaseCore)();
+    });
+    await screen.findAllByText("Loading player…");
+    const first = Preconditions.checkExists(document.getElementById("m1"));
+    expect(within(first).getAllByText(/Match team \d/).length).toBeGreaterThan(0);
+    expect(within(first).queryByTestId("team-icon")).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Series Totals" })).not.toBeInTheDocument();
+    expect(analyticsSpy).not.toHaveBeenCalled();
+    fireEvent.click(within(first).getByRole("tab", { name: "Kill Matrix" }));
+    await waitFor(() => {
+      expect(analyticsSpy).toHaveBeenCalledWith(["m1"], ["killMatrix"]);
+    });
+    await waitFor(() => {
+      expect(within(first).getByRole("table", { name: "Match kill matrix" })).toBeInTheDocument();
+    });
+    expect(
+      within(first).getByRole("button", { name: "Loading player… vs Loading player… head to head" }),
+    ).toHaveTextContent("2");
+    expect(within(first).queryByTestId("team-icon")).not.toBeInTheDocument();
+    fireEvent.click(within(first).getByRole("tab", { name: "Timeline" }));
+    await waitFor(() => {
+      expect(analyticsSpy).toHaveBeenCalledWith(["m1"], ["scoreProgression"]);
+      expect(within(first).getByRole("img", { name: "Match score progression timeline" })).toBeInTheDocument();
+      expect(within(first).getByText("Above: Match team 1's flag, carried by Match team 0")).toBeInTheDocument();
+    });
+    await waitFor(() => {
+      expect(coreSpy).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.getByText("Core stats are unavailable; detailed stats are loading.")).toBeInTheDocument();
+    act(() => {
+      Preconditions.checkExists(releaseFull)(response);
+    });
+    await waitFor(() => {
+      expect(
+        within(Preconditions.checkExists(document.getElementById("m2"))).getAllByText("Spartan One").length,
+      ).toBeGreaterThan(0);
+    });
+    expect(screen.getByText("Detailed stats are unavailable for this match.")).toBeInTheDocument();
+    expect(within(first).getByRole("img", { name: "Match score progression timeline" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /retry/i }));
+    await waitFor(() => {
+      expect(
+        within(Preconditions.checkExists(document.getElementById("m1"))).getAllByTestId("team-icon").length,
+      ).toBeGreaterThan(0);
+      expect(
+        within(Preconditions.checkExists(document.getElementById("m1"))).getByRole("tab", { name: "Timeline" }),
+      ).toHaveAttribute("aria-selected", "true");
+    });
+    expect(analyticsSpy).toHaveBeenCalledTimes(2);
+    fireEvent.click(
+      within(Preconditions.checkExists(document.getElementById("m1"))).getByRole("tab", { name: "Players" }),
+    );
+    await waitFor(() => {
+      expect(
+        within(Preconditions.checkExists(document.getElementById("m1"))).getAllByText("Spartan One").length,
+      ).toBeGreaterThan(0);
+    });
+    expect(
+      within(Preconditions.checkExists(document.getElementById("m2"))).getAllByText("Spartan One").length,
+    ).toBeGreaterThan(0);
+    expect(screen.getByText("Unable to load some match details")).toBeInTheDocument();
+    expect(
+      screen.getByText("Latest match refresh was unavailable; showing previously loaded stats."),
+    ).toBeInTheDocument();
+  });
+
+  it("reports selected core analytics failures instead of indefinite pending", async () => {
+    const service = aFakeSeriesMatchesServiceWith();
+    vi.spyOn(service, "getSeriesDetail").mockImplementation(async () => new Promise(vi.fn()));
+    const analytics = aFakeMatchAnalyticsServiceWith({ failMatchIds: ["m1"] });
+    const connection = await renderLiveTrackerWith(aStateMessage(["m1"]), analytics, "?server=1&queue=3", {
+      seriesMatchesService: service,
+    });
+    connection.step();
+    await screen.findAllByText("Loading player…");
+    const match = Preconditions.checkExists(document.getElementById("m1"));
+    fireEvent.click(within(match).getByRole("tab", { name: "Kill Matrix" }));
+    await waitFor(() => {
+      expect(within(match).getByText("Failed to load kill matrix data for this match.")).toBeInTheDocument();
+    });
+    fireEvent.click(within(match).getByRole("tab", { name: "Timeline" }));
+    await waitFor(() => {
+      expect(within(match).getByText("Failed to load timeline data for this match.")).toBeInTheDocument();
+    });
+  });
+
+  it("requests core tables only while a non-streamer view is active", async () => {
+    const service = aFakeSeriesMatchesServiceWith();
+    const first = await service.getMatchCore("m1");
+    let releaseCore: ((value: typeof first) => void) | undefined;
+    const coreSpy = vi.spyOn(service, "getMatchCore").mockImplementationOnce(
+      async () =>
+        new Promise((resolve) => {
+          releaseCore = resolve;
+        }),
+    );
+    vi.spyOn(service, "getSeriesDetail").mockImplementation(async () => new Promise(vi.fn()));
+    const connection = await renderLiveTrackerWith(
+      aStateMessage(["m1"]),
+      aFakeMatchAnalyticsServiceWith(),
+      "?server=1&queue=3&viewMode=streamer",
+      { seriesMatchesService: service },
+    );
+    connection.step();
+    await screen.findByRole("button", { name: /open overlay settings/i });
+    expect(coreSpy).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /open overlay settings/i }));
+    fireEvent.click(screen.getByRole("button", { name: /wide view/i }));
+    await waitFor(() => {
+      expect(coreSpy).toHaveBeenCalledTimes(1);
+    });
+    fireEvent.click(screen.getByRole("button", { name: /streamer overlay/i }));
+    act(() => {
+      Preconditions.checkExists(releaseCore)(first);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(coreSpy).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: /wide view/i }));
+    await waitFor(() => {
+      expect(coreSpy).toHaveBeenCalledTimes(2);
+    });
+    await screen.findAllByText("Loading player…");
+    fireEvent.click(screen.getByRole("button", { name: /streamer overlay/i }));
+    fireEvent.click(screen.getByRole("button", { name: /wide view/i }));
+    await screen.findAllByText("Loading player…");
+    expect(coreSpy).toHaveBeenCalledTimes(2);
   });
 
   it("appends upcoming map tiles to the completed score list", async () => {
@@ -603,15 +796,11 @@ describe("LiveTracker", () => {
       });
       expect(document.body.dataset.viewMode).toBe(expectedMode);
       const matchesHeading = await screen.findByRole("heading", { name: "Matches" });
-      const seriesContent = Preconditions.checkExists(
-        matchesHeading.closest(`.${containerStyles.container}`)?.parentElement,
-        "Expected shared series content",
-      );
+      const seriesContent = Preconditions.checkExists(matchesHeading.closest(`.${pendingMatchStyles.pendingMatches}`));
       const statsContainers = seriesContent.querySelectorAll(`.${containerStyles.container}`);
-      expect(statsContainers.length).toBeGreaterThanOrEqual(3);
+      expect(statsContainers.length).toBeGreaterThanOrEqual(2);
       for (const container of statsContainers) {
         expect(container.classList.contains(containerStyles.wide)).toBe(expectedMode === "wide");
-        expect(container).toHaveClass(seriesStatsStyles.noGutter);
       }
       cleanup();
     };
