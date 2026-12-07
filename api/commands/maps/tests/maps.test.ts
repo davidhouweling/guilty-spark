@@ -295,8 +295,8 @@ function aFakeCodeModalSubmitInteraction(code: string): APIModalSubmitInteractio
       custom_id: InteractionComponent.CodeModal,
       components: [
         {
-          type: ComponentType.ActionRow,
-          components: [{ type: ComponentType.TextInput, custom_id: "map_code", value: code }],
+          type: ComponentType.Label,
+          component: { type: ComponentType.TextInput, custom_id: "map_code", value: code },
         },
       ],
     },

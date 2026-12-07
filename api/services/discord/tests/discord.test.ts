@@ -469,6 +469,37 @@ describe("DiscordService", () => {
 
       expect(data).toEqual(new Map([["text_input", "Hello!"]]));
     });
+
+    it("extracts labelled text inputs without treating other components as text", () => {
+      const data = discordService.extractModalSubmitData({
+        ...modalSubmitInteraction,
+        data: {
+          ...modalSubmitInteraction.data,
+          components: [
+            { type: ComponentType.TextDisplay },
+            {
+              type: ComponentType.Label,
+              component: { type: ComponentType.TextInput, custom_id: "first", value: "Hello" },
+            },
+            {
+              type: ComponentType.Label,
+              component: { type: ComponentType.Checkbox, custom_id: "checkbox", value: true },
+            },
+            {
+              type: ComponentType.Label,
+              component: { type: ComponentType.TextInput, custom_id: "second", value: "World" },
+            },
+          ],
+        },
+      });
+
+      expect(data).toEqual(
+        new Map([
+          ["first", "Hello"],
+          ["second", "World"],
+        ]),
+      );
+    });
   });
 
   describe("getTeamsFromQueueResult()", () => {

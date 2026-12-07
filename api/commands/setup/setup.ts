@@ -551,13 +551,7 @@ export class SetupCommand extends BaseCommand {
     }
 
     if (interaction.type === InteractionType.ModalSubmit) {
-      const [submission] = interaction.data.components;
-      if (submission?.type !== ComponentType.ActionRow) {
-        throw new Error("Unexpected modal submission format");
-      }
-
-      const { custom_id, value } = Preconditions.checkExists(submission.components[0]);
-      formData.set(z.enum(WizardStepKey).parse(custom_id), value);
+      formData.set(WizardStepKey.WebhookSecret, this.getSubmittedWebhookSecret(interaction));
       return undefined;
     }
 
@@ -1273,12 +1267,7 @@ export class SetupCommand extends BaseCommand {
     );
 
     try {
-      const [submission] = interaction.data.components;
-      if (submission?.type !== ComponentType.ActionRow) {
-        throw new Error("Unexpected modal submission format");
-      }
-
-      const webhookSecret = Preconditions.checkExists(submission.components[0]?.value);
+      const webhookSecret = this.getSubmittedWebhookSecret(interaction);
       const config = await databaseService.getNeatQueueConfig(guildId, channelId);
       config.WebhookSecret = neatQueueService.hashAuthorizationKey(webhookSecret, guildId);
 
@@ -1299,6 +1288,13 @@ export class SetupCommand extends BaseCommand {
     } catch (error) {
       await discordService.updateDeferredReplyWithError(interaction.token, error);
     }
+  }
+
+  private getSubmittedWebhookSecret(interaction: APIModalSubmitInteraction): string {
+    return Preconditions.checkExists(
+      this.services.discordService.extractModalSubmitData(interaction).get(WizardStepKey.WebhookSecret),
+      "Webhook secret expected in modal submission",
+    );
   }
 
   private async handleEditField(
