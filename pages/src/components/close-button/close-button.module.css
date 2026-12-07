@@ -13,9 +13,14 @@
     color var(--transition-fast) ease;
 }
 
-.closeButton:hover {
+.closeButton:hover:not(:disabled) {
   background-color: var(--halo-bg-card);
   color: var(--halo-white);
+}
+
+.closeButton:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .closeButton:focus-visible {

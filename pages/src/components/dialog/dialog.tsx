@@ -13,6 +13,7 @@ interface DialogProps {
   readonly footer?: React.ReactNode;
   readonly panelClassName?: string;
   readonly bodyClassName?: string;
+  readonly closeDisabled?: boolean | undefined;
 }
 
 export function Dialog({
@@ -23,11 +24,14 @@ export function Dialog({
   footer,
   panelClassName,
   bodyClassName,
+  closeDisabled = false,
 }: DialogProps): React.ReactElement | null {
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
   const previouslyFocused = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
+  const closeDisabledRef = useRef(closeDisabled);
+  closeDisabledRef.current = closeDisabled;
 
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -43,7 +47,9 @@ export function Dialog({
 
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.key === "Escape") {
-        onCloseRef.current();
+        if (!closeDisabledRef.current) {
+          onCloseRef.current();
+        }
         return;
       }
 
@@ -102,7 +108,7 @@ export function Dialog({
     <div
       className={styles.overlay}
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) {
+        if (!closeDisabled && event.target === event.currentTarget) {
           onClose();
         }
       }}
@@ -115,7 +121,12 @@ export function Dialog({
         tabIndex={-1}
         className={classNames(styles.panel, panelClassName)}
       >
-        <CloseButton ariaLabel={`Close ${title}`} className={styles.closeButton} onClick={onClose} />
+        <CloseButton
+          ariaLabel={`Close ${title}`}
+          className={styles.closeButton}
+          onClick={onClose}
+          disabled={closeDisabled}
+        />
         <Heading tagName="h2" className={styles.title} id={titleId}>
           {title}
         </Heading>
