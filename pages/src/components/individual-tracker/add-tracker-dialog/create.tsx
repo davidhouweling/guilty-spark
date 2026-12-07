@@ -13,6 +13,7 @@ export interface AddTrackerDialogSectionProps {
   readonly isOpen: boolean;
   readonly onClose: () => void;
   readonly onTrackerStarted: () => void;
+  readonly onStartUnconfirmedClosed?: (() => void) | undefined;
 }
 
 interface AddTrackerDialogSectionInternalProps extends AddTrackerDialogSectionProps {
@@ -24,9 +25,12 @@ function AddTrackerDialogSectionInternal({
   isOpen,
   onClose,
   onTrackerStarted,
+  onStartUnconfirmedClosed,
 }: AddTrackerDialogSectionInternalProps): React.ReactElement {
   const onTrackerStartedRef = useRef(onTrackerStarted);
   onTrackerStartedRef.current = onTrackerStarted;
+  const onStartUnconfirmedClosedRef = useRef(onStartUnconfirmedClosed);
+  onStartUnconfirmedClosedRef.current = onStartUnconfirmedClosed;
 
   const { individualTrackerService } = config;
   const store = useMemo(() => new AddTrackerDialogStore(), []);
@@ -37,6 +41,9 @@ function AddTrackerDialogSectionInternal({
         individualTrackerService,
         onTrackerStarted: (): void => {
           onTrackerStartedRef.current();
+        },
+        onStartUnconfirmedClosed: (): void => {
+          onStartUnconfirmedClosedRef.current?.();
         },
       }),
     [store, individualTrackerService],

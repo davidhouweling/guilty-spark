@@ -2,7 +2,7 @@ import "@testing-library/jest-dom/vitest";
 
 import type React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type {
   IndividualTrackerService,
   PreparedMatchHistoryEntry,
@@ -15,6 +15,8 @@ import {
 } from "../../../../services/individual-tracker/fakes/individual-tracker.fake";
 import { AddTrackerDialog } from "../add-tracker-dialog";
 import { createAddTrackerDialogSection } from "../create";
+import { createLiveTrackersSection } from "../../../individual-tracker-manager/live-trackers/create";
+import { aFakeIndividualTrackerViewServiceWith } from "../../../../services/individual-tracker/fakes/view.fake";
 
 vi.mock("../../../icons/rank-icon", () => ({
   RankIcon: (): React.ReactNode => <span data-testid="rank-icon" />,
@@ -66,6 +68,68 @@ it("keeps the dialog open when close is rejected and blocks dismissal during sta
     expect(onTrackerStarted).toHaveBeenCalledOnce();
   });
   expect(start).toHaveBeenCalledOnce();
+});
+
+it("directs users to inspect trackers and blocks starting again until closing", async () => {
+  const service = aFakeIndividualTrackerServiceWith();
+  const start = vi.spyOn(service, "startTracker").mockRejectedValue(new Error("Connection lost"));
+  const onClose = vi.fn<() => void>();
+  const onTrackerStarted = vi.fn<() => void>();
+  const onStartUnconfirmedClosed = vi.fn<() => void>();
+  const Section = createAddTrackerDialogSection({ individualTrackerService: service });
+  const props = { onClose, onTrackerStarted, onStartUnconfirmedClosed };
+  const { rerender } = render(<Section {...props} isOpen={true} />);
+  fireEvent.change(screen.getByLabelText("Gamertag"), { target: { value: "Chief" } });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "Start tracker" })).toBeEnabled();
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Start tracker" }));
+  expect(await screen.findByText(/inspect existing trackers before trying again/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Start tracker" })).toBeDisabled();
+  expect(start).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(onClose).toHaveBeenCalledOnce();
+  rerender(<Section {...props} isOpen={false} />);
+  expect(onStartUnconfirmedClosed).toHaveBeenCalledOnce();
+  rerender(<Section {...props} isOpen={true} />);
+  expect(screen.queryByText(/inspect existing trackers before trying again/)).not.toBeInTheDocument();
+});
+
+it("shows inspection guidance in the manager when the dialog closes before start fails", async () => {
+  let rejectStart!: (reason: Error) => void;
+  const service = aFakeIndividualTrackerServiceWith();
+  vi.spyOn(service, "startTracker").mockImplementation(
+    async () =>
+      new Promise((_, reject) => {
+        rejectStart = reject;
+      }),
+  );
+  const { Component, controller } = createLiveTrackersSection({
+    individualTrackerService: service,
+    individualTrackerViewService: aFakeIndividualTrackerViewServiceWith(),
+  });
+  render(<Component />);
+  act(() => {
+    controller.setSessionContext("user", null, null);
+  });
+  fireEvent.click(screen.getByRole("button", { name: /Add tracker/i }));
+  fireEvent.change(screen.getByLabelText("Gamertag"), { target: { value: "Chief" } });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "Start tracker" })).toBeEnabled();
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Start tracker" }));
+  act(() => {
+    controller.resetForUnauthenticated();
+  });
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+  act(() => {
+    rejectStart(new Error("Connection lost"));
+  });
+  expect(await screen.findByText(/Inspect existing trackers before trying again/)).toBeVisible();
 });
 
 function aFakeSearchResult(overrides?: Partial<TrackerSearchResult>): TrackerSearchResult {

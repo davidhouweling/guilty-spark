@@ -14,6 +14,7 @@ export interface AddTrackerDialogSnapshot {
   readonly seriesGroups: readonly IndividualTrackerSeriesGroup[];
   readonly hideShortGames: boolean;
   readonly busy: boolean;
+  readonly startOutcomeUnknown: boolean;
   readonly completion: "pending" | "notified" | null;
 }
 
@@ -35,6 +36,7 @@ export class AddTrackerDialogStore {
       seriesGroups: [],
       hideShortGames: true,
       busy: false,
+      startOutcomeUnknown: false,
       completion: null,
     };
   }

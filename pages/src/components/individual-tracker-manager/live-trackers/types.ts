@@ -11,6 +11,7 @@ export interface LiveTrackersSnapshot {
   readonly trackerStatuses: Readonly<Record<string, TrackerState | null>>;
   readonly busy: boolean;
   readonly errorMessage: string | null;
+  readonly startWarning: string | null;
   readonly isAddDialogOpen: boolean;
   readonly matchSelectionDialogState: MatchSelectionDialogState | null;
   readonly manualSeriesDialogState: ManualSeriesDialogState | null;
@@ -31,6 +32,7 @@ export interface LiveTrackersSectionController extends LiveTrackersController {
   getActions: LiveTrackersPresenter["getActions"];
   openAddDialog: LiveTrackersPresenter["openAddDialog"];
   closeAddDialog: LiveTrackersPresenter["closeAddDialog"];
+  handleUnconfirmedStartClosed: LiveTrackersPresenter["handleUnconfirmedStartClosed"];
   closeMatchSelectionDialog: LiveTrackersPresenter["closeMatchSelectionDialog"];
   closeManualSeriesDialog: LiveTrackersPresenter["closeManualSeriesDialog"];
 }

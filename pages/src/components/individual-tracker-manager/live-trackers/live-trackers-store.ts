@@ -10,6 +10,7 @@ function createInitialSnapshot(): LiveTrackersSnapshot {
     trackerStatuses: {},
     busy: false,
     errorMessage: null,
+    startWarning: null,
     isAddDialogOpen: false,
     matchSelectionDialogState: null,
     manualSeriesDialogState: null,

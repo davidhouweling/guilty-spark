@@ -15,6 +15,7 @@ interface Config {
   readonly store: AddTrackerDialogStore;
   readonly individualTrackerService: IndividualTrackerService;
   readonly onTrackerStarted: () => void;
+  readonly onStartUnconfirmedClosed?: (() => void) | undefined;
 }
 
 export interface AddTrackerDialogViewModel {
@@ -57,7 +58,9 @@ export class AddTrackerDialogPresenter {
     return {
       query: snapshot.query,
       searching: snapshot.searching,
-      searchError: snapshot.searchError,
+      searchError: snapshot.startOutcomeUnknown
+        ? `${snapshot.searchError ?? "Failed to start tracker."} The tracker may have started. Close this dialog and inspect existing trackers before trying again.`
+        : snapshot.searchError,
       result: snapshot.result,
       visibleMatches,
       hasUnavailableMatchDetails: snapshot.matches.some(
@@ -72,7 +75,8 @@ export class AddTrackerDialogPresenter {
       busy: snapshot.busy,
       completion: snapshot.completion,
       canStart:
-        snapshot.completion === "pending" || (snapshot.completion == null && snapshot.result != null && !snapshot.busy),
+        snapshot.completion === "pending" ||
+        (snapshot.completion == null && snapshot.result != null && !snapshot.busy && !snapshot.startOutcomeUnknown),
     };
   }
 
@@ -90,12 +94,16 @@ export class AddTrackerDialogPresenter {
       this.config.store.batchUpdate({ completion: null });
     }
     if (!isOpen && !snapshot.busy && snapshot.completion !== "pending") {
+      if (snapshot.startOutcomeUnknown) {
+        this.config.onStartUnconfirmedClosed?.();
+        this.config.store.batchUpdate({ startOutcomeUnknown: false });
+      }
       this.reset();
     }
   }
 
   public reset(): void {
-    if (this.isLocked()) {
+    if (this.isLocked() || this.config.store.getSnapshot().startOutcomeUnknown) {
       return;
     }
     this.generation++;
@@ -112,6 +120,7 @@ export class AddTrackerDialogPresenter {
       seriesGroups: [],
       hideShortGames: true,
       busy: false,
+      startOutcomeUnknown: false,
       completion: null,
     });
   }
@@ -215,7 +224,7 @@ export class AddTrackerDialogPresenter {
       this.finish();
       return;
     }
-    if (snapshot.result == null || snapshot.busy || snapshot.completion != null) {
+    if (snapshot.result == null || snapshot.busy || snapshot.completion != null || snapshot.startOutcomeUnknown) {
       return;
     }
     const resumeInitialMatches = this.initialMatchesGeneration === this.generation;
@@ -360,7 +369,12 @@ export class AddTrackerDialogPresenter {
         busy: false,
         searchError: err instanceof Error ? err.message : "Failed to start tracker.",
         loadingMatches: resumeInitialMatches,
+        startOutcomeUnknown: true,
       });
+      if (!this.isOpen) {
+        this.setOpen(false);
+        return;
+      }
       if (resumeInitialMatches) {
         this.runLoadInitialMatches(xuid);
       }
