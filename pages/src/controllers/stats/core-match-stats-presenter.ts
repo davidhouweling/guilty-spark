@@ -2,12 +2,39 @@ import { Preconditions } from "@guilty-spark/shared/base/preconditions";
 import type { CoreMatchDetail, MatchDetail } from "@guilty-spark/shared/contracts/stats/detail";
 import type { Medal } from "@guilty-spark/shared/contracts/stats/detail-primitives";
 import type { StatsDetailController } from "./stats-detail-controller";
-import type { CoreMatchStats, CoreMatchStatsTeam, IdentifiedMatchStatsData, PendingCoreMedals } from "./types";
+import type {
+  CoreMatchStats,
+  CoreMatchStatsTeam,
+  IdentifiedMatchStatsData,
+  MatchStatsData,
+  PendingCoreMedals,
+} from "./types";
 
 const HUMAN_PLAYER_TYPE = 1;
 
 function pendingMedals(medals: readonly Medal[]): PendingCoreMedals {
   return { status: "pending", counts: medals.map(({ id, count }) => ({ id, count })) };
+}
+
+// Keep the marker with these rows: empty medal arrays are placeholders, not resolved counts.
+export function presentCoreMatchTable(teams: readonly CoreMatchStatsTeam[]): {
+  readonly data: MatchStatsData[];
+  readonly pendingCore: true;
+} {
+  return {
+    pendingCore: true,
+    data: teams.map((team) => ({
+      teamId: team.teamId,
+      teamStats: team.teamStats,
+      teamMedals: [],
+      players: team.players.map((player) => ({
+        playerId: player.playerId,
+        name: player.name.label,
+        values: player.values,
+        medals: [],
+      })),
+    })),
+  };
 }
 
 export class CoreMatchStatsPresenter {
