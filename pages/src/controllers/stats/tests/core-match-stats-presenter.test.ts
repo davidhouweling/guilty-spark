@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { aFakeMatchDetailWith } from "@guilty-spark/shared/contracts/stats/fakes/detail.fake";
 import {
   aFakeMedalWith,
@@ -115,5 +115,31 @@ describe("CoreMatchStatsPresenter", () => {
       reason: "forbidden",
     });
     expect(result).toEqual({ status: "unavailable", matchId: "missing", reason: "forbidden" });
+  });
+
+  it("associates team medals by match team ID when mapped rows are reordered", () => {
+    const detail = aFakeMatchDetailWith({
+      teams: [
+        aFakeTeamWith({ matchTeamId: 42, playerIds: [], medals: [aFakeMedalWith({ id: 1, count: 2 })] }),
+        aFakeTeamWith({ matchTeamId: 7, playerIds: [], medals: [aFakeMedalWith({ id: 3, count: 4 })] }),
+      ],
+      players: [],
+    });
+    const controller = new StatsDetailController();
+    const mapped = controller.mapMatchDetailToStatsWithPlayerIds(detail).reverse();
+    vi.spyOn(controller, "mapMatchDetailToStatsWithPlayerIds").mockReturnValue(mapped);
+    const result = new CoreMatchStatsPresenter(controller).present({
+      status: "resolved",
+      matchId: detail.matchId,
+      detail,
+      enrichment: { playerNames: "pending", medalMetadata: "pending", assets: "pending" },
+    });
+    if (result.status !== "resolved") {
+      throw new Error("Expected resolved core");
+    }
+    expect(result.data.map(({ teamId, teamMedals }) => ({ teamId, teamMedals }))).toEqual([
+      { teamId: 7, teamMedals: { status: "pending", counts: [{ id: 3, count: 4 }] } },
+      { teamId: 42, teamMedals: { status: "pending", counts: [{ id: 1, count: 2 }] } },
+    ]);
   });
 });

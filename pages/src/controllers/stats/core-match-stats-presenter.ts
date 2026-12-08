@@ -21,11 +21,16 @@ export class CoreMatchStatsPresenter {
     const { detail } = result;
     const rows = this.statsDetailController.mapMatchDetailToStatsWithPlayerIds(detail);
     const playersById = new Map(detail.players.map((player) => [player.playerId, player]));
+    const teamsById = new Map(detail.teams.map((team) => [team.matchTeamId, team]));
     return {
       status: "resolved",
       matchId: result.matchId,
-      data: rows.map((team, index) =>
-        this.presentTeam(team, Preconditions.checkExists(detail.teams[index], "Missing match team"), playersById),
+      data: rows.map((team) =>
+        this.presentTeam(
+          team,
+          Preconditions.checkExists(teamsById.get(team.teamId), "Missing match team"),
+          playersById,
+        ),
       ),
       assets: { status: result.enrichment.assets },
     };
