@@ -1,13 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 
-import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-
-vi.mock("../../../icons/team-icon", () => ({
-  TeamIcon: ({ teamId }: { teamId: number }): ReactNode => (
-    <div data-testid={`team-icon-${teamId.toString()}`}>Team {teamId.toString()}</div>
-  ),
-}));
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Preconditions } from "@guilty-spark/shared/base/preconditions";
@@ -19,6 +12,10 @@ import { KillMatrixFormatter } from "../../../../controllers/stats/kill-matrix/k
 import { EMPTY_KILL_MATRIX_PIVOT_DATA } from "../../../../controllers/stats/kill-matrix/types";
 import type { KillMatrixCrossTeamData } from "../../../../controllers/stats/kill-matrix/types";
 import { KillMatrixTable } from "../kill-matrix-table";
+
+vi.mock("../../../../assets/team/eagle.png", () => ({ default: { src: "eagle.png" } }));
+vi.mock("../../../../assets/team/cobra.png", () => ({ default: { src: "cobra.png" } }));
+vi.mock("../../../../assets/team/hazard.png", () => ({ default: { src: "hazard.png" } }));
 
 describe("KillMatrixTable", () => {
   afterEach(() => {
@@ -73,12 +70,12 @@ describe("KillMatrixTable", () => {
     const { rerender } = render(
       <KillMatrixTable pivotData={pivotData} ariaLabel="Kill matrix" emptyMessage="Empty" neutralTeams={true} />,
     );
-    expect(screen.queryByTestId("team-icon-7")).not.toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: "Team 8" })).not.toBeInTheDocument();
     expect(screen.getByText("Match team 7")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Loading player… vs Loading player… head to head" }));
     const dialog = screen.getByRole("dialog", { name: "Head to head" });
     expect(within(dialog).getByText("Match team 9")).toBeInTheDocument();
-    expect(within(dialog).queryByTestId("team-icon-9")).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("img")).not.toBeInTheDocument();
     const fullData = KillMatrixFormatter.pivot([
       {
         key: "111:222",
@@ -130,7 +127,7 @@ describe("KillMatrixTable", () => {
     );
 
     expect(screen.queryByText("No kill matrix data.")).not.toBeInTheDocument();
-    expect(screen.getAllByTestId("team-icon-1")).toHaveLength(2);
+    expect(screen.getAllByRole("img", { name: "Team 2" })).toHaveLength(2);
     expect(screen.getByRole("button", { name: "Alpha vs Charlie head to head" })).toHaveTextContent("10");
     expect(screen.getByRole("button", { name: "Alpha vs Charlie head to head" }).closest("td")).toHaveStyle({
       "--row-team-color": "#3B9DFF",
@@ -168,7 +165,7 @@ describe("KillMatrixTable", () => {
     const table = screen.getByRole("table", { name: "Kill matrix" });
     expect(screen.getAllByText("*Unknown*")).toHaveLength(2);
     expect(Array.from(table.querySelectorAll("tbody tr td"), (cell) => cell.textContent.trim())).toEqual([
-      "Team 0Alpha",
+      "Alpha",
       "3",
       "7",
     ]);
@@ -285,8 +282,8 @@ describe("KillMatrixTable", () => {
 
     render(<KillMatrixTable pivotData={pivotData} ariaLabel="Kill matrix" emptyMessage="No kill matrix data." />);
 
-    expect(screen.getByTestId("team-icon-0")).toBeInTheDocument();
-    expect(screen.getByTestId("team-icon-1")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Team 1" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Team 2" })).toBeInTheDocument();
   });
 
   it("renders team icons after toggling to deaths view and back", async () => {
@@ -313,8 +310,8 @@ describe("KillMatrixTable", () => {
       />,
     );
 
-    expect(screen.getByTestId("team-icon-0")).toBeInTheDocument();
-    expect(screen.getByTestId("team-icon-1")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Team 1" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Team 2" })).toBeInTheDocument();
     expect(screen.getByText("Kills")).toBeInTheDocument();
     expect(screen.getByText("Deaths")).toBeInTheDocument();
 
@@ -328,15 +325,15 @@ describe("KillMatrixTable", () => {
 
     await user.click(getToggleButton());
 
-    expect(screen.getByTestId("team-icon-0")).toBeInTheDocument();
-    expect(screen.getByTestId("team-icon-1")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Team 1" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Team 2" })).toBeInTheDocument();
     expect(screen.getByText("Kills")).toBeInTheDocument();
     expect(screen.getByText("Deaths")).toBeInTheDocument();
 
     await user.click(getToggleButton());
 
-    expect(screen.getByTestId("team-icon-0")).toBeInTheDocument();
-    expect(screen.getByTestId("team-icon-1")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Team 1" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Team 2" })).toBeInTheDocument();
     expect(screen.getByText("Kills")).toBeInTheDocument();
     expect(screen.getByText("Deaths")).toBeInTheDocument();
   });
@@ -482,7 +479,7 @@ describe("KillMatrixTable", () => {
       const table = screen.getByRole("table", { name: "Kill matrix" });
       expect(screen.getAllByText("*Unknown*")).toHaveLength(2);
       expect(Array.from(table.querySelectorAll("tbody tr td"), (cell) => cell.textContent.trim())).toEqual([
-        "Team 0Alpha",
+        "Alpha",
         "3:0",
         "7:0",
       ]);
@@ -765,7 +762,7 @@ describe("KillMatrixTable", () => {
 
     expect(screen.getByText("Kills")).toBeInTheDocument();
     expect(screen.getByText("Deaths")).toBeInTheDocument();
-    expect(getHeaderAndRowLabels()).toEqual({ headerLabel: "Team 1Bravo", rowLabel: "Team 0Alpha" });
+    expect(getHeaderAndRowLabels()).toEqual({ headerLabel: "Bravo", rowLabel: "Alpha" });
 
     const getToggleButton = (): HTMLElement => {
       const table = screen.getByRole("table", { name: "Kill matrix" });
@@ -779,10 +776,10 @@ describe("KillMatrixTable", () => {
 
     expect(screen.getByText("Kills")).toBeInTheDocument();
     expect(screen.getByText("Deaths")).toBeInTheDocument();
-    expect(getHeaderAndRowLabels()).toEqual({ headerLabel: "Team 0Alpha", rowLabel: "Team 1Bravo" });
+    expect(getHeaderAndRowLabels()).toEqual({ headerLabel: "Alpha", rowLabel: "Bravo" });
 
     await user.click(getToggleButton());
 
-    expect(getHeaderAndRowLabels()).toEqual({ headerLabel: "Team 1Bravo", rowLabel: "Team 0Alpha" });
+    expect(getHeaderAndRowLabels()).toEqual({ headerLabel: "Bravo", rowLabel: "Alpha" });
   });
 });

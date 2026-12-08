@@ -1,5 +1,5 @@
 import type React from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import classNames from "classnames";
 import { Alert } from "../../alert/alert";
 import { Button } from "../../button/button";
@@ -61,10 +61,12 @@ export function KillMatrixTable({
 
   const [isTransposed, setIsTransposed] = useState(false);
   const [h2hData, setH2hData] = useState<H2HDialogData | null>(null);
+  const [previousNeutralTeams, setPreviousNeutralTeams] = useState(neutralTeams);
 
-  useEffect(() => {
+  if (previousNeutralTeams !== neutralTeams) {
+    setPreviousNeutralTeams(neutralTeams);
     setH2hData(null);
-  }, [neutralTeams]);
+  }
 
   const isTransposedActive = isTransposed && transposedPivotData != null;
   const activePivotData = isTransposedActive ? transposedPivotData : pivotData;
