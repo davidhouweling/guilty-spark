@@ -68,9 +68,9 @@ export class StatsDetailController {
 
   mapMatchDetailToAnalytics(
     detail: MatchDetail,
-    { killMatrix, scoreProgression, teamColors, teamSize, teamNameByTeamId }: MatchDetailAnalyticsInput,
+    { killMatrix, scoreProgression, teamColors, teamSize, teamNameByTeamId, pendingCore }: MatchDetailAnalyticsInput,
   ): MatchDetailAnalyticsData {
-    const players = this.getMatchKillMatrixPlayers(detail);
+    const players = this.getMatchKillMatrixPlayers(detail, pendingCore === true);
     const playersByXuid = new Map(players.map((player) => [player.xuid, player]));
     const rows =
       killMatrix == null
@@ -78,8 +78,13 @@ export class StatsDetailController {
         : this.killMatrixFormatter.present({
             analytics: { requestedModules: ["killMatrix"], killMatrix, scoreProgression: null },
             playersByXuid,
+            fallbackGamertag: pendingCore === true ? "Loading player…" : undefined,
           });
-    const crossTeam = rows == null ? null : KillMatrixFormatter.buildCrossTeam(rows, players);
+    const crossTeam =
+      rows == null ||
+      (pendingCore === true && rows.some((row) => row.killer.teamId == null || row.victim.teamId == null))
+        ? null
+        : KillMatrixFormatter.buildCrossTeam(rows, players);
 
     return {
       killMatrixPivotData: rows == null ? EMPTY_KILL_MATRIX_PIVOT_DATA : KillMatrixFormatter.pivot(rows, players),
@@ -95,6 +100,7 @@ export class StatsDetailController {
               this.getScoreProgressionTeamColors(detail, teamColors),
               teamSize,
               teamNameByTeamId,
+              pendingCore,
             ),
     };
   }
@@ -159,7 +165,7 @@ export class StatsDetailController {
     });
   }
 
-  private getMatchKillMatrixPlayers(detail: MatchDetail): KillMatrixPlayer[] {
+  private getMatchKillMatrixPlayers(detail: MatchDetail, pendingCore: boolean): KillMatrixPlayer[] {
     const playersById = new Map(detail.players.map((player) => [player.playerId, player]));
     const playerIds = [...detail.teams.flatMap((team) => team.playerIds), ...playersById.keys()];
     const playersByXuid = new Map<string, KillMatrixPlayer>();
@@ -170,7 +176,11 @@ export class StatsDetailController {
       }
       playersByXuid.set(player.xuid, {
         xuid: player.xuid,
-        gamertag: player.gamertag ?? "*Unknown*",
+        gamertag: pendingCore
+          ? player.playerType === 1
+            ? "Loading player…"
+            : "Bot"
+          : (player.gamertag ?? "*Unknown*"),
         teamId: player.lastMatchTeamId,
       });
     }

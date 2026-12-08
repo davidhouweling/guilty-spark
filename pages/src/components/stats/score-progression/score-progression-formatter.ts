@@ -278,6 +278,7 @@ function resolveTeamsFromIds(
   teamIds: readonly number[],
   teamColors: readonly TeamColor[],
   teamNameByTeamId: ReadonlyMap<number, string>,
+  neutralTeams: boolean,
 ): ResolvedTeams | null {
   if (teamIds.length === 0) {
     return null;
@@ -286,21 +287,29 @@ function resolveTeamsFromIds(
   const teamColorByTeamId = new Map(
     sortedTeamIds.map((teamId, slotIndex) => [
       teamId,
-      teamColors[slotIndex]?.hex ?? getTeamColorOrDefault(undefined, slotIndex).hex,
+      neutralTeams
+        ? slotIndex % 2 === 0
+          ? "#b0b0b0"
+          : "#606060"
+        : (teamColors[slotIndex]?.hex ?? getTeamColorOrDefault(undefined, slotIndex).hex),
     ]),
   );
-  return { teamIds: sortedTeamIds, teamColorByTeamId, teamNameByTeamId };
+  const names = neutralTeams
+    ? new Map(sortedTeamIds.map((id) => [id, `Match team ${id.toString()}`]))
+    : teamNameByTeamId;
+  return { teamIds: sortedTeamIds, teamColorByTeamId, teamNameByTeamId: names };
 }
 
 function resolveTeams(
   scoresByTeamId: Record<string, number> | undefined,
   teamColors: readonly TeamColor[],
   teamNameByTeamId: ReadonlyMap<number, string>,
+  neutralTeams: boolean,
 ): ResolvedTeams | null {
   if (scoresByTeamId == null) {
     return null;
   }
-  return resolveTeamsFromIds(Object.keys(scoresByTeamId).map(Number), teamColors, teamNameByTeamId);
+  return resolveTeamsFromIds(Object.keys(scoresByTeamId).map(Number), teamColors, teamNameByTeamId, neutralTeams);
 }
 
 function rankByFrequency(teamIds: Iterable<number>): number[] {
@@ -334,16 +343,17 @@ function resolveCtfTeams(
   durationMs: number,
   teamColors: readonly TeamColor[],
   teamNameByTeamId: ReadonlyMap<number, string>,
+  neutralTeams: boolean,
 ): ResolvedTeams | null {
   const captureTeamIds = Object.keys(mergeRunningScores(captureEvents.map((event) => event.runningScores))).map(Number);
   if (teamCount !== 2) {
-    return resolveTeamsFromIds(captureTeamIds, teamColors, teamNameByTeamId);
+    return resolveTeamsFromIds(captureTeamIds, teamColors, teamNameByTeamId, neutralTeams);
   }
   const teamIds = pickRosterTeamIds(captureTeamIds, [
     rankByFrequency(inMatchDeathEvents(timeline.deathTimeline, durationMs).map((death) => death.teamId)),
     rankByFrequency(drawableRunTeamIds(timeline.runs, durationMs)),
   ]);
-  return resolveTeamsFromIds(teamIds, teamColors, teamNameByTeamId);
+  return resolveTeamsFromIds(teamIds, teamColors, teamNameByTeamId, neutralTeams);
 }
 
 function isFlagDecodeEmpty(timeline: CtfTimeline): boolean {
@@ -363,6 +373,7 @@ export function formatScoreProgression(
   teamColors: readonly TeamColor[],
   teamSize: number | null = null,
   teamNameByTeamId: ReadonlyMap<number, string> = new Map(),
+  neutralTeams = false,
 ): ScoreProgressionViewData | null {
   if (scoreProgression === null) {
     return null;
@@ -372,7 +383,7 @@ export function formatScoreProgression(
 
   switch (timeline.type) {
     case "kill-race": {
-      const teams = resolveTeams(timeline.events.at(0)?.runningScores, teamColors, teamNameByTeamId);
+      const teams = resolveTeams(timeline.events.at(0)?.runningScores, teamColors, teamNameByTeamId, neutralTeams);
       if (teams == null) {
         return null;
       }
@@ -382,7 +393,7 @@ export function formatScoreProgression(
       return buildStepScoreLines(inMatchEvents, teams, playerAdvantage, durationMs);
     }
     case "koth": {
-      const teams = resolveTeams(timeline.events.at(0)?.runningScores, teamColors, teamNameByTeamId);
+      const teams = resolveTeams(timeline.events.at(0)?.runningScores, teamColors, teamNameByTeamId, neutralTeams);
       if (teams == null) {
         return null;
       }
@@ -408,6 +419,7 @@ export function formatScoreProgression(
         mergeRunningScores(timeline.rounds.map((round) => round.scores)),
         teamColors,
         teamNameByTeamId,
+        neutralTeams,
       );
       if (teams == null) {
         return null;
@@ -433,6 +445,7 @@ export function formatScoreProgression(
         mergeRunningScores(timeline.events.map((event) => event.runningScores)),
         teamColors,
         teamNameByTeamId,
+        neutralTeams,
       );
       if (teams == null) {
         return null;
@@ -465,7 +478,15 @@ export function formatScoreProgression(
     }
     case "ctf": {
       const captureEvents = clampEventsToDuration(timeline.events, durationMs);
-      const teams = resolveCtfTeams(captureEvents, timeline, teamCount, durationMs, teamColors, teamNameByTeamId);
+      const teams = resolveCtfTeams(
+        captureEvents,
+        timeline,
+        teamCount,
+        durationMs,
+        teamColors,
+        teamNameByTeamId,
+        neutralTeams,
+      );
       if (teams == null) {
         return null;
       }

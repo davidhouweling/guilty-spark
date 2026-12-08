@@ -7,24 +7,31 @@ import styles from "./kill-matrix-h2h-dialog.module.css";
 interface KillMatrixH2HDialogProps {
   readonly data: H2HDialogData | null;
   readonly onClose: () => void;
+  readonly neutralTeams?: boolean | undefined;
 }
 
 function PlayerHeader({
   gamertag,
   teamId,
+  neutralTeams,
 }: {
   readonly gamertag: string;
   readonly teamId: number | null;
+  readonly neutralTeams: boolean;
 }): React.ReactElement {
   return (
     <span className={styles.playerHeader}>
-      {teamId != null && <TeamIcon teamId={teamId} size="small" />}
+      {teamId != null && (neutralTeams ? <span>Match team {teamId}</span> : <TeamIcon teamId={teamId} size="small" />)}
       {gamertag}
     </span>
   );
 }
 
-export function KillMatrixH2HDialog({ data, onClose }: KillMatrixH2HDialogProps): React.ReactElement {
+export function KillMatrixH2HDialog({
+  data,
+  onClose,
+  neutralTeams = false,
+}: KillMatrixH2HDialogProps): React.ReactElement {
   return (
     <Dialog open={data != null} title="Head to head" onClose={onClose} panelClassName={styles.dialogPanel}>
       {data != null && (
@@ -32,11 +39,19 @@ export function KillMatrixH2HDialog({ data, onClose }: KillMatrixH2HDialogProps)
           <thead>
             <tr>
               <th className={styles.playerCol}>
-                <PlayerHeader gamertag={data.playerA.gamertag} teamId={data.playerA.teamId} />
+                <PlayerHeader
+                  gamertag={data.playerA.gamertag}
+                  teamId={data.playerA.teamId}
+                  neutralTeams={neutralTeams}
+                />
               </th>
               <th className={styles.statCol} />
               <th className={styles.playerCol}>
-                <PlayerHeader gamertag={data.playerB.gamertag} teamId={data.playerB.teamId} />
+                <PlayerHeader
+                  gamertag={data.playerB.gamertag}
+                  teamId={data.playerB.teamId}
+                  neutralTeams={neutralTeams}
+                />
               </th>
             </tr>
           </thead>

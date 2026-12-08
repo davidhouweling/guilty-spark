@@ -336,6 +336,7 @@ export function MatchStats({
                 status={killMatrixStatus}
                 playerHeaders={playerHeaders}
                 teamColors={pendingCore ? undefined : teamColors}
+                neutralTeams={pendingCore}
                 useCrossTeamLayout={true}
               />
             ),

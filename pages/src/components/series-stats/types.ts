@@ -47,6 +47,7 @@ export interface SeriesMatchDetail {
   readonly scoreProgressionStatus: ComponentLoaderStatus;
   readonly scoreProgressionViewData: ScoreProgressionViewData | null;
   readonly rosterNotices?: readonly string[] | undefined;
+  readonly pendingCore?: boolean | undefined;
 }
 
 export interface SeriesStatsSummary {

@@ -290,6 +290,7 @@ export class LiveTrackerPresenter {
   private coreRequestGeneration = 0;
   private pendingCoreMatchIds: string[] = [];
   private coreLoading = false;
+  private coreRequestsEnabled = true;
   private activeCoreRequest: { readonly matchId: string; readonly generation: number } | null = null;
   private livePreSeriesSourceKey: string | null = null;
   private livePreSeriesSubstitutionsKey: string | null = null;
@@ -742,6 +743,25 @@ export class LiveTrackerPresenter {
     this.config.analyticsController.load(module, matchId);
   }
 
+  public setCoreRequestsEnabled(enabled: boolean): void {
+    if (this.coreRequestsEnabled === enabled || this.isDisposed) {
+      return;
+    }
+    this.coreRequestsEnabled = enabled;
+    if (!enabled) {
+      this.pendingCoreMatchIds = [];
+      return;
+    }
+    const snapshot = this.config.store.getSnapshot();
+    if (snapshot.lastStateMessage == null) {
+      return;
+    }
+    const { matchIds } = createSeriesDetailRequest(snapshot.lastStateMessage);
+    const matchCoreById = this.updateCoreMatches(matchIds, snapshot.seriesDetail, false, snapshot.fullMatchById);
+    this.config.store.setSnapshot({ ...snapshot, matchCoreById });
+    this.beginCoreRequests();
+  }
+
   public setAnalytics(analyticsByMatchId: SeriesMatchAnalyticsById): void {
     if (this.isDisposed) {
       return;
@@ -1129,6 +1149,7 @@ export class LiveTrackerPresenter {
     this.pendingCoreMatchIds = [...next]
       .filter(
         ([id, state]) =>
+          this.coreRequestsEnabled &&
           state.status === "pending" &&
           !(this.activeCoreRequest?.matchId === id && this.activeCoreRequest.generation === this.coreRequestGeneration),
       )
@@ -1137,14 +1158,14 @@ export class LiveTrackerPresenter {
   }
 
   private beginCoreRequests(): void {
-    if (!this.coreLoading && this.pendingCoreMatchIds.length > 0) {
+    if (this.coreRequestsEnabled && !this.coreLoading && this.pendingCoreMatchIds.length > 0) {
       void this.fetchCoreMatchesAsync();
     }
   }
 
   private async fetchCoreMatchesAsync(): Promise<void> {
     this.coreLoading = true;
-    while (!this.isDisposed && this.pendingCoreMatchIds.length > 0) {
+    while (!this.isDisposed && this.coreRequestsEnabled && this.pendingCoreMatchIds.length > 0) {
       const matchId = this.pendingCoreMatchIds.shift();
       if (matchId == null) {
         break;
