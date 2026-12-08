@@ -110,6 +110,7 @@ class MockLiveTrackerStore {
       seriesDetailStatus: ComponentLoaderStatus.PENDING,
       seriesDetailError: null,
       matchCoreById: new Map(),
+      fullMatchById: new Map(),
       seriesAnalyticsByMatchId: new Map(),
       livePreSeriesResponse: null,
       livePreSeriesStatus: ComponentLoaderStatus.PENDING,
@@ -390,6 +391,7 @@ describe("LiveTrackerPresenter captured pre-series data", () => {
     await vi.runAllTimersAsync();
     expect(store.getSnapshot().seriesDetailStatus).toBe(ComponentLoaderStatus.LOADED);
     expect(store.getSnapshot().matchCoreById.size).toBe(0);
+    expect(store.getSnapshot().fullMatchById.size).toBe(0);
     expect(core).not.toHaveBeenCalled();
     presenter.dispose();
   });
@@ -607,6 +609,256 @@ describe("LiveTrackerPresenter live detail integration", () => {
     expect(store.getSnapshot().matchCoreById.get("first")).toEqual(coreResult);
     expect(presentSnapshot(store.getSnapshot()).matchCoreById.get("second")?.status).toBe("covered");
     expect(store.getSnapshot().seriesDetail).toBe(full);
+    expect(presentSnapshot(store.getSnapshot()).reconciledMatches.map(({ status }) => status)).toEqual([
+      "full",
+      "full",
+    ]);
+    presenter.dispose();
+  });
+
+  it("reconciles partial full results with cores and retains full matches through failed refreshes", async () => {
+    const store = new MockLiveTrackerStore();
+    const connection = new MockLiveTrackerConnection();
+    const liveTrackerService = new MockLiveTrackerService();
+    vi.spyOn(liveTrackerService, "connect").mockResolvedValue(connection);
+    const service = aFakeSeriesMatchesServiceWith();
+    const getFull = service.getSeriesDetail.bind(service);
+    const getCore = service.getMatchCore.bind(service);
+    const ids = ["first", "second", "third", "fourth"];
+    const response = await getFull("series", ids);
+    let resolveFull: ((value: typeof response) => void) | undefined;
+    let rejectRefresh: ((error: Error) => void) | undefined;
+    vi.spyOn(service, "getSeriesDetail")
+      .mockImplementationOnce(
+        async () =>
+          new Promise((resolve) => {
+            resolveFull = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        async () =>
+          new Promise((_resolve, reject) => {
+            rejectRefresh = reject;
+          }),
+      )
+      .mockResolvedValueOnce({
+        ...response,
+        matches: {
+          ...response.matches,
+          results: response.matches.results.map((result) => {
+            if (result.matchId === "first") {
+              return { status: "unavailable", matchId: "first", reason: "fetch-failed" };
+            }
+            if (result.matchId === "third" && result.status === "resolved") {
+              return { ...result, detail: { ...result.detail, map: { ...result.detail.map, name: "Updated" } } };
+            }
+            return result;
+          }),
+        },
+        aggregation: { status: "unavailable", reason: "incomplete-matches" },
+      });
+    vi.spyOn(service, "getMatchCore")
+      .mockImplementationOnce(getCore)
+      .mockImplementationOnce(getCore)
+      .mockRejectedValueOnce(new Error("core transport failed"))
+      .mockResolvedValueOnce({ status: "unavailable", matchId: "fourth", reason: "forbidden" });
+    const presenter = createPresenter({
+      getUrl: () => new URL("http://localhost/tracker?server=1&queue=3"),
+      liveTrackerService,
+      store,
+      seriesMatchesService: service,
+      enableMatchCore: true,
+    });
+    const summary = Preconditions.checkExists(sampleLiveTrackerStateMessage.data.matchSummaries[0]);
+    presenter.start();
+    await vi.runAllTimersAsync();
+    connection.emitMessage({
+      ...sampleLiveTrackerStateMessage,
+      data: { ...sampleLiveTrackerStateMessage.data, matchSummaries: ids.map((matchId) => ({ ...summary, matchId })) },
+    });
+    await vi.runAllTimersAsync();
+    expect(presentSnapshot(store.getSnapshot()).reconciledMatches).toMatchObject([
+      { matchId: "first", status: "core", fullRequest: { status: "pending" } },
+      { matchId: "second", status: "core", fullRequest: { status: "pending" } },
+      { matchId: "third", status: "error", message: "core transport failed" },
+      { matchId: "fourth", status: "unavailable", reason: "forbidden" },
+    ]);
+    Preconditions.checkExists(resolveFull)({
+      ...response,
+      matches: {
+        ...response.matches,
+        results: response.matches.results.map((result) =>
+          result.matchId === "second" ? { status: "unavailable", matchId: "second", reason: "fetch-failed" } : result,
+        ),
+      },
+      aggregation: { status: "unavailable", reason: "incomplete-matches" },
+    });
+    await vi.runAllTimersAsync();
+    expect(presentSnapshot(store.getSnapshot()).reconciledMatches).toMatchObject([
+      { matchId: "first", status: "full", fullRequest: { status: "resolved" } },
+      { matchId: "second", status: "core", fullRequest: { status: "unavailable", reason: "fetch-failed" } },
+      { matchId: "third", status: "full" },
+      { matchId: "fourth", status: "full" },
+    ]);
+    presenter.retrySeriesDetails();
+    expect(presentSnapshot(store.getSnapshot()).reconciledMatches).toMatchObject([
+      { status: "full", fullRequest: { status: "pending" } },
+      { status: "core", fullRequest: { status: "pending" } },
+      { status: "full", fullRequest: { status: "pending" } },
+      { status: "full", fullRequest: { status: "pending" } },
+    ]);
+    Preconditions.checkExists(rejectRefresh)(new Error("full refresh failed"));
+    await vi.runAllTimersAsync();
+    expect(presentSnapshot(store.getSnapshot()).reconciledMatches[0]).toMatchObject({
+      status: "full",
+      fullRequest: { status: "error", message: "full refresh failed" },
+    });
+    expect(presentSnapshot(store.getSnapshot()).reconciledMatches[1]).toMatchObject({
+      status: "core",
+      fullRequest: { status: "error", message: "full refresh failed" },
+    });
+    presenter.retrySeriesDetails();
+    await vi.runAllTimersAsync();
+    expect(presentSnapshot(store.getSnapshot()).reconciledMatches).toMatchObject([
+      { matchId: "first", status: "full", fullRequest: { status: "unavailable", reason: "fetch-failed" } },
+      { matchId: "second", status: "full", fullRequest: { status: "resolved" } },
+      { matchId: "third", status: "full" },
+      { matchId: "fourth", status: "full" },
+    ]);
+    expect(presentSnapshot(store.getSnapshot()).reconciledMatches[2]).toMatchObject({
+      status: "full",
+      detail: { map: { name: "Updated" } },
+    });
+    expect(store.getSnapshot().seriesDetail?.aggregation.status).toBe("unavailable");
+    presenter.dispose();
+  });
+
+  it("scopes retained match details to compatible context and tracker identity", async () => {
+    const store = new MockLiveTrackerStore();
+    const connection = new MockLiveTrackerConnection();
+    const liveTrackerService = new MockLiveTrackerService();
+    vi.spyOn(liveTrackerService, "connect").mockResolvedValue(connection);
+    const service = aFakeSeriesMatchesServiceWith();
+    const full = await service.getSeriesDetail("series", ["first", "second"]);
+    let resolveAppend: ((value: typeof full) => void) | undefined;
+    vi.spyOn(service, "getSeriesDetail")
+      .mockResolvedValueOnce({ ...full, matches: { matchIds: ["first"], results: full.matches.results.slice(0, 1) } })
+      .mockImplementationOnce(
+        async () =>
+          new Promise((resolve) => {
+            resolveAppend = resolve;
+          }),
+      )
+      .mockImplementation(async () => new Promise(() => undefined));
+    vi.spyOn(service, "getMatchCore").mockImplementation(async () => new Promise(() => undefined));
+    const presenter = createPresenter({
+      getUrl: () => new URL("http://localhost/tracker?server=1&queue=3"),
+      liveTrackerService,
+      store,
+      seriesMatchesService: service,
+      enableMatchCore: true,
+    });
+    const summary = Preconditions.checkExists(sampleLiveTrackerStateMessage.data.matchSummaries[0]);
+    const message = {
+      ...sampleLiveTrackerStateMessage,
+      data: { ...sampleLiveTrackerStateMessage.data, matchSummaries: [{ ...summary, matchId: "first" }] },
+    };
+    presenter.start();
+    await vi.runAllTimersAsync();
+    connection.emitMessage(message);
+    await vi.runAllTimersAsync();
+    connection.emitMessage({
+      ...message,
+      data: { ...message.data, matchSummaries: [...message.data.matchSummaries, { ...summary, matchId: "second" }] },
+    });
+    expect(presentSnapshot(store.getSnapshot()).reconciledMatches).toMatchObject([
+      { matchId: "first", status: "full", fullRequest: { status: "pending" } },
+      { matchId: "second", status: "pending" },
+    ]);
+    connection.emitMessage({
+      ...message,
+      data: { ...message.data, teams: message.data.teams.map((team) => ({ ...team, name: `${team.name}!` })) },
+    });
+    expect(presentSnapshot(store.getSnapshot()).reconciledMatches).toMatchObject([
+      { matchId: "first", status: "pending", fullRequest: { status: "pending" } },
+    ]);
+    connection.emitMessage({
+      ...message,
+      data: { ...message.data, guildId: "new-guild", matchSummaries: [{ ...summary, matchId: "first" }] },
+    });
+    expect(presentSnapshot(store.getSnapshot()).reconciledMatches).toMatchObject([
+      { matchId: "first", status: "pending", fullRequest: { status: "pending" } },
+    ]);
+    Preconditions.checkExists(resolveAppend)(full);
+    await vi.runAllTimersAsync();
+    expect(presentSnapshot(store.getSnapshot()).reconciledMatches).toMatchObject([
+      { matchId: "first", status: "pending", fullRequest: { status: "pending" } },
+    ]);
+    presenter.dispose();
+  });
+
+  it("uses newly resolved matches from partial refreshes to skip queued cores", async () => {
+    const store = new MockLiveTrackerStore();
+    const connection = new MockLiveTrackerConnection();
+    const liveTrackerService = new MockLiveTrackerService();
+    vi.spyOn(liveTrackerService, "connect").mockResolvedValue(connection);
+    const service = aFakeSeriesMatchesServiceWith();
+    const previous = await service.getSeriesDetail("series", ["first"]);
+    const update = await service.getSeriesDetail("series", ["first", "second", "third"]);
+    const firstCore = await service.getMatchCore("first");
+    let resolveCore: ((value: typeof firstCore) => void) | undefined;
+    vi.spyOn(service, "getSeriesDetail")
+      .mockResolvedValueOnce(previous)
+      .mockResolvedValueOnce({
+        ...update,
+        matches: {
+          ...update.matches,
+          results: update.matches.results.map((result) =>
+            result.matchId === "second" ? { status: "unavailable", matchId: "second", reason: "fetch-failed" } : result,
+          ),
+        },
+        aggregation: { status: "unavailable", reason: "incomplete-matches" },
+      });
+    const coreSpy = vi.spyOn(service, "getMatchCore").mockImplementationOnce(
+      async () =>
+        new Promise((resolve) => {
+          resolveCore = resolve;
+        }),
+    );
+    const presenter = createPresenter({
+      getUrl: () => new URL("http://localhost/tracker?server=1&queue=3"),
+      liveTrackerService,
+      store,
+      seriesMatchesService: service,
+      enableMatchCore: true,
+    });
+    const summary = Preconditions.checkExists(sampleLiveTrackerStateMessage.data.matchSummaries[0]);
+    const message = {
+      ...sampleLiveTrackerStateMessage,
+      data: { ...sampleLiveTrackerStateMessage.data, matchSummaries: [{ ...summary, matchId: "first" }] },
+    };
+    presenter.start();
+    await vi.runAllTimersAsync();
+    connection.emitMessage(message);
+    await vi.runAllTimersAsync();
+    connection.emitMessage({
+      ...message,
+      data: {
+        ...message.data,
+        matchSummaries: ["first", "second", "third"].map((matchId) => ({ ...summary, matchId })),
+      },
+    });
+    await vi.runAllTimersAsync();
+    expect(store.getSnapshot().seriesDetail).toEqual(previous);
+    expect(presentSnapshot(store.getSnapshot()).reconciledMatches).toMatchObject([
+      { matchId: "first", status: "full" },
+      { matchId: "second", status: "pending", fullRequest: { status: "unavailable", reason: "fetch-failed" } },
+      { matchId: "third", status: "full" },
+    ]);
+    Preconditions.checkExists(resolveCore)(firstCore);
+    await vi.runAllTimersAsync();
+    expect(coreSpy.mock.calls).toEqual([["first"], ["second"]]);
+    expect(presentSnapshot(store.getSnapshot()).reconciledMatches[1]).toMatchObject({ status: "core" });
     presenter.dispose();
   });
 

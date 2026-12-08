@@ -5,13 +5,42 @@ import type {
   PlayerAssociationData,
 } from "@guilty-spark/shared/live-tracker/types";
 import type { MedalMetadata } from "@guilty-spark/shared/halo/medals";
-import type { SeriesDetailResponse } from "@guilty-spark/shared/contracts/stats/detail";
+import type {
+  CoreMatchDetail,
+  MatchDetail,
+  MatchDetailResult,
+  SeriesDetailResponse,
+} from "@guilty-spark/shared/contracts/stats/detail";
 import type { MatchStatsData } from "../../controllers/stats/types";
 import type { SeriesMetadata } from "../../controllers/stats/series-metadata";
 import type { ComponentLoaderStatus } from "../component-loader/component-loader";
 import type { KillMatrixCrossTeamData, KillMatrixPivotData } from "../../controllers/stats/kill-matrix/types";
 import type { SeriesMatchAnalyticsById, SeriesStatsViewModel } from "../series-stats/types";
 import type { LiveMatchCoreState, LiveTrackerParams } from "./live-tracker-store";
+
+type FullMatchRequestStatus =
+  | { readonly status: "pending" }
+  | { readonly status: "resolved" }
+  | { readonly status: "unavailable"; readonly reason: Extract<MatchDetailResult, { status: "unavailable" }>["reason"] }
+  | { readonly status: "error"; readonly message: string };
+
+export interface LiveFullMatchState {
+  // Retained detail may outlive a failed or pending refresh; request describes the latest attempt.
+  readonly detail: MatchDetail | null;
+  readonly request: FullMatchRequestStatus;
+}
+
+export type LiveReconciledMatch = {
+  readonly matchId: string;
+  // A usable retained full or core match can coexist with a failed full request.
+  readonly fullRequest: FullMatchRequestStatus;
+} & (
+  | { readonly status: "full"; readonly detail: MatchDetail }
+  | { readonly status: "core"; readonly core: Extract<CoreMatchDetail, { status: "resolved" }> }
+  | { readonly status: "pending" }
+  | { readonly status: "unavailable"; readonly reason: Extract<CoreMatchDetail, { status: "unavailable" }>["reason"] }
+  | { readonly status: "error"; readonly message: string }
+);
 
 export interface LiveTrackerPlayerRenderModel {
   readonly id: string;
@@ -150,6 +179,7 @@ export interface LiveTrackerViewModel {
   readonly seriesDetailStatus: ComponentLoaderStatus;
   readonly seriesDetailError: string | null;
   readonly matchCoreById: ReadonlyMap<string, LiveMatchCoreState>;
+  readonly reconciledMatches: readonly LiveReconciledMatch[];
   readonly seriesAnalyticsByMatchId: SeriesMatchAnalyticsById;
   readonly detailViewModel: SeriesStatsViewModel | null;
   readonly allMatchStats: readonly { matchId: string; data: MatchStatsData[] | null }[];
