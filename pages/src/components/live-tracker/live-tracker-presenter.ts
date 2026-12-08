@@ -25,6 +25,8 @@ import type { LivePreSeriesCache } from "../../services/live-pre-series/cache";
 import type { LivePreSeriesScope } from "../../services/live-pre-series/types";
 import { ComponentLoaderStatus } from "../component-loader/component-loader";
 import { gameModeIconSrc, gameModeIconSrcForModeName } from "../individual-tracker/game-mode-icon";
+import { DEFAULT_TEAM_COLORS } from "../team-colors/team-colors";
+import type { GlobalStreamerSettings } from "./settings/types";
 import type {
   LiveMatchCoreState,
   LiveTrackerParams,
@@ -298,6 +300,26 @@ export class LiveTrackerPresenter {
 
   public constructor(config: Config) {
     this.config = config;
+  }
+
+  public static presentTeamColors(
+    message: LiveTrackerMessage | null,
+    colors: GlobalStreamerSettings["colors"],
+  ): readonly [string, string] {
+    if (message?.type !== "state") {
+      return [DEFAULT_TEAM_COLORS[0], DEFAULT_TEAM_COLORS[1]];
+    }
+    const { selectedPlayerId, teamColor, enemyColor } = colors.playerView;
+    if (colors.mode === "player" && selectedPlayerId != null && selectedPlayerId !== "") {
+      const teamIndex = message.data.teams.findIndex((team) => team.playerIds.includes(selectedPlayerId));
+      if (teamIndex === 0) {
+        return [teamColor, enemyColor];
+      }
+      if (teamIndex === 1) {
+        return [enemyColor, teamColor];
+      }
+    }
+    return [colors.observerView.eagleColor, colors.observerView.cobraColor];
   }
 
   public static present(snapshot: LiveTrackerSnapshot, detailModel: SeriesStatsViewModel | null): LiveTrackerViewModel {

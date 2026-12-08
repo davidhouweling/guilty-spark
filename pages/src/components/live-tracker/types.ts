@@ -16,6 +16,8 @@ import type { SeriesMetadata } from "../../controllers/stats/series-metadata";
 import type { ComponentLoaderStatus } from "../component-loader/component-loader";
 import type { KillMatrixCrossTeamData, KillMatrixPivotData } from "../../controllers/stats/kill-matrix/types";
 import type { SeriesMatchAnalyticsById, SeriesMatchDetail, SeriesStatsViewModel } from "../series-stats/types";
+import type { TeamColor } from "../team-colors/team-colors";
+import type { AllStreamerSettings } from "./settings/types";
 import type { LiveMatchCoreState, LiveTrackerParams } from "./live-tracker-store";
 
 type FullMatchRequestStatus =
@@ -86,6 +88,16 @@ export interface LiveProgressiveMatch {
   readonly header: LiveTrackerPendingMatchHeaderViewModel;
   readonly detail: SeriesMatchDetail | null;
   readonly statusMessage: string | null;
+}
+
+export interface LiveTrackerViewProps {
+  readonly progressiveMatches: readonly LiveProgressiveMatch[];
+  readonly teamColorsArray: TeamColor[];
+  readonly team1Color: string;
+  readonly team2Color: string;
+  readonly settings: AllStreamerSettings;
+  readonly setSettings: (settings: AllStreamerSettings) => void;
+  readonly onCoreRequestsEnabled: (enabled: boolean) => void;
 }
 
 export interface LiveTrackerSubstitutionRenderModel {

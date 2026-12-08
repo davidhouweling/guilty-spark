@@ -32,6 +32,13 @@ import type {
 type ResolvedAggregation = Extract<SeriesAggregation, { status: "resolved" }>;
 type ResolvedMatchResult = Extract<MatchDetailResult, { status: "resolved" }>;
 
+interface MatchPresentation {
+  readonly teamNamesBySeriesTeamId: ReadonlyMap<number, string>;
+  readonly genericStableNames: boolean;
+  readonly displayTeamColors: readonly TeamColor[];
+  readonly colorTeamNames: readonly string[] | undefined;
+}
+
 const MAP_FALLBACK = "Unknown map";
 const MODE_FALLBACK = "Unknown game mode";
 const THUMBNAIL_FALLBACK = "data:,";
@@ -62,36 +69,18 @@ export class SeriesDetailStatsViewModelPresenter {
   present(
     response: SeriesDetailResponse,
     analyticsByMatchId: SeriesMatchAnalyticsById = new Map(),
-    { teamColors = [], teamNameOverrides = [], teamColorTeamNames }: SeriesStatsPresentationOptions = {},
+    options: SeriesStatsPresentationOptions = {},
   ): SeriesStatsViewModel {
     const resolvedMatches = response.matches.results.filter(
       (result): result is ResolvedMatchResult => result.status === "resolved",
     );
     const aggregation = response.aggregation.status === "resolved" ? response.aggregation : null;
-    const teamNamesBySeriesTeamId = this.getTeamNamesBySeriesTeamId(response, aggregation, teamNameOverrides);
-    const genericStableNames =
-      teamColorTeamNames != null &&
-      (teamColorTeamNames.some((name) => !name.trim()) ||
-        aggregation?.teams.some(({ name }) => name == null || name.trim().length === 0) === true) &&
-      hasStableSeriesTeamMapping(response);
-    const displayTeamColors = genericStableNames ? [] : teamColors;
-    const colorTeamNames = genericStableNames ? undefined : teamColorTeamNames;
+    const { teamNamesBySeriesTeamId, genericStableNames, displayTeamColors, colorTeamNames } =
+      this.getMatchPresentation(response, options);
     const seriesScore = aggregation == null ? UNAVAILABLE_SCORE : this.formatSeriesScore(aggregation);
     const seriesStatsWarning =
       response.aggregation.status === "unavailable" ? AGGREGATION_WARNINGS[response.aggregation.reason] : null;
-    const rosterNotices = presentRosterChanges(response, teamNamesBySeriesTeamId, genericStableNames);
-    const matchDetails = response.matches.results.map((result, index) => ({
-      ...this.presentMatch(
-        result,
-        index,
-        analyticsByMatchId.get(result.matchId),
-        displayTeamColors,
-        teamNamesBySeriesTeamId,
-        colorTeamNames,
-      ),
-      rosterNotices:
-        response.matches.matchIds.indexOf(result.matchId) === index ? rosterNotices.get(result.matchId) : [],
-    }));
+    const matchDetails = this.presentMatches(response, analyticsByMatchId, options);
     const summaryDetails = response.matches.results.map((result) =>
       result.status === "resolved" ? result.detail : null,
     );
@@ -126,6 +115,47 @@ export class SeriesDetailStatsViewModelPresenter {
             ),
       seriesStatsWarning,
       matchDetails,
+    };
+  }
+
+  presentMatches(
+    response: SeriesDetailResponse,
+    analyticsByMatchId: SeriesMatchAnalyticsById = new Map(),
+    options: SeriesStatsPresentationOptions = {},
+  ): readonly SeriesMatchDetail[] {
+    const { teamNamesBySeriesTeamId, genericStableNames, displayTeamColors, colorTeamNames } =
+      this.getMatchPresentation(response, options);
+    const rosterNotices = presentRosterChanges(response, teamNamesBySeriesTeamId, genericStableNames);
+    return response.matches.results.map((result, index) => ({
+      ...this.presentMatch(
+        result,
+        index,
+        analyticsByMatchId.get(result.matchId),
+        displayTeamColors,
+        teamNamesBySeriesTeamId,
+        colorTeamNames,
+      ),
+      rosterNotices:
+        response.matches.matchIds.indexOf(result.matchId) === index ? rosterNotices.get(result.matchId) : [],
+    }));
+  }
+
+  private getMatchPresentation(
+    response: SeriesDetailResponse,
+    { teamColors = [], teamNameOverrides = [], teamColorTeamNames }: SeriesStatsPresentationOptions,
+  ): MatchPresentation {
+    const aggregation = response.aggregation.status === "resolved" ? response.aggregation : null;
+    const teamNamesBySeriesTeamId = this.getTeamNamesBySeriesTeamId(response, aggregation, teamNameOverrides);
+    const genericStableNames =
+      teamColorTeamNames != null &&
+      (teamColorTeamNames.some((name) => !name.trim()) ||
+        aggregation?.teams.some(({ name }) => name == null || name.trim().length === 0) === true) &&
+      hasStableSeriesTeamMapping(response);
+    return {
+      teamNamesBySeriesTeamId,
+      genericStableNames,
+      displayTeamColors: genericStableNames ? [] : teamColors,
+      colorTeamNames: genericStableNames ? undefined : teamColorTeamNames,
     };
   }
 

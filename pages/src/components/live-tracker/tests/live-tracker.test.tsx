@@ -498,6 +498,83 @@ describe("LiveTracker", () => {
     ).toBeInTheDocument();
   });
 
+  it.each(["error", "unavailable"])("keeps core loading after full detail becomes %s", async (fullStatus) => {
+    const service = aFakeSeriesMatchesServiceWith();
+    const core = await service.getMatchCore("m1");
+    let releaseCore: ((value: typeof core) => void) | undefined;
+    vi.spyOn(service, "getMatchCore").mockImplementationOnce(
+      async () =>
+        new Promise((resolve) => {
+          releaseCore = resolve;
+        }),
+    );
+    vi.spyOn(service, "getSeriesDetail").mockImplementation(async () => {
+      if (fullStatus === "error") {
+        return Promise.reject(new Error("Full detail failed"));
+      }
+      return Promise.resolve(
+        aFakeSeriesDetailResponseWith({
+          matches: {
+            matchIds: ["m1"],
+            results: [{ status: "unavailable", matchId: "m1", reason: "fetch-failed" }],
+          },
+          aggregation: { status: "unavailable", reason: "incomplete-matches" },
+        }),
+      );
+    });
+    const connection = await renderLiveTrackerWith(aStateMessage(["m1"]), aFakeMatchAnalyticsServiceWith(), undefined, {
+      seriesMatchesService: service,
+    });
+    connection.step();
+    await screen.findByText("Core stats are loading for this match.");
+    expect(screen.queryByText("Match stats failed to load.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Match stats are unavailable.")).not.toBeInTheDocument();
+    act(() => {
+      Preconditions.checkExists(releaseCore)(core);
+    });
+    await screen.findAllByText("Loading player…");
+    expect(screen.queryByText("Core stats are loading for this match.")).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        fullStatus === "error" ? "Detailed stats failed to load." : "Detailed stats are unavailable for this match.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["team-1-player", "#8AFFBE"],
+    ["team-2-player", "#DC5839"],
+    ["departed-player", "#3B9DFF"],
+  ])("composes player-relative colors with observer fallback for %s", async (selectedPlayerId, color) => {
+    const service = aFakeSeriesMatchesServiceWith();
+    const detail = aFakeMatchDetailWith({
+      matchId: "m1",
+      teams: [
+        aFakeTeamWith({ name: "Team 1" }),
+        aFakeTeamWith({ matchTeamId: 1, seriesTeamId: 1, name: "Team 2", playerIds: [], outcome: "Loss" }),
+      ],
+    });
+    vi.spyOn(service, "getSeriesDetail").mockResolvedValue(
+      aFakeSeriesDetailResponseWith({
+        matches: { matchIds: ["m1"], results: [{ status: "resolved", matchId: "m1", detail }] },
+      }),
+    );
+    const connection = await renderLiveTrackerWith(
+      aStateMessage(["m1"]),
+      aFakeMatchAnalyticsServiceWith(),
+      `?server=1&queue=3&colorMode=player&selectedPlayerId=${selectedPlayerId}&playerTeamColor=jade&playerEnemyColor=carrot&eagleColor=cerulean&cobraColor=salmon`,
+      { seriesMatchesService: service },
+    );
+    connection.step();
+    await screen.findAllByText("Spartan One");
+    const match = Preconditions.checkExists(document.getElementById("m1"));
+    const row = within(match)
+      .getAllByText("Spartan One")
+      .map((player) => player.closest("tr"))
+      .find((candidate) => candidate != null);
+    expect(row).toHaveStyle({ "--row-color": color });
+  });
+
   it("reports selected core analytics failures instead of indefinite pending", async () => {
     const service = aFakeSeriesMatchesServiceWith();
     vi.spyOn(service, "getSeriesDetail").mockImplementation(async () => new Promise(vi.fn()));

@@ -1,5 +1,5 @@
 import type React from "react";
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback } from "react";
 import ReactTimeAgo from "react-time-ago";
 import classNames from "classnames";
 import { Heading } from "../heading/heading";
@@ -10,18 +10,16 @@ import { LoadingState } from "../loading-state/loading-state";
 import { ComponentLoaderStatus } from "../component-loader/component-loader";
 import type { ViewMode } from "../view-mode/view-mode-selector";
 import { PlayerPreSeriesInfo } from "../player-pre-series-info/player-pre-series-info";
-import { DEFAULT_TEAM_COLORS, getTeamColorOrDefault } from "../team-colors/team-colors";
+import { getTeamColorOrDefault } from "../team-colors/team-colors";
 import { gameModeIconSrc as gameModeIconFromVariantCategory } from "../individual-tracker/game-mode-icon";
 import { SeriesOverview } from "../series-overview/series-overview";
 import type { SeriesOverviewMatch, SeriesOverviewTeam } from "../series-overview/types";
 import { SeriesStatsView } from "../series-stats/series-stats";
 import { SettingsTrigger } from "./settings/settings-trigger";
 import { SettingsDialog } from "./settings/settings-dialog";
-import { useStreamerSettings } from "./settings/use-streamer-settings";
 import { DEFAULT_VIEW_MODE } from "./settings/types";
 import { StreamerOverlay } from "./streamer-overlay/streamer-overlay";
 import { LiveProgressiveMatches } from "./live-progressive-matches";
-import { LiveProgressiveMatchPresenter } from "./live-progressive-match-presenter";
 import {
   useTrackerInfo,
   useTrackerState,
@@ -34,7 +32,7 @@ import {
   useLivePreSeriesState,
   useLivePreSeriesActions,
 } from "./live-tracker-context";
-import type { LiveTrackerStateRenderModel, LiveTrackerViewModel } from "./types";
+import type { LiveTrackerStateRenderModel, LiveTrackerViewModel, LiveTrackerViewProps } from "./types";
 import styles from "./live-tracker.module.css";
 import { buildUrlWithSettings, parseSettingsFromUrl } from "./settings/settings-url-params";
 
@@ -124,10 +122,14 @@ function substitutionNotice(
 }
 
 export function LiveTrackerView({
+  progressiveMatches,
+  teamColorsArray,
+  team1Color,
+  team2Color,
+  settings,
+  setSettings,
   onCoreRequestsEnabled,
-}: {
-  readonly onCoreRequestsEnabled: (enabled: boolean) => void;
-}): React.ReactElement {
+}: LiveTrackerViewProps): React.ReactElement {
   // Use selector hooks to get data from context
   const trackerInfo = useTrackerInfo();
   const state = useTrackerState();
@@ -138,31 +140,8 @@ export function LiveTrackerView({
   const { onAnalyticsTabSelected, onRetrySeriesDetails } = useSeriesDetailActions();
   const livePreSeriesState = useLivePreSeriesState();
   const { onRetryLivePreSeries } = useLivePreSeriesActions();
-  const progressivePresenter = useMemo(() => new LiveProgressiveMatchPresenter(), []);
-
-  const { settings, setSettings } = useStreamerSettings();
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [team1Color, setTeam1Color] = useState(DEFAULT_TEAM_COLORS[0]);
-  const [team2Color, setTeam2Color] = useState(DEFAULT_TEAM_COLORS[1]);
-  const teamColorsArray = useMemo(
-    () => [getTeamColorOrDefault(team1Color, 0), getTeamColorOrDefault(team2Color, 1)],
-    [team1Color, team2Color],
-  );
-  const detailState = useSeriesDetailState(teamColorsArray);
-  const progressiveMatches = useMemo(
-    () =>
-      progressivePresenter.present(
-        state?.matches ?? [],
-        detailState.pendingMatchHeaders,
-        detailState.reconciledMatches,
-        detailState.seriesDetail,
-        detailState.detailViewModel,
-        detailState.seriesAnalyticsByMatchId,
-        teamColorsArray,
-        state?.teams.map((team) => team.name) ?? [],
-      ),
-    [progressivePresenter, state, detailState, teamColorsArray],
-  );
+  const detailState = useSeriesDetailState();
 
   // State for view mode
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
@@ -199,54 +178,6 @@ export function LiveTrackerView({
       );
     }
   }
-
-  // Sync team colors based on player/observer view settings
-  useEffect(() => {
-    if (!hasState(state)) {
-      return;
-    }
-
-    const colorMode = settings.global.colors.mode;
-
-    if (colorMode === "player") {
-      // Player view mode - determine which team the selected player is on
-      const { selectedPlayerId, teamColor, enemyColor } = settings.global.colors.playerView;
-
-      if (selectedPlayerId !== null && selectedPlayerId !== "") {
-        // Find which team the selected player is on
-        let playerTeamIndex = -1;
-        for (let i = 0; i < state.teams.length; i++) {
-          if (state.teams[i].players.some((p) => p.id === selectedPlayerId)) {
-            playerTeamIndex = i;
-            break;
-          }
-        }
-
-        if (playerTeamIndex === 0) {
-          if (team1Color !== teamColor || team2Color !== enemyColor) {
-            setTeam1Color(teamColor);
-            setTeam2Color(enemyColor);
-          }
-          return;
-        } else if (playerTeamIndex === 1) {
-          if (team2Color !== teamColor || team1Color !== enemyColor) {
-            setTeam1Color(enemyColor);
-            setTeam2Color(teamColor);
-          }
-          return;
-        }
-      }
-    }
-
-    // Observer view mode / fallback - apply fixed team colors
-    const { eagleColor, cobraColor } = settings.global.colors.observerView;
-
-    // Only update if colors have changed to avoid unnecessary updates
-    if (team1Color !== eagleColor || team2Color !== cobraColor) {
-      setTeam1Color(eagleColor);
-      setTeam2Color(cobraColor);
-    }
-  }, [state, settings.global.colors]);
 
   const handleSetViewMode = useCallback((mode: ViewMode): void => {
     setViewMode(mode);
