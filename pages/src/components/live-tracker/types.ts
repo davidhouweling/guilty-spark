@@ -11,7 +11,7 @@ import type { SeriesMetadata } from "../../controllers/stats/series-metadata";
 import type { ComponentLoaderStatus } from "../component-loader/component-loader";
 import type { KillMatrixCrossTeamData, KillMatrixPivotData } from "../../controllers/stats/kill-matrix/types";
 import type { SeriesMatchAnalyticsById, SeriesStatsViewModel } from "../series-stats/types";
-import type { LiveTrackerParams } from "./live-tracker-store";
+import type { LiveMatchCoreState, LiveTrackerParams } from "./live-tracker-store";
 
 export interface LiveTrackerPlayerRenderModel {
   readonly id: string;
@@ -149,6 +149,7 @@ export interface LiveTrackerViewModel {
   readonly seriesDetail: SeriesDetailResponse | null;
   readonly seriesDetailStatus: ComponentLoaderStatus;
   readonly seriesDetailError: string | null;
+  readonly matchCoreById: ReadonlyMap<string, LiveMatchCoreState>;
   readonly seriesAnalyticsByMatchId: SeriesMatchAnalyticsById;
   readonly detailViewModel: SeriesStatsViewModel | null;
   readonly allMatchStats: readonly { matchId: string; data: MatchStatsData[] | null }[];
