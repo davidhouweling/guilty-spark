@@ -7,6 +7,11 @@ permissions:
 on:
   workflow_dispatch:
     inputs:
+      preview_pr:
+        description: "Open same-repository PR targeting main to deploy as a preview (leave empty for cleanup)"
+        required: false
+        type: string
+        default: ""
       cleanup_old_deployments:
         description: "Delete stale Pages deployments (closed-PR previews and old production)"
         required: false
@@ -27,22 +32,68 @@ on:
 # Only the latest run per PR (or for production) matters; newer runs cancel older ones.
 # Manual cleanup queues behind an in-flight production deploy instead of cancelling it.
 concurrency:
-  group: deploy-pages-${{ github.event_name == 'pull_request_target' && format('pr-{0}', github.event.number) || 'production' }}
+  group: deploy-pages-${{ github.event_name == 'pull_request_target' && format('pr-{0}', github.event.number) || github.event_name == 'workflow_dispatch' && inputs.preview_pr != '' && format('pr-{0}', inputs.preview_pr) || 'production' }}
   cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
   deploy:
     name: Deploy
-    if: github.event_name == 'push' || (github.event_name == 'pull_request_target' && github.event.action != 'closed')
+    if: >-
+      github.event_name == 'push' ||
+      (github.event_name == 'pull_request_target' && github.event.action != 'closed') ||
+      (github.event_name == 'workflow_dispatch' && (inputs.preview_pr != '' || inputs.cleanup_old_deployments != true))
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      deployments: write
+      pull-requests: read
 
     steps:
+      - name: Resolve manual preview target
+        if: github.event_name == 'workflow_dispatch'
+        id: preview-target
+        uses: actions/github-script@v9
+        env:
+          PREVIEW_PR: ${{ inputs.preview_pr }}
+          CLEANUP: ${{ inputs.cleanup_old_deployments }}
+        with:
+          script: |
+            if (context.actor !== "davidhouweling") {
+              throw new Error("Only the repository owner can request a manual preview.");
+            }
+            if (process.env.CLEANUP === "true") {
+              throw new Error("Choose either a PR preview or deployment cleanup, not both.");
+            }
+            const input = process.env.PREVIEW_PR ?? "";
+            const prNumber = Number(input);
+            if (!/^[1-9]\d*$/.test(input) || !Number.isSafeInteger(prNumber)) {
+              throw new Error("preview_pr must be a positive PR number.");
+            }
+            const { owner, repo } = context.repo;
+            const { data: pull } = await github.rest.pulls.get({
+              owner,
+              repo,
+              pull_number: prNumber,
+            });
+            const repository = `${owner}/${repo}`;
+            if (
+              pull.state !== "open" ||
+              pull.base.ref !== "main" ||
+              pull.base.repo.full_name !== repository ||
+              pull.head.repo?.full_name !== repository
+            ) {
+              throw new Error("Manual previews require an open same-repository PR targeting main.");
+            }
+            core.setOutput("sha", pull.head.sha);
+            core.setOutput("head-ref", pull.head.ref);
+            core.setOutput("pr-number", prNumber);
+
       - name: Check out Git repository
         uses: actions/checkout@v7
         with:
           # For Dependabot and trusted collaborators: checkout PR code.
           # For external PRs: checkout base branch (prevents malicious code execution).
-          ref: ${{ (github.actor == 'dependabot[bot]' || github.actor == 'davidhouweling') && github.event.pull_request.head.sha || github.base_ref }}
+          ref: ${{ steps.preview-target.outputs.sha || (github.actor == 'dependabot[bot]' || github.actor == 'davidhouweling') && github.event.pull_request.head.sha || github.base_ref }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
@@ -67,11 +118,11 @@ jobs:
           command: deploy
 
       - name: Compute preview alias
-        if: github.event_name == 'pull_request_target' && (github.actor == 'dependabot[bot]' || github.actor == 'davidhouweling')
+        if: github.event_name != 'push' && (github.actor == 'dependabot[bot]' || github.actor == 'davidhouweling')
         id: preview-alias
         env:
-          HEAD_REF: ${{ github.head_ref }}
-          PR_NUMBER: ${{ github.event.number }}
+          HEAD_REF: ${{ steps.preview-target.outputs.head-ref || github.head_ref }}
+          PR_NUMBER: ${{ steps.preview-target.outputs.pr-number || github.event.number }}
         run: |
           # Cloudflare preview-alias URLs are "<alias>-<worker>.<subdomain>.workers.dev";
           # the leftmost DNS label (alias + "-guilty-spark-web") must be <= 63 chars, so
@@ -86,8 +137,8 @@ jobs:
           fi
           echo "alias=$alias" >> "$GITHUB_OUTPUT"
 
-      - name: Deploy Preview (Dependabot only)
-        if: github.event_name == 'pull_request_target' && (github.actor == 'dependabot[bot]' || github.actor == 'davidhouweling')
+      - name: Deploy Preview
+        if: github.event_name != 'push' && (github.actor == 'dependabot[bot]' || github.actor == 'davidhouweling')
         id: deploy-preview
         uses: cloudflare/wrangler-action@v4
         with:
@@ -99,7 +150,7 @@ jobs:
           command: versions upload --preview-alias ${{ steps.preview-alias.outputs.alias }}
 
       - name: Resolve preview URL
-        if: github.event_name == 'pull_request_target' && (github.actor == 'dependabot[bot]' || github.actor == 'davidhouweling')
+        if: github.event_name != 'push' && (github.actor == 'dependabot[bot]' || github.actor == 'davidhouweling')
         id: preview-url
         env:
           WRANGLER_OUTPUT: ${{ steps.deploy-preview.outputs.command-output }}
@@ -122,14 +173,14 @@ jobs:
         uses: chrnorm/deployment-action@v2
         with:
           token: ${{ secrets.DEPLOY_TOKEN }}
-          ref: ${{ github.event_name == 'push' && github.sha || github.event.pull_request.head.sha }}
+          ref: ${{ github.event_name == 'push' && github.sha || steps.preview-target.outputs.sha || github.event.pull_request.head.sha }}
           environment: ${{ github.event_name == 'push' && 'Production-Pages' || 'preview' }}
           environment-url: ${{ steps.deploy-production.outputs.deployment-url || steps.preview-url.outputs.url }}
           initial-status: success
           auto-inactive: true
           transient-environment: ${{ github.event_name != 'push' }}
           # Deployment ref is the head SHA, so tag previews with the PR to find all of them on close.
-          payload: ${{ github.event_name == 'push' && '{}' || format('{{"pr_number":{0}}}', github.event.number) }}
+          payload: ${{ github.event_name == 'push' && '{}' || format('{{"pr_number":{0}}}', steps.preview-target.outputs.pr-number || github.event.number) }}
 
   close-preview-deployment:
     name: Close preview deployment
@@ -207,7 +258,7 @@ jobs:
   cleanup-old-deployments:
     name: Cleanup stale deployments
     needs: deploy
-    if: always() && ((github.event_name == 'push' && needs.deploy.result == 'success') || (github.event_name == 'workflow_dispatch' && inputs.cleanup_old_deployments == true))
+    if: always() && ((github.event_name == 'push' && needs.deploy.result == 'success') || (github.event_name == 'workflow_dispatch' && inputs.cleanup_old_deployments == true && inputs.preview_pr == ''))
     runs-on: ubuntu-latest
 
     steps:
