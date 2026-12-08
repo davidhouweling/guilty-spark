@@ -45,10 +45,15 @@ interface MatchStatsProps {
   readonly scoreProgressionStatus?: ComponentLoaderStatus | undefined;
   readonly scoreProgressionViewData?: ScoreProgressionViewData | null;
   readonly showHeader?: boolean;
+  readonly pendingCore?: boolean;
   readonly onAnalyticsTabSelected?: ((module: AnalyticsModule) => void) | undefined;
 }
 
 type MatchStatsRow = MatchStatsData & { player: MatchStatsPlayerData };
+
+function TeamIdentity({ teamId, pendingCore }: { teamId: number; pendingCore: boolean }): React.ReactElement {
+  return pendingCore ? <span>Match team {teamId}</span> : <TeamIcon teamId={teamId} size="small" />;
+}
 
 function getStatId(stat: MatchStatsValues): string {
   return stat.key ?? stat.name;
@@ -75,6 +80,7 @@ export function MatchStats({
   scoreProgressionStatus,
   scoreProgressionViewData,
   showHeader = true,
+  pendingCore = false,
   onAnalyticsTabSelected,
 }: MatchStatsProps): React.ReactElement {
   const [activeTab, setActiveTab] = useState<"players" | "timeline" | "kill-matrix">("players");
@@ -96,7 +102,9 @@ export function MatchStats({
         id: "team",
         header: "Team",
         accessorFn: (row: MatchStatsData): number => row.teamId,
-        cell: (value: unknown): React.ReactNode => <TeamIcon teamId={value as number} size="small" />,
+        cell: (_value: unknown, row: MatchStatsData): React.ReactNode => (
+          <TeamIdentity teamId={row.teamId} pendingCore={pendingCore} />
+        ),
         headerClassName: undefined,
         cellClassName: tableStyles.labelCell,
         sortFn: "basic",
@@ -125,22 +133,26 @@ export function MatchStats({
         id: "medals",
         header: "Medals",
         accessorFn: getTeamMedalsMap,
-        cell: (_value: unknown, row: MatchStatsData): React.ReactNode => (
-          <div className={styles.medalsContainer}>
-            {row.teamMedals.map((medal, idx) => (
-              <span key={idx} className={styles.medalItem}>
-                {medal.count > 1 ? <span className={styles.medalCount}>{medal.count}×</span> : null}
-                <MedalIcon medalName={medal.name} size="small" />
-              </span>
-            ))}
-          </div>
-        ),
+        cell: (_value: unknown, row: MatchStatsData): React.ReactNode =>
+          pendingCore ? (
+            <span>Loading medals…</span>
+          ) : (
+            <div className={styles.medalsContainer}>
+              {row.teamMedals.map((medal, idx) => (
+                <span key={idx} className={styles.medalItem}>
+                  {medal.count > 1 ? <span className={styles.medalCount}>{medal.count}×</span> : null}
+                  <MedalIcon medalName={medal.name} size="small" />
+                </span>
+              ))}
+            </div>
+          ),
         headerClassName: undefined,
         cellClassName: tableStyles.statCell,
+        enableSorting: !pendingCore,
         sortFn: sortByMedals,
       },
     ];
-  }, [data, hasTeamStats]);
+  }, [data, hasTeamStats, pendingCore]);
 
   // Define player stats columns
   const playerColumns = useMemo<SortableTableColumn<MatchStatsRow>[]>(() => {
@@ -152,12 +164,13 @@ export function MatchStats({
         accessorFn: (row: MatchStatsRow): string => row.player.name,
         cell: (_value: unknown, row: MatchStatsRow): React.ReactNode => (
           <span className={styles.playerIdentity}>
-            <TeamIcon teamId={row.teamId} size="small" />
+            <TeamIdentity teamId={row.teamId} pendingCore={pendingCore} />
             {row.player.name}
           </span>
         ),
         headerClassName: tableStyles.stickyColumn,
         cellClassName: classNames(tableStyles.labelCell, tableStyles.stickyColumn),
+        enableSorting: !pendingCore,
         sortFn: "alphanumeric",
       },
       ...statColumns.map((stat) => ({
@@ -185,22 +198,26 @@ export function MatchStats({
         id: "medals",
         header: "Medals",
         accessorFn: getPlayerMedalsMap,
-        cell: (_value: unknown, row: MatchStatsRow): React.ReactNode => (
-          <div className={styles.medalsContainer}>
-            {row.player.medals.map((medal, idx) => (
-              <span key={idx} className={styles.medalItem}>
-                {medal.count > 1 ? <span className={styles.medalCount}>{medal.count}×</span> : null}
-                <MedalIcon medalName={medal.name} size="small" />
-              </span>
-            ))}
-          </div>
-        ),
+        cell: (_value: unknown, row: MatchStatsRow): React.ReactNode =>
+          pendingCore ? (
+            <span>Loading medals…</span>
+          ) : (
+            <div className={styles.medalsContainer}>
+              {row.player.medals.map((medal, idx) => (
+                <span key={idx} className={styles.medalItem}>
+                  {medal.count > 1 ? <span className={styles.medalCount}>{medal.count}×</span> : null}
+                  <MedalIcon medalName={medal.name} size="small" />
+                </span>
+              ))}
+            </div>
+          ),
         headerClassName: undefined,
         cellClassName: tableStyles.statCell,
+        enableSorting: !pendingCore,
         sortFn: sortByMedals,
       },
     ];
-  }, [data]);
+  }, [data, pendingCore]);
 
   const playerHeaders = useMemo(
     () => data.flatMap((d) => d.players.map((p) => ({ gamertag: p.name, teamId: d.teamId }))),
@@ -247,7 +264,7 @@ export function MatchStats({
             getRowKey={(row) => row.teamId.toString()}
             ariaLabel="Team statistics"
             getRowStyle={
-              teamColors
+              teamColors && !pendingCore
                 ? (row): React.CSSProperties =>
                     ({
                       "--row-color": teamColors[row.teamId]?.hex ?? "transparent",
@@ -272,7 +289,7 @@ export function MatchStats({
                 getRowKey={(row) => `${row.teamId.toString()}-${row.player.playerId ?? row.player.name}`}
                 ariaLabel="Player statistics"
                 getRowStyle={
-                  teamColors
+                  teamColors && !pendingCore
                     ? (row): React.CSSProperties =>
                         ({
                           "--row-color": teamColors[row.teamId]?.hex ?? "transparent",
@@ -318,7 +335,7 @@ export function MatchStats({
                 errorMessage="Failed to load kill matrix data for this match."
                 status={killMatrixStatus}
                 playerHeaders={playerHeaders}
-                teamColors={teamColors}
+                teamColors={pendingCore ? undefined : teamColors}
                 useCrossTeamLayout={true}
               />
             ),
