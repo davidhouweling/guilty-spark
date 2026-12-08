@@ -50,6 +50,7 @@ function createPageComponents(directory = aDirectoryWith()): {
     getSeriesMatches: async (...[matchIds, , anchorMatchId]: Parameters<SeriesMatchesService["getSeriesMatches"]>) => {
       return getSeriesMatches(matchIds, undefined, anchorMatchId);
     },
+    getMatchCore: async (matchId) => baseSeriesMatchesService.getMatchCore(matchId),
     getMatchDetails: async (matchIds) => baseSeriesMatchesService.getMatchDetails(matchIds),
     getSeriesDetail: async (seriesId, matchIds, _trackerId, teamMappingMode) =>
       baseSeriesMatchesService.getSeriesDetail(seriesId, matchIds, undefined, teamMappingMode),

@@ -4,6 +4,7 @@ import type {
   SeriesDetailResponse,
   SeriesTeamMappingMode,
   ConfiguredTeamContext,
+  CoreMatchDetail,
 } from "@guilty-spark/shared/contracts/stats/detail";
 
 export interface SeriesMatchesService {
@@ -12,6 +13,7 @@ export interface SeriesMatchesService {
     trackerId?: string,
     anchorMatchId?: string,
   ): Promise<SeriesMatchesResponse>;
+  getMatchCore(matchId: string, trackerId?: string): Promise<CoreMatchDetail>;
   getMatchDetails(matchIds: readonly string[], trackerId?: string): Promise<MatchDetailResponse>;
   getSeriesDetail(
     seriesId: string,
