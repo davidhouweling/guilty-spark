@@ -20,6 +20,7 @@ interface SeriesStatsViewProps extends SeriesStatsViewModel {
   readonly beforeMatchContent?: ReadonlyMap<string, ReactNode> | undefined;
   readonly afterMatchesContent?: ReactNode;
   readonly onAnalyticsTabSelected?: ((module: AnalyticsModule, matchId?: string) => void) | undefined;
+  readonly showMatches?: boolean | undefined;
 }
 
 interface MatchSummaryItemProps {
@@ -137,6 +138,7 @@ export function SeriesStatsView({
   beforeMatchContent,
   afterMatchesContent,
   onAnalyticsTabSelected,
+  showMatches = true,
 }: SeriesStatsViewProps): ReactElement {
   const statsGutter = noGutter === true || wide === true ? "0" : undefined;
   const shouldShowSeriesOverview = showSeriesOverview !== false && teams.length === 2;
@@ -208,13 +210,15 @@ export function SeriesStatsView({
         </Container>
       )}
 
-      <Container wide={wide} className={classNames(styles.contentContainer, { [styles.noGutter]: noGutter })}>
-        <Heading tagName="h2" styleAs="h3">
-          Matches
-        </Heading>
-      </Container>
+      {showMatches && (
+        <Container wide={wide} className={classNames(styles.contentContainer, { [styles.noGutter]: noGutter })}>
+          <Heading tagName="h2" styleAs="h3">
+            Matches
+          </Heading>
+        </Container>
+      )}
 
-      {matchDetails.map((detail) => (
+      {(showMatches ? matchDetails : []).map((detail) => (
         <Fragment key={detail.matchId}>
           {beforeMatchContent?.get(detail.matchId)}
           {showRosterNotices &&
@@ -237,7 +241,7 @@ export function SeriesStatsView({
           />
         </Fragment>
       ))}
-      {afterMatchesContent}
+      {showMatches && afterMatchesContent}
     </div>
   );
 }
