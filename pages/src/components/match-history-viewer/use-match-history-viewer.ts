@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import type { AnalyticsModule } from "@guilty-spark/shared/contracts/stats/match-analytics";
-import type { HaloMedalMetadataResolver } from "../../services/halo/medal-metadata-resolver";
 import type { IndividualTrackerService } from "../../services/individual-tracker/types";
 import type { IndividualTrackerSettingsService } from "../../services/individual-tracker/settings-types";
 import type { MatchAnalyticsService } from "../../services/stats/match-analytics-types";
@@ -19,7 +18,6 @@ interface UseMatchHistoryViewerOpts {
   readonly individualTrackerSettingsService: IndividualTrackerSettingsService;
   readonly matchAnalyticsService: MatchAnalyticsService;
   readonly seriesMatchesService: SeriesMatchesService;
-  readonly medalMetadataResolver: HaloMedalMetadataResolver;
   readonly gamertag: string;
 }
 

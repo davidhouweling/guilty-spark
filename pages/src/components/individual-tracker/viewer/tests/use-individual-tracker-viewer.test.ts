@@ -7,7 +7,6 @@ import type { StreamerViewSettings } from "@guilty-spark/shared/individual-track
 import { aFakeMatchAnalyticsWith } from "../../../../controllers/stats/kill-matrix/fakes/match-analytics.fake";
 import { ComponentLoaderStatus } from "../../../component-loader/component-loader";
 import { aFakeIndividualTrackerServiceWith } from "../../../../services/individual-tracker/fakes/individual-tracker.fake";
-import { HaloMedalMetadataResolver } from "../../../../services/halo/medal-metadata-resolver";
 import {
   aFakeIndividualTrackerViewServiceWith,
   aFakeTrackerLiveViewWith,
@@ -28,7 +27,6 @@ interface ViewerTestDependencies {
   readonly matchAnalyticsService: MatchAnalyticsService;
   readonly seriesMatchesService: SeriesMatchesService;
   readonly haloClient: HaloInfiniteClient;
-  readonly medalMetadataResolver: HaloMedalMetadataResolver;
 }
 
 function aViewerTestDependenciesWith(): ViewerTestDependencies {
@@ -38,7 +36,6 @@ function aViewerTestDependenciesWith(): ViewerTestDependencies {
     matchAnalyticsService: aFakeMatchAnalyticsServiceWith(),
     seriesMatchesService: aFakeSeriesMatchesServiceWith(),
     haloClient,
-    medalMetadataResolver: new HaloMedalMetadataResolver(haloClient),
   };
 }
 
@@ -99,7 +96,7 @@ describe("useIndividualTrackerViewer", () => {
       view: aFakeTrackerViewStateWith({ trackerId: "tracker-1", status: "active" }),
     });
     const connectSpy = vi.spyOn(individualTrackerViewService, "connect");
-    const { matchAnalyticsService, seriesMatchesService, medalMetadataResolver } = aViewerTestDependenciesWith();
+    const { matchAnalyticsService, seriesMatchesService } = aViewerTestDependenciesWith();
 
     const initialSettings: StreamerViewSettings = {
       styleFlags: {
@@ -114,7 +111,6 @@ describe("useIndividualTrackerViewer", () => {
           individualTrackerViewService,
           matchAnalyticsService,
           seriesMatchesService,
-          medalMetadataResolver,
           trackerId: "tracker-1",
           streamerSettings: settings,
         }),
@@ -147,7 +143,7 @@ describe("useIndividualTrackerViewer", () => {
     const individualTrackerViewService = aFakeIndividualTrackerViewServiceWith({
       view: aFakeTrackerViewStateWith({ trackerId: "tracker-1", status: "active" }),
     });
-    const { matchAnalyticsService, seriesMatchesService, medalMetadataResolver } = aViewerTestDependenciesWith();
+    const { matchAnalyticsService, seriesMatchesService } = aViewerTestDependenciesWith();
 
     const { result } = renderHook(() =>
       useIndividualTrackerViewer({
@@ -155,7 +151,6 @@ describe("useIndividualTrackerViewer", () => {
         individualTrackerViewService,
         matchAnalyticsService,
         seriesMatchesService,
-        medalMetadataResolver,
         trackerId: "tracker-1",
       }),
     );
@@ -189,8 +184,7 @@ describe("useIndividualTrackerViewer", () => {
     const individualTrackerViewService = aFakeIndividualTrackerViewServiceWith({
       view: aFakeTrackerViewStateWith({ trackerId: "tracker-1", status: "active" }),
     });
-    const { matchAnalyticsService, seriesMatchesService, haloClient, medalMetadataResolver } =
-      aViewerTestDependenciesWith();
+    const { matchAnalyticsService, seriesMatchesService, haloClient } = aViewerTestDependenciesWith();
     const getSeriesMatchesSpy = vi.spyOn(seriesMatchesService, "getSeriesMatches");
     const getMatchStatsSpy = vi.spyOn(haloClient, "getMatchStats");
 
@@ -199,7 +193,6 @@ describe("useIndividualTrackerViewer", () => {
         individualTrackerViewService,
         matchAnalyticsService,
         seriesMatchesService,
-        medalMetadataResolver,
         trackerId: "tracker-1",
       }),
     );
@@ -221,7 +214,7 @@ describe("useIndividualTrackerViewer", () => {
         matches: [aFakeTrackerMatchSummaryWith({ matchId })],
       }),
     });
-    const { matchAnalyticsService, seriesMatchesService, medalMetadataResolver } = aViewerTestDependenciesWith();
+    const { matchAnalyticsService, seriesMatchesService } = aViewerTestDependenciesWith();
     const detailSpy = vi.spyOn(seriesMatchesService, "getMatchDetails");
     const legacySpy = vi.spyOn(seriesMatchesService, "getSeriesMatches");
 
@@ -238,7 +231,6 @@ describe("useIndividualTrackerViewer", () => {
         individualTrackerViewService,
         matchAnalyticsService,
         seriesMatchesService,
-        medalMetadataResolver,
         trackerId: "tracker-1",
       }),
     );
@@ -303,7 +295,7 @@ describe("useIndividualTrackerViewer", () => {
         matches: [aFakeTrackerMatchSummaryWith({ matchId })],
       }),
     });
-    const { matchAnalyticsService, seriesMatchesService, medalMetadataResolver } = aViewerTestDependenciesWith();
+    const { matchAnalyticsService, seriesMatchesService } = aViewerTestDependenciesWith();
 
     let resolveKillMatrix: ((value: Record<string, MatchAnalytics | null>) => void) | undefined;
     let resolveScoreProgression: ((value: Record<string, MatchAnalytics | null>) => void) | undefined;
@@ -324,7 +316,6 @@ describe("useIndividualTrackerViewer", () => {
         individualTrackerViewService,
         matchAnalyticsService,
         seriesMatchesService,
-        medalMetadataResolver,
         trackerId: "tracker-1",
       }),
     );
@@ -406,14 +397,13 @@ describe("useIndividualTrackerViewer", () => {
       view: aFakeTrackerViewStateWith({ trackerId: "tracker-1", status: "active" }),
     });
     const connectSpy = vi.spyOn(individualTrackerViewService, "connect");
-    const { matchAnalyticsService, seriesMatchesService, medalMetadataResolver } = aViewerTestDependenciesWith();
+    const { matchAnalyticsService, seriesMatchesService } = aViewerTestDependenciesWith();
 
     const { result } = renderHook(() =>
       useIndividualTrackerViewer({
         individualTrackerViewService,
         matchAnalyticsService,
         seriesMatchesService,
-        medalMetadataResolver,
         trackerId: "tracker-1",
       }),
     );
@@ -429,14 +419,13 @@ describe("useIndividualTrackerViewer", () => {
     const individualTrackerViewService = aFakeIndividualTrackerViewServiceWith({
       view: aFakeTrackerViewStateWith({ trackerId: "tracker-1", status: "active" }),
     });
-    const { matchAnalyticsService, seriesMatchesService, medalMetadataResolver } = aViewerTestDependenciesWith();
+    const { matchAnalyticsService, seriesMatchesService } = aViewerTestDependenciesWith();
 
     const { result } = renderHook(() =>
       useIndividualTrackerViewer({
         individualTrackerViewService,
         matchAnalyticsService,
         seriesMatchesService,
-        medalMetadataResolver,
         trackerId: "tracker-1",
       }),
     );
@@ -464,14 +453,13 @@ describe("useIndividualTrackerViewer", () => {
         view: aFakeTrackerViewStateWith({ trackerId: "tracker-1", status: "active" }),
       });
       const connectSpy = vi.spyOn(individualTrackerViewService, "connect");
-      const { matchAnalyticsService, seriesMatchesService, medalMetadataResolver } = aViewerTestDependenciesWith();
+      const { matchAnalyticsService, seriesMatchesService } = aViewerTestDependenciesWith();
 
       const { result } = renderHook(() =>
         useIndividualTrackerViewer({
           individualTrackerViewService,
           matchAnalyticsService,
           seriesMatchesService,
-          medalMetadataResolver,
           trackerId: "tracker-1",
         }),
       );
@@ -504,14 +492,13 @@ describe("useIndividualTrackerViewer", () => {
         view: aFakeTrackerViewStateWith({ trackerId: "tracker-1", status: "active" }),
       });
       const connectSpy = vi.spyOn(individualTrackerViewService, "connect");
-      const { matchAnalyticsService, seriesMatchesService, medalMetadataResolver } = aViewerTestDependenciesWith();
+      const { matchAnalyticsService, seriesMatchesService } = aViewerTestDependenciesWith();
 
       const { result } = renderHook(() =>
         useIndividualTrackerViewer({
           individualTrackerViewService,
           matchAnalyticsService,
           seriesMatchesService,
-          medalMetadataResolver,
           trackerId: "tracker-1",
         }),
       );
@@ -560,14 +547,13 @@ describe("useIndividualTrackerViewer", () => {
     });
     const getViewSpy = vi.spyOn(individualTrackerViewService, "getView");
     const connectSpy = vi.spyOn(individualTrackerViewService, "connect");
-    const { matchAnalyticsService, seriesMatchesService, medalMetadataResolver } = aViewerTestDependenciesWith();
+    const { matchAnalyticsService, seriesMatchesService } = aViewerTestDependenciesWith();
 
     const { result } = renderHook(() =>
       useIndividualTrackerViewer({
         individualTrackerViewService,
         matchAnalyticsService,
         seriesMatchesService,
-        medalMetadataResolver,
         trackerId: "tracker-1",
         externalView,
       }),
@@ -599,7 +585,7 @@ describe("useIndividualTrackerViewer", () => {
     const individualTrackerViewService = aFakeIndividualTrackerViewServiceWith({
       view: aFakeTrackerViewStateWith({ trackerId: "tracker-1", status: "active" }),
     });
-    const { matchAnalyticsService, seriesMatchesService, medalMetadataResolver } = aViewerTestDependenciesWith();
+    const { matchAnalyticsService, seriesMatchesService } = aViewerTestDependenciesWith();
 
     const { result, rerender } = renderHook(
       ({ externalView }: { externalView: ReturnType<typeof aFakeTrackerViewStateWith> }) =>
@@ -607,7 +593,6 @@ describe("useIndividualTrackerViewer", () => {
           individualTrackerViewService,
           matchAnalyticsService,
           seriesMatchesService,
-          medalMetadataResolver,
           trackerId: "tracker-1",
           externalView,
         }),
@@ -649,7 +634,7 @@ describe("useIndividualTrackerViewer", () => {
     });
     vi.spyOn(individualTrackerViewService, "getView").mockImplementationOnce(async () => getViewPending);
 
-    const { matchAnalyticsService, seriesMatchesService, medalMetadataResolver } = aViewerTestDependenciesWith();
+    const { matchAnalyticsService, seriesMatchesService } = aViewerTestDependenciesWith();
 
     const { result, rerender } = renderHook<
       ReturnType<typeof useIndividualTrackerViewer>,
@@ -660,7 +645,6 @@ describe("useIndividualTrackerViewer", () => {
           individualTrackerViewService,
           matchAnalyticsService,
           seriesMatchesService,
-          medalMetadataResolver,
           trackerId: "tracker-1",
           externalView: nextExternalView,
         }),
@@ -689,7 +673,7 @@ describe("useIndividualTrackerViewer", () => {
       statsHighlights: [{ label: "KDA", value: "9.9" }],
     });
     const individualTrackerViewService = aFakeIndividualTrackerViewServiceWith({ view: managedView });
-    const { matchAnalyticsService, seriesMatchesService, medalMetadataResolver } = aViewerTestDependenciesWith();
+    const { matchAnalyticsService, seriesMatchesService } = aViewerTestDependenciesWith();
 
     const { result, rerender } = renderHook<
       ReturnType<typeof useIndividualTrackerViewer>,
@@ -700,7 +684,6 @@ describe("useIndividualTrackerViewer", () => {
           individualTrackerViewService,
           matchAnalyticsService,
           seriesMatchesService,
-          medalMetadataResolver,
           trackerId: "tracker-1",
           externalView: nextExternalView,
         }),
@@ -742,14 +725,13 @@ describe("useIndividualTrackerViewer", () => {
     });
     const individualTrackerViewService = aFakeIndividualTrackerViewServiceWith({ view: firstView });
     const getViewSpy = vi.spyOn(individualTrackerViewService, "getView");
-    const { matchAnalyticsService, seriesMatchesService, medalMetadataResolver } = aViewerTestDependenciesWith();
+    const { matchAnalyticsService, seriesMatchesService } = aViewerTestDependenciesWith();
 
     const { result } = renderHook(() =>
       useIndividualTrackerViewer({
         individualTrackerViewService,
         matchAnalyticsService,
         seriesMatchesService,
-        medalMetadataResolver,
         trackerId: "tracker-1",
       }),
     );
@@ -784,14 +766,13 @@ describe("useIndividualTrackerViewer", () => {
     });
     const individualTrackerViewService = aFakeIndividualTrackerViewServiceWith({ view: firstView });
     const getViewSpy = vi.spyOn(individualTrackerViewService, "getView");
-    const { matchAnalyticsService, seriesMatchesService, medalMetadataResolver } = aViewerTestDependenciesWith();
+    const { matchAnalyticsService, seriesMatchesService } = aViewerTestDependenciesWith();
 
     const { result } = renderHook(() =>
       useIndividualTrackerViewer({
         individualTrackerViewService,
         matchAnalyticsService,
         seriesMatchesService,
-        medalMetadataResolver,
         trackerId: "tracker-1",
       }),
     );
@@ -843,14 +824,13 @@ describe("useIndividualTrackerViewer", () => {
     });
     const individualTrackerViewService = aFakeIndividualTrackerViewServiceWith({ view: firstView });
     const getViewSpy = vi.spyOn(individualTrackerViewService, "getView");
-    const { matchAnalyticsService, seriesMatchesService, medalMetadataResolver } = aViewerTestDependenciesWith();
+    const { matchAnalyticsService, seriesMatchesService } = aViewerTestDependenciesWith();
 
     const { result } = renderHook(() =>
       useIndividualTrackerViewer({
         individualTrackerViewService,
         matchAnalyticsService,
         seriesMatchesService,
-        medalMetadataResolver,
         trackerId: "tracker-1",
         streamerSettings: localSettings,
       }),
@@ -886,14 +866,13 @@ describe("useIndividualTrackerViewer", () => {
       } satisfies StreamerViewSettings,
     };
     const individualTrackerViewService = aFakeIndividualTrackerViewServiceWith({ view });
-    const { matchAnalyticsService, seriesMatchesService, medalMetadataResolver } = aViewerTestDependenciesWith();
+    const { matchAnalyticsService, seriesMatchesService } = aViewerTestDependenciesWith();
 
     const { result } = renderHook(() =>
       useIndividualTrackerViewer({
         individualTrackerViewService,
         matchAnalyticsService,
         seriesMatchesService,
-        medalMetadataResolver,
         trackerId: "tracker-1",
       }),
     );
@@ -971,7 +950,7 @@ describe("useIndividualTrackerViewer", () => {
           series: [series],
         }),
       });
-      const { matchAnalyticsService, seriesMatchesService, medalMetadataResolver } = aViewerTestDependenciesWith();
+      const { matchAnalyticsService, seriesMatchesService } = aViewerTestDependenciesWith();
       let resolveSeriesAnalytics: ((value: Record<string, MatchAnalytics | null>) => void) | undefined;
       const seriesAnalyticsPromise = new Promise<Record<string, MatchAnalytics | null>>((resolve) => {
         resolveSeriesAnalytics = resolve;
@@ -995,7 +974,6 @@ describe("useIndividualTrackerViewer", () => {
           individualTrackerViewService,
           matchAnalyticsService,
           seriesMatchesService,
-          medalMetadataResolver,
           trackerId: "tracker-1",
         }),
       );
@@ -1090,7 +1068,7 @@ describe("useIndividualTrackerViewer", () => {
         series: [aFakeTrackerSeriesGroupWith({ id: "series-1", title: "Long Series", matchIds })],
       }),
     });
-    const { matchAnalyticsService, seriesMatchesService, medalMetadataResolver } = aViewerTestDependenciesWith();
+    const { matchAnalyticsService, seriesMatchesService } = aViewerTestDependenciesWith();
     const getSeriesDetailSpy = vi
       .spyOn(seriesMatchesService, "getSeriesDetail")
       .mockResolvedValue(aFakeViewerSeriesDetailWith(matchIds));
@@ -1100,7 +1078,6 @@ describe("useIndividualTrackerViewer", () => {
         individualTrackerViewService,
         matchAnalyticsService,
         seriesMatchesService,
-        medalMetadataResolver,
         trackerId: "tracker-1",
       }),
     );
@@ -1143,7 +1120,7 @@ describe("useIndividualTrackerViewer", () => {
         series: [aFakeTrackerSeriesGroupWith({ id: "series-1", title: "Series With Empty Analytics", matchIds })],
       }),
     });
-    const { matchAnalyticsService, seriesMatchesService, medalMetadataResolver } = aViewerTestDependenciesWith();
+    const { matchAnalyticsService, seriesMatchesService } = aViewerTestDependenciesWith();
     vi.spyOn(seriesMatchesService, "getSeriesDetail").mockResolvedValue(aFakeViewerSeriesDetailWith(matchIds));
     vi.spyOn(matchAnalyticsService, "getBatchMatchAnalytics").mockImplementation(async (ids) =>
       Promise.resolve(
@@ -1158,7 +1135,6 @@ describe("useIndividualTrackerViewer", () => {
         individualTrackerViewService,
         matchAnalyticsService,
         seriesMatchesService,
-        medalMetadataResolver,
         trackerId: "tracker-1",
       }),
     );
@@ -1211,7 +1187,7 @@ describe("useIndividualTrackerViewer", () => {
         series: [aFakeTrackerSeriesGroupWith({ id: "series-1", title: "Retry Series", matchIds: ["m-1", "m-2"] })],
       }),
     });
-    const { matchAnalyticsService, seriesMatchesService, medalMetadataResolver } = aViewerTestDependenciesWith();
+    const { matchAnalyticsService, seriesMatchesService } = aViewerTestDependenciesWith();
     const getSeriesDetailSpy = vi
       .spyOn(seriesMatchesService, "getSeriesDetail")
       .mockResolvedValue(aFakeViewerSeriesDetailWith(["m-1", "m-2"]))
@@ -1223,7 +1199,6 @@ describe("useIndividualTrackerViewer", () => {
         individualTrackerViewService,
         matchAnalyticsService,
         seriesMatchesService,
-        medalMetadataResolver,
         trackerId: "tracker-1",
       }),
     );
@@ -1270,7 +1245,7 @@ describe("useIndividualTrackerViewer", () => {
         series: [aFakeTrackerSeriesGroupWith({ id: "series-1", title: "Huge Series", matchIds })],
       }),
     });
-    const { matchAnalyticsService, seriesMatchesService, medalMetadataResolver } = aViewerTestDependenciesWith();
+    const { matchAnalyticsService, seriesMatchesService } = aViewerTestDependenciesWith();
     const getSeriesDetailSpy = vi
       .spyOn(seriesMatchesService, "getSeriesDetail")
       .mockResolvedValue(aFakeViewerSeriesDetailWith(matchIds));
@@ -1280,7 +1255,6 @@ describe("useIndividualTrackerViewer", () => {
         individualTrackerViewService,
         matchAnalyticsService,
         seriesMatchesService,
-        medalMetadataResolver,
         trackerId: "tracker-1",
       }),
     );
@@ -1316,7 +1290,7 @@ describe("useIndividualTrackerViewer", () => {
         series: [aFakeTrackerSeriesGroupWith({ id: "series-1", title: "Roster Source", matchIds })],
       }),
     });
-    const { matchAnalyticsService, seriesMatchesService, medalMetadataResolver } = aViewerTestDependenciesWith();
+    const { matchAnalyticsService, seriesMatchesService } = aViewerTestDependenciesWith();
     const matchA = aFakeViewerSeriesMatchWith({
       matchId: "m-1",
       startTime: "2026-01-01T00:00:00.000Z",
@@ -1347,7 +1321,6 @@ describe("useIndividualTrackerViewer", () => {
         individualTrackerViewService,
         matchAnalyticsService,
         seriesMatchesService,
-        medalMetadataResolver,
         trackerId: "tracker-1",
       }),
     );
@@ -1386,7 +1359,7 @@ describe("useIndividualTrackerViewer", () => {
         series: [aFakeTrackerSeriesGroupWith({ id: "series-1", title: "Huge Series", matchIds })],
       }),
     });
-    const { matchAnalyticsService, seriesMatchesService, medalMetadataResolver } = aViewerTestDependenciesWith();
+    const { matchAnalyticsService, seriesMatchesService } = aViewerTestDependenciesWith();
     let resolveFirstBatch: ((value: SeriesDetailResponse) => void) | undefined;
     const firstBatchPromise = new Promise<SeriesDetailResponse>((resolve) => {
       resolveFirstBatch = resolve;
@@ -1398,7 +1371,6 @@ describe("useIndividualTrackerViewer", () => {
         individualTrackerViewService,
         matchAnalyticsService,
         seriesMatchesService,
-        medalMetadataResolver,
         trackerId: "tracker-1",
       }),
     );

@@ -31,7 +31,6 @@ export function IndividualTrackerViewerApp({ apiHost, trackerId }: IndividualTra
             individualTrackerViewService: services.individualTrackerViewService,
             matchAnalyticsService: services.matchAnalyticsService,
             seriesMatchesService: services.seriesMatchesService,
-            medalMetadataResolver: services.medalMetadataResolver,
           }),
     [services],
   );
