@@ -14,7 +14,7 @@ import type { TrackerLiveView } from "@guilty-spark/shared/contracts/individual-
 import type { LiveTrackerMap } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/maps";
 import type { GenerateMapsRequest as GenerateMapsOptions } from "@guilty-spark/shared/contracts/individual-tracker/map-generation";
 import type { SearchEsra } from "@guilty-spark/shared/contracts/individual-tracker/search-esra";
-import type { MatchStats, PlaylistCsrContainer } from "halo-infinite-api";
+import type { PlaylistCsrContainer } from "halo-infinite-api";
 import type { CondensedMatchHistoryEntry } from "@guilty-spark/shared/contracts/individual-tracker/match-history";
 
 export interface PreparedMatchHistoryEntry extends CondensedMatchHistoryEntry {
@@ -85,7 +85,6 @@ export interface TrackerMatchHistoryEntry {
   readonly matchmakingPlaylist?: string | undefined;
   readonly category: "matchmaking" | "custom" | "local" | "unknown";
   readonly teams: readonly (readonly string[])[];
-  readonly rawMatchStats?: MatchStats | null | undefined;
   readonly playerXuidToGametag?: Readonly<Record<string, string>> | undefined;
   readonly mapThumbnailUrl: string;
 }
