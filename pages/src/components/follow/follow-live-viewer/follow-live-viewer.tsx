@@ -7,7 +7,6 @@ import { ComponentLoader } from "../../component-loader/component-loader";
 import { ErrorState } from "../../error-state/error-state";
 import { LoadingState } from "../../loading-state/loading-state";
 import { createIndividualTrackerViewerPage } from "../../individual-tracker/viewer/create";
-import type { HaloMedalMetadataResolver } from "../../../services/halo/medal-metadata-resolver";
 import type {
   IndividualTrackerViewService,
   TrackerViewConnectionStatus,
@@ -30,7 +29,6 @@ export interface FollowLiveViewerProps {
   readonly individualTrackerViewService: IndividualTrackerViewService;
   readonly matchAnalyticsService: MatchAnalyticsService;
   readonly seriesMatchesService: SeriesMatchesService;
-  readonly medalMetadataResolver: HaloMedalMetadataResolver;
   readonly onSelectTracker: (trackerId: string) => void;
   readonly onRetry: () => void;
 }
@@ -47,7 +45,6 @@ export function FollowLiveViewer({
   individualTrackerViewService,
   matchAnalyticsService,
   seriesMatchesService,
-  medalMetadataResolver,
   onSelectTracker,
   onRetry,
 }: FollowLiveViewerProps): React.ReactElement {
@@ -57,9 +54,8 @@ export function FollowLiveViewer({
         individualTrackerViewService,
         matchAnalyticsService,
         seriesMatchesService,
-        medalMetadataResolver,
       }),
-    [individualTrackerViewService, matchAnalyticsService, medalMetadataResolver, seriesMatchesService],
+    [individualTrackerViewService, matchAnalyticsService, seriesMatchesService],
   );
 
   const loadedState =

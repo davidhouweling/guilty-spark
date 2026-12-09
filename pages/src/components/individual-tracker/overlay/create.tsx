@@ -5,7 +5,6 @@ import type { TrackerViewState } from "@guilty-spark/shared/contracts/individual
 import { ComponentLoader } from "../../component-loader/component-loader";
 import { ErrorState } from "../../error-state/error-state";
 import { LoadingState } from "../../loading-state/loading-state";
-import type { HaloMedalMetadataResolver } from "../../../services/halo/medal-metadata-resolver";
 import type { IndividualTrackerViewService } from "../../../services/individual-tracker/view-types";
 import type { MatchAnalyticsService } from "../../../services/stats/match-analytics-types";
 import type { SeriesMatchesService } from "../../../services/series-matches/types";
@@ -20,7 +19,6 @@ export interface CreateIndividualTrackerOverlayPageConfig {
   readonly matchAnalyticsService: MatchAnalyticsService;
   readonly seriesMatchesService: SeriesMatchesService;
   readonly haloClient: HaloInfiniteClient;
-  readonly medalMetadataResolver: HaloMedalMetadataResolver;
 }
 
 export interface IndividualTrackerOverlayPageProps {
@@ -41,7 +39,7 @@ function IndividualTrackerOverlayPageInternal({
   showPreview = false,
   previewMode = "observer",
 }: IndividualTrackerOverlayPageInternalProps): React.ReactElement {
-  const { individualTrackerViewService, matchAnalyticsService, seriesMatchesService, medalMetadataResolver } = config;
+  const { individualTrackerViewService, matchAnalyticsService, seriesMatchesService } = config;
   const store = useMemo(() => new OverlayPageStore(), []);
   const presenter = useMemo(
     () =>
@@ -58,7 +56,6 @@ function IndividualTrackerOverlayPageInternal({
     individualTrackerViewService,
     matchAnalyticsService,
     seriesMatchesService,
-    medalMetadataResolver,
     trackerId,
     externalView,
   });

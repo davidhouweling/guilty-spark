@@ -14,7 +14,6 @@ import type { IndividualTrackerService } from "../../../../services/individual-t
 import { aFakeSeriesMatchesServiceWith } from "../../../../services/series-matches/fakes/series-matches.fake";
 import { aFakeMatchAnalyticsServiceWith } from "../../../../services/stats/fakes/match-analytics.fake";
 import { aFakeHaloClientWith } from "../../../../services/fakes/halo-client.fake";
-import { HaloMedalMetadataResolver } from "../../../../services/halo/medal-metadata-resolver";
 import type { OverlayPreviewService } from "../../../../services/individual-tracker/overlay-preview-types";
 import type { MatchAnalyticsService } from "../../../../services/stats/match-analytics-types";
 import type { SeriesMatchesService } from "../../../../services/series-matches/types";
@@ -42,7 +41,6 @@ function createPageComponents(directory = aDirectoryWith()): {
   readonly followLiveService: ReturnType<typeof aFakeFollowLiveServiceWith>;
 } {
   const haloClient = aFakeHaloClientWith();
-  const medalMetadataResolver = new HaloMedalMetadataResolver(haloClient);
   const baseSeriesMatchesService = aFakeSeriesMatchesServiceWith();
   const getMatchDetails = vi.spyOn(baseSeriesMatchesService, "getMatchDetails");
   const getSeriesMatches = vi.spyOn(baseSeriesMatchesService, "getSeriesMatches");
@@ -71,7 +69,6 @@ function createPageComponents(directory = aDirectoryWith()): {
       matchAnalyticsService,
       seriesMatchesService,
       haloClient,
-      medalMetadataResolver,
     }),
     LiveOverlayPage: createFollowLiveOverlay({
       followLiveService,
@@ -79,13 +76,11 @@ function createPageComponents(directory = aDirectoryWith()): {
       matchAnalyticsService,
       seriesMatchesService,
       haloClient,
-      medalMetadataResolver,
     }),
     ViewerPage: createIndividualTrackerViewerPage({
       individualTrackerViewService,
       matchAnalyticsService,
       seriesMatchesService,
-      medalMetadataResolver,
     }),
     getSeriesMatches,
     getMatchDetails,

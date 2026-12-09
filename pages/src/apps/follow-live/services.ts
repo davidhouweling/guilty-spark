@@ -1,7 +1,6 @@
 import type { HaloInfiniteClient } from "halo-infinite-api";
 import { createHaloInfiniteClientProxy } from "@guilty-spark/shared/halo/halo-infinite-client-proxy";
 import { trackerDirectoryEntrySchema } from "@guilty-spark/shared/contracts/individual-tracker/follow";
-import { HaloMedalMetadataResolver } from "../../services/halo/medal-metadata-resolver";
 import { installFollowLiveService } from "../../services/follow/install";
 import type { FollowLiveService } from "../../services/follow/follow-types";
 import { installIndividualTrackerViewService } from "../../services/individual-tracker/install";
@@ -18,7 +17,6 @@ export interface Services {
   readonly matchAnalyticsService: MatchAnalyticsService;
   readonly seriesMatchesService: SeriesMatchesService;
   readonly haloClient: HaloInfiniteClient;
-  readonly medalMetadataResolver: HaloMedalMetadataResolver;
 }
 
 export async function installServices(apiHost: string): Promise<Services> {
@@ -48,7 +46,6 @@ export async function installServices(apiHost: string): Promise<Services> {
       matchAnalyticsService: aFakeMatchAnalyticsServiceWith({ analytics: aFakeCtfMatchAnalyticsWith() }),
       seriesMatchesService: aFakeSeriesMatchesServiceWith(),
       haloClient,
-      medalMetadataResolver: new HaloMedalMetadataResolver(haloClient),
     };
   }
 
@@ -66,6 +63,5 @@ export async function installServices(apiHost: string): Promise<Services> {
     matchAnalyticsService,
     seriesMatchesService,
     haloClient,
-    medalMetadataResolver: new HaloMedalMetadataResolver(haloClient),
   };
 }

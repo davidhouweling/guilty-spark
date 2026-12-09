@@ -13,7 +13,6 @@ import { aFakeIndividualTrackerViewServiceWith } from "../../../services/individ
 import { aFakeMatchAnalyticsServiceWith } from "../../../services/stats/fakes/match-analytics.fake";
 import { aFakeSeriesMatchesServiceWith } from "../../../services/series-matches/fakes/series-matches.fake";
 import { aFakeHaloClientWith } from "../../../services/fakes/halo-client.fake";
-import { HaloMedalMetadataResolver } from "../../../services/halo/medal-metadata-resolver";
 import { createOverlaySetupPage } from "../create";
 import type { CreateOverlaySetupPageConfig } from "../create";
 import { OverlaySetupShell } from "../overlay-setup";
@@ -33,7 +32,6 @@ function previewDependencies(): Pick<
   | "individualTrackerViewService"
   | "seriesMatchesService"
   | "matchAnalyticsService"
-  | "medalMetadataResolver"
 > {
   const haloClient = aFakeHaloClientWith();
   return {
@@ -44,7 +42,6 @@ function previewDependencies(): Pick<
     individualTrackerViewService: aFakeIndividualTrackerViewServiceWith(),
     matchAnalyticsService: aFakeMatchAnalyticsServiceWith(),
     seriesMatchesService: aFakeSeriesMatchesServiceWith(),
-    medalMetadataResolver: new HaloMedalMetadataResolver(haloClient),
   };
 }
 

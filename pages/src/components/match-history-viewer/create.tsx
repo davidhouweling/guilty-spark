@@ -5,7 +5,6 @@ import { Container } from "../container/container";
 import { ErrorState } from "../error-state/error-state";
 import { Heading } from "../heading/heading";
 import { LoadingState } from "../loading-state/loading-state";
-import type { HaloMedalMetadataResolver } from "../../services/halo/medal-metadata-resolver";
 import type { IndividualTrackerService } from "../../services/individual-tracker/types";
 import type { IndividualTrackerSettingsService } from "../../services/individual-tracker/settings-types";
 import type { MatchAnalyticsService } from "../../services/stats/match-analytics-types";
@@ -20,7 +19,6 @@ export interface CreateMatchHistoryViewerPageConfig {
   readonly individualTrackerSettingsService: IndividualTrackerSettingsService;
   readonly matchAnalyticsService: MatchAnalyticsService;
   readonly seriesMatchesService: SeriesMatchesService;
-  readonly medalMetadataResolver: HaloMedalMetadataResolver;
 }
 
 export interface MatchHistoryViewerPageProps {

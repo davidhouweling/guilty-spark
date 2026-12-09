@@ -28,7 +28,6 @@ export function OverlaySetupApp({ apiHost }: OverlaySetupAppProps): ReactElement
             individualTrackerViewService: services.individualTrackerViewService,
             seriesMatchesService: services.seriesMatchesService,
             matchAnalyticsService: services.matchAnalyticsService,
-            medalMetadataResolver: services.medalMetadataResolver,
             apiHost,
           }),
     [services, apiHost],
