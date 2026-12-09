@@ -5,7 +5,6 @@ import { aFakeSeriesDetailResponseWith } from "@guilty-spark/shared/contracts/st
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockInstance } from "vitest";
 import { RealDiscordSeriesStatsService } from "../discord-series";
-import { aFakeDiscordSeriesStatsResultWith } from "../fakes/discord-series.fake";
 
 describe("RealDiscordSeriesStatsService", () => {
   let fetchSpy: MockInstance<typeof globalThis.fetch>;
@@ -80,7 +79,38 @@ describe("RealDiscordSeriesStatsService", () => {
 
     it.each([200, 503])("rejects old resolved stats payloads on HTTP %s", async (status) => {
       fetchSpy.mockResolvedValueOnce(
-        discordSeriesStatsContract.toResponse(aFakeDiscordSeriesStatsResultWith().data, { status }),
+        discordSeriesStatsContract.toResponse(
+          {
+            status: "resolved",
+            guildId: "123",
+            queueNumber: 7777,
+            matchIds: ["match-1"],
+            renderData: {
+              title: "Series",
+              subtitle: "Guild",
+              seriesScore: "1:0",
+              teams: [],
+              matches: [
+                {
+                  matchId: "match-1",
+                  gameTypeAndMap: "Slayer: Map",
+                  gameVariantCategory: 0,
+                  gameType: "Slayer",
+                  gameMap: "Map",
+                  gameMapThumbnailUrl: "data:,",
+                  duration: "10m",
+                  gameScore: "50:40",
+                  gameSubScore: null,
+                  startTime: "2024-01-01T00:00:00Z",
+                  endTime: "2024-01-01T00:10:00Z",
+                  playerXuidToGametag: {},
+                  rawMatch: { raw: "match data" },
+                },
+              ],
+            },
+          },
+          { status },
+        ),
       );
 
       await expect(service.getDetail("123", "7777")).rejects.toThrow();
@@ -115,109 +145,6 @@ describe("RealDiscordSeriesStatsService", () => {
     });
   });
 
-  it("returns Retry-After header value when present", async () => {
-    fetchSpy.mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          status: "pending-index",
-          guildId: "123456789012345678",
-          queueNumber: 7777,
-          retryAfterSeconds: 3,
-        }),
-        {
-          status: 503,
-          headers: {
-            "Content-Type": "application/json",
-            "Retry-After": "7",
-          },
-        },
-      ),
-    );
-
-    const result = await service.getStats("123456789012345678", "7777");
-
-    expect(result.status).toBe(503);
-    expect(result.retryAfterSeconds).toBe(7);
-    expect(result.data.status).toBe("pending-index");
-  });
-
-  it("returns null Retry-After when invalid", async () => {
-    fetchSpy.mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          status: "pending-index",
-          guildId: "123456789012345678",
-          queueNumber: 7777,
-          retryAfterSeconds: 3,
-        }),
-        {
-          status: 503,
-          headers: {
-            "Content-Type": "application/json",
-            "Retry-After": "invalid",
-          },
-        },
-      ),
-    );
-
-    const result = await service.getStats("123456789012345678", "7777");
-
-    expect(result.status).toBe(503);
-    expect(result.retryAfterSeconds).toBeNull();
-    expect(result.data.status).toBe("pending-index");
-  });
-
-  it("returns null Retry-After when header is missing", async () => {
-    fetchSpy.mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          status: "pending-index",
-          guildId: "123456789012345678",
-          queueNumber: 7777,
-          retryAfterSeconds: 3,
-        }),
-        {
-          status: 503,
-          headers: {
-            "Content-Type": "application/json",
-          },
-        },
-      ),
-    );
-
-    const result = await service.getStats("123456789012345678", "7777");
-
-    expect(result.status).toBe(503);
-    expect(result.retryAfterSeconds).toBeNull();
-    expect(result.data.status).toBe("pending-index");
-  });
-
-  it("returns null Retry-After for non-digit numeric strings", async () => {
-    fetchSpy.mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          status: "pending-index",
-          guildId: "123456789012345678",
-          queueNumber: 7777,
-          retryAfterSeconds: 3,
-        }),
-        {
-          status: 503,
-          headers: {
-            "Content-Type": "application/json",
-            "Retry-After": "1e+21",
-          },
-        },
-      ),
-    );
-
-    const result = await service.getStats("123456789012345678", "7777");
-
-    expect(result.status).toBe(503);
-    expect(result.retryAfterSeconds).toBeNull();
-    expect(result.data.status).toBe("pending-index");
-  });
-
   it("returns lookup status and Retry-After when present", async () => {
     fetchSpy.mockResolvedValueOnce(
       new Response(null, {
@@ -250,28 +177,11 @@ describe("RealDiscordSeriesStatsService", () => {
     expect(result.retryAfterSeconds).toBeNull();
   });
 
-  it("uses the queue number for stats and lookup requests", async () => {
-    fetchSpy
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            status: "not-found",
-            guildId: "123456789012345678",
-            queueNumber: 7777,
-            reason: "No matching manual series stats were found",
-          }),
-          { status: 404, headers: { "Content-Type": "application/json" } },
-        ),
-      )
-      .mockResolvedValueOnce(new Response(null, { status: 404 }));
+  it("uses the queue number for lookup requests", async () => {
+    fetchSpy.mockResolvedValueOnce(new Response(null, { status: 404 }));
 
-    await service.getStats("123456789012345678", "7777");
     await service.getLookup("123456789012345678", "7777");
 
-    expect(fetchSpy).toHaveBeenNthCalledWith(1, "https://api.example.com/api/stats/discord/123456789012345678/7777");
-    expect(fetchSpy).toHaveBeenNthCalledWith(
-      2,
-      "https://api.example.com/api/stats/discord/123456789012345678/7777/lookup",
-    );
+    expect(fetchSpy).toHaveBeenCalledWith("https://api.example.com/api/stats/discord/123456789012345678/7777/lookup");
   });
 });
