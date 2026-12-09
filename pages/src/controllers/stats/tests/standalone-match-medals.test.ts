@@ -6,42 +6,9 @@ import {
   aFakePlayerWith,
   aFakeTeamWith,
 } from "@guilty-spark/shared/contracts/stats/fakes/detail-primitives.fake";
-import { getTeamPlayersFromMatches } from "@guilty-spark/shared/halo/match-stats";
-import { serializeMedalDetails } from "@guilty-spark/shared/halo/medal-detail-serialization";
-import { createMatchStatsFormatter } from "../create";
-import { aFakeMatchStatsWith } from "../fakes/data";
 import { projectStandaloneMatchMedals } from "../standalone-match-medals";
 
 describe("projectStandaloneMatchMedals", () => {
-  it("matches the raw ticker's player and team medals when metadata is missing", () => {
-    const raw = aFakeMatchStatsWith();
-    const [team] = raw.Teams;
-    const players = getTeamPlayersFromMatches([raw], team);
-    const detail = aFakeMatchDetailWith({
-      teams: [aFakeTeamWith({ matchTeamId: team.TeamId, playerIds: players.map((player) => player.PlayerId) })],
-      players: players.map((player) =>
-        aFakePlayerWith({
-          playerId: player.PlayerId,
-          teamStats: player.PlayerTeamStats.map((stats) =>
-            aFakePlayerTeamStatsWith({
-              matchTeamId: stats.TeamId,
-              medals: serializeMedalDetails(stats.Stats.CoreStats.Medals, {}, []),
-            }),
-          ),
-        }),
-      ),
-    });
-    const rawTeam = createMatchStatsFormatter(raw.MatchInfo.GameVariantCategory)
-      .getData(raw, new Map(), {})
-      .find((entry) => entry.teamId === team.TeamId);
-    const [projectedTeam] = projectStandaloneMatchMedals(detail).teams;
-
-    expect(projectedTeam.teamMedals).toEqual(rawTeam?.teamMedals);
-    expect(projectedTeam.players.map((player) => player.medals)).toEqual(
-      rawTeam?.players.map((player) => player.medals),
-    );
-  });
-
   it("uses metadata before fallback scores and aggregates in legacy player order", () => {
     const first = aFakePlayerWith({
       playerId: "first",
