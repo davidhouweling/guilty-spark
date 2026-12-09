@@ -303,12 +303,6 @@ export function createOverlaySetupPage(config: CreateOverlaySetupPageConfig): ()
     const presenter = useMemo(() => new OverlaySetupPresenter({ authService: config.authService, store }), [store]);
     const previewSeriesMatchesService = useMemo<SeriesMatchesService>(
       () => ({
-        getSeriesMatches: async (
-          matchIds,
-          _trackerId,
-          anchorMatchId,
-        ): ReturnType<SeriesMatchesService["getSeriesMatches"]> =>
-          config.seriesMatchesService.getSeriesMatches(matchIds, undefined, anchorMatchId),
         getMatchCore: async (matchId): ReturnType<SeriesMatchesService["getMatchCore"]> =>
           config.seriesMatchesService.getMatchCore(matchId),
         getMatchDetails: async (matchIds): ReturnType<SeriesMatchesService["getMatchDetails"]> =>

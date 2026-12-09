@@ -5,12 +5,8 @@ import { installSeriesMatchesService } from "../install";
 import { aFakeSeriesMatchesServiceWith } from "../fakes/series-matches.fake";
 
 describe("installSeriesMatchesService", () => {
-  it("preserves legacy fake overrides alongside complete prepared selections", async () => {
-    const service = aFakeSeriesMatchesServiceWith({ playerXuidToGametag: { player: "Name" } });
-    await expect(service.getSeriesMatches(["missing"])).resolves.toEqual({
-      playerXuidToGametag: { player: "Name" },
-      matches: [],
-    });
+  it("preserves complete prepared selections in the fake", async () => {
+    const service = aFakeSeriesMatchesServiceWith();
     const response = await service.getSeriesDetail("series", ["second", "first", "second"]);
     expect(response.matches.matchIds).toEqual(["second", "first", "second"]);
     expect(response.matches.results.map((result) => result.matchId)).toEqual(["second", "first", "second"]);

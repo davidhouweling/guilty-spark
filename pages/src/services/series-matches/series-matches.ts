@@ -1,4 +1,3 @@
-import { seriesMatchesContract } from "@guilty-spark/shared/contracts/stats/series-matches";
 import {
   MATCH_DETAIL_BATCH_LIMIT,
   coreMatchDetailContract,
@@ -23,26 +22,6 @@ export class RealSeriesMatchesService implements SeriesMatchesService {
 
   constructor({ apiHost }: RealSeriesMatchesServiceOptions) {
     this.apiHost = apiHost;
-  }
-
-  async getSeriesMatches(
-    matchIds: readonly string[],
-    trackerId?: string,
-    anchorMatchId?: string,
-  ): ReturnType<SeriesMatchesService["getSeriesMatches"]> {
-    const url = createApiUrl(this.apiHost, "/api/stats/series-matches");
-    url.searchParams.set("matchIds", matchIds.join(","));
-    const normalizedTrackerId = normalizeTrackerId(trackerId);
-    if (normalizedTrackerId != null) {
-      url.searchParams.set("trackerId", normalizedTrackerId);
-    }
-    if (anchorMatchId != null && anchorMatchId.length > 0) {
-      url.searchParams.set("anchorMatchId", anchorMatchId);
-    }
-    const response = await fetch(url.toString(), {
-      credentials: "include",
-    });
-    return seriesMatchesContract.fromResponse(response);
   }
 
   async getMatchCore(matchId: string, trackerId?: string): ReturnType<SeriesMatchesService["getMatchCore"]> {
