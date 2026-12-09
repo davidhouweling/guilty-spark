@@ -185,7 +185,9 @@ describe("useIndividualTrackerViewer", () => {
       view: aFakeTrackerViewStateWith({ trackerId: "tracker-1", status: "active" }),
     });
     const { matchAnalyticsService, seriesMatchesService, haloClient } = aViewerTestDependenciesWith();
-    const getSeriesMatchesSpy = vi.spyOn(seriesMatchesService, "getSeriesMatches");
+    const coreSpy = vi.spyOn(seriesMatchesService, "getMatchCore");
+    const detailSpy = vi.spyOn(seriesMatchesService, "getMatchDetails");
+    const seriesSpy = vi.spyOn(seriesMatchesService, "getSeriesDetail");
     const getMatchStatsSpy = vi.spyOn(haloClient, "getMatchStats");
 
     const { result } = renderHook(() =>
@@ -201,7 +203,9 @@ describe("useIndividualTrackerViewer", () => {
       expect(result.current.snapshot.status).toBe(ComponentLoaderStatus.LOADED);
     });
 
-    expect(getSeriesMatchesSpy).not.toHaveBeenCalled();
+    expect(coreSpy).not.toHaveBeenCalled();
+    expect(detailSpy).not.toHaveBeenCalled();
+    expect(seriesSpy).not.toHaveBeenCalled();
     expect(getMatchStatsSpy).not.toHaveBeenCalled();
   });
 
@@ -216,7 +220,6 @@ describe("useIndividualTrackerViewer", () => {
     });
     const { matchAnalyticsService, seriesMatchesService } = aViewerTestDependenciesWith();
     const detailSpy = vi.spyOn(seriesMatchesService, "getMatchDetails");
-    const legacySpy = vi.spyOn(seriesMatchesService, "getSeriesMatches");
 
     let resolveAnalytics: ((value: Record<string, MatchAnalytics | null>) => void) | undefined;
     const analyticsPromise = new Promise<Record<string, MatchAnalytics | null>>((resolve) => {
@@ -258,7 +261,6 @@ describe("useIndividualTrackerViewer", () => {
       }
     });
     expect(detailSpy).toHaveBeenCalledExactlyOnceWith([matchId], "tracker-1");
-    expect(legacySpy).not.toHaveBeenCalled();
 
     act(() => {
       if (matchItem?.type === "match") {

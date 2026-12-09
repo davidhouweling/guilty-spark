@@ -35,7 +35,6 @@ function createPageComponents(directory = aDirectoryWith()): {
   readonly OverlayPage: ReturnType<typeof createIndividualTrackerOverlayPage>;
   readonly LiveOverlayPage: ReturnType<typeof createFollowLiveOverlay>;
   readonly ViewerPage: ReturnType<typeof createIndividualTrackerViewerPage>;
-  readonly getSeriesMatches: MockInstance<SeriesMatchesService["getSeriesMatches"]>;
   readonly getMatchDetails: MockInstance<SeriesMatchesService["getMatchDetails"]>;
   readonly getDirectory: MockInstance<ReturnType<typeof aFakeFollowLiveServiceWith>["getDirectory"]>;
   readonly followLiveService: ReturnType<typeof aFakeFollowLiveServiceWith>;
@@ -43,11 +42,7 @@ function createPageComponents(directory = aDirectoryWith()): {
   const haloClient = aFakeHaloClientWith();
   const baseSeriesMatchesService = aFakeSeriesMatchesServiceWith();
   const getMatchDetails = vi.spyOn(baseSeriesMatchesService, "getMatchDetails");
-  const getSeriesMatches = vi.spyOn(baseSeriesMatchesService, "getSeriesMatches");
   const seriesMatchesService: SeriesMatchesService = {
-    getSeriesMatches: async (...[matchIds, , anchorMatchId]: Parameters<SeriesMatchesService["getSeriesMatches"]>) => {
-      return getSeriesMatches(matchIds, undefined, anchorMatchId);
-    },
     getMatchCore: async (matchId) => baseSeriesMatchesService.getMatchCore(matchId),
     getMatchDetails: async (matchIds) => baseSeriesMatchesService.getMatchDetails(matchIds),
     getSeriesDetail: async (seriesId, matchIds, _trackerId, teamMappingMode) =>
@@ -82,7 +77,6 @@ function createPageComponents(directory = aDirectoryWith()): {
       matchAnalyticsService,
       seriesMatchesService,
     }),
-    getSeriesMatches,
     getMatchDetails,
     getDirectory,
     followLiveService,

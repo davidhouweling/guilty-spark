@@ -136,7 +136,6 @@ describe("MatchHistoryViewerPresenter", () => {
       suggestedGroupings: [],
     });
     const detailSpy = vi.spyOn(seriesMatchesService, "getMatchDetails");
-    const legacySpy = vi.spyOn(seriesMatchesService, "getSeriesMatches");
     const getBatchMatchAnalyticsSpy = vi.spyOn(matchAnalyticsService, "getBatchMatchAnalytics");
 
     presenter.search("Fake Spartan");
@@ -155,7 +154,6 @@ describe("MatchHistoryViewerPresenter", () => {
       expect(viewerStore.getSnapshot().entryStates.get(`match:${matchId}`)?.state.status).toBe("loaded");
     });
     expect(detailSpy).toHaveBeenCalledExactlyOnceWith([matchId], undefined);
-    expect(legacySpy).not.toHaveBeenCalled();
 
     presenter.loadAnalytics(item, "killMatrix");
     await vi.waitFor(() => {

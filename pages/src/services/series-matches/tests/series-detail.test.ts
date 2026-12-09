@@ -212,8 +212,8 @@ describe("FakeSeriesMatchesService", () => {
     },
   );
 
-  it("rejects an invalid mapping mode even with a configured legacy response", async () => {
-    const service = aFakeSeriesMatchesServiceWith({ matches: [] });
+  it("rejects an invalid mapping mode", async () => {
+    const service = aFakeSeriesMatchesServiceWith();
 
     // @ts-expect-error Untyped callers can supply invalid mapping modes.
     await expect(service.getSeriesDetail("series", ["match-1"], undefined, "invalid")).rejects.toThrow();
