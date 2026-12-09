@@ -7,19 +7,12 @@ export interface DiscordSeriesStatsDetailResult {
   readonly retryAfterSeconds: number | null;
 }
 
-export interface DiscordSeriesStatsResult {
-  readonly status: number;
-  readonly data: DiscordSeriesStats;
-  readonly retryAfterSeconds: number | null;
-}
-
 export interface DiscordSeriesStatsLookupResult {
   readonly status: number;
   readonly retryAfterSeconds: number | null;
 }
 
 export interface DiscordSeriesStatsService {
-  getStats(guildId: string, queueNumber: string): Promise<DiscordSeriesStatsResult>;
   getDetail(guildId: string, queueNumber: string): Promise<DiscordSeriesStatsDetailResult>;
   getLookup(guildId: string, queueNumber: string): Promise<DiscordSeriesStatsLookupResult>;
 }
