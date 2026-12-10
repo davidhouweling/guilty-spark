@@ -1,7 +1,7 @@
 import type { ReactElement } from "react";
+import styles from "../../series-settings/series-settings-dialog.module.css";
 import { FontSizeSlider } from "./font-size-slider";
 import type { FontSizeSettings } from "./types";
-import styles from "./settings-dialog.module.css";
 
 const labels: Record<keyof FontSizeSettings, string> = {
   queueInfo: "Queue Info",
