@@ -51,6 +51,7 @@ export function SeriesSpecificSettingsSection(props: SeriesSpecificSettingsSecti
             onChange={onChange}
             description="Override the team names for this series. Leave empty to use defaults."
           />
+          <p>These names apply to overview cards and match Timeline labels.</p>
         </div>
       ) : (
         <p>Team names cannot be customized because stable series teams are unavailable.</p>
