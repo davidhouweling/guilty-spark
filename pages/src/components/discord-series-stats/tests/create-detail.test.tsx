@@ -444,7 +444,7 @@ describe("DiscordSeriesDetailStats", () => {
     expect(onAnalyticsTabSelected).toHaveBeenCalledWith("scoreProgression", "match-one");
   });
 
-  it("allows previewing the archived overlay with its observer background", () => {
+  it.each(["standard", "wide", "streamer"] as const)("previews archived overlays in %s mode", (viewMode) => {
     const DiscordSeriesStats = createDiscordSeriesDetailStats();
     const onViewPreviewChange = vi.fn<(enabled: boolean) => void>();
     const onViewModeSelect = vi.fn<(mode: "standard" | "wide" | "streamer") => void>();
@@ -457,7 +457,7 @@ describe("DiscordSeriesDetailStats", () => {
       <DiscordSeriesStats
         data={aFakeSeriesDetailResponseWith()}
         analyticsByMatchId={new Map()}
-        viewMode="wide"
+        viewMode={viewMode}
         streamerSettings={settings}
         seriesSettings={DEFAULT_SERIES_SETTINGS}
         observerColors={DEFAULT_COLOR_SETTINGS.observerView}
@@ -470,7 +470,14 @@ describe("DiscordSeriesDetailStats", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Open series settings" }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: viewMode === "streamer" ? "Open overlay settings" : "Open series settings",
+      }),
+    );
+    expect(screen.getByText("Select how to display the archived series")).toBeInTheDocument();
+    expect(screen.queryByText("Select how to display the tracker")).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /Preview Mode/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("checkbox", { name: /Preview overlay background/ }));
     expect(onViewPreviewChange).toHaveBeenCalledWith(true);
     fireEvent.click(screen.getByRole("button", { name: "Streamer Overlay" }));
@@ -511,7 +518,10 @@ describe("DiscordSeriesDetailStats", () => {
           data={aFakeSeriesDetailResponseWith()}
           analyticsByMatchId={new Map()}
           viewMode="wide"
-          streamerSettings={DEFAULT_ALL_SETTINGS}
+          streamerSettings={{
+            ...DEFAULT_ALL_SETTINGS,
+            global: { ...DEFAULT_ALL_SETTINGS.global, viewPreview: true },
+          }}
           seriesSettings={DEFAULT_SERIES_SETTINGS}
           observerColors={DEFAULT_COLOR_SETTINGS.observerView}
           onObserverColorsChange={vi.fn()}
