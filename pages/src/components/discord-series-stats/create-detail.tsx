@@ -14,13 +14,14 @@ import type {
 } from "../live-tracker/settings/types";
 import { getTeamColorOrDefault } from "../team-colors/team-colors";
 import { SettingsTrigger } from "../live-tracker/settings/settings-trigger";
+import { SeriesSettingsDialog } from "../series-settings/series-settings-dialog";
 import { presentArchiveSeriesColors } from "./archive-series-colors";
 import { ArchiveOverlayUrlPresenter } from "./archive-overlay-url-presenter";
 import { ArchiveOverlayUrlStore } from "./archive-overlay-url-store";
 import { DiscordSeriesStatsView } from "./discord-series-stats";
 import { ArchiveSeriesOverlay } from "./archive-overlay";
 import { ArchiveSeriesOverlayPresenter } from "./archive-series-overlay-presenter";
-import { ArchiveSettingsDialog } from "./settings/archive-settings-dialog";
+import { ArchiveOverlayUrlButton } from "./archive-overlay-url-button";
 import type { ArchiveGlobalSettingsUpdates } from "./types";
 
 export interface DiscordSeriesDetailStatsProps {
@@ -156,22 +157,31 @@ export function createDiscordSeriesDetailStats(): (props: DiscordSeriesDetailSta
           />
         )}
         {isSettingsOpen && (
-          <ArchiveSettingsDialog
+          <SeriesSettingsDialog
+            context="archive"
+            isOpen
             viewMode={viewMode}
-            streamerSettings={streamerSettings}
+            settings={streamerSettings}
             seriesSettings={seriesSettings}
             observerColors={observerColors}
             colorLabels={colorLabels}
             defaultTitle={data.context?.title ?? null}
             defaultSubtitle={data.context?.subtitle ?? null}
-            archiveOverlayUrl={archiveOverlayUrl}
+            copyUrlButton={<ArchiveOverlayUrlButton {...archiveOverlayUrl} onCopy={copyArchiveOverlayUrl} />}
             onClose={closeSettings}
-            onCopyArchiveOverlayUrl={copyArchiveOverlayUrl}
             onSeriesSettingsChange={onSeriesSettingsChange}
-            onGlobalSettingsChange={onGlobalSettingsChange}
+            onDisplayChange={(updates): void => {
+              onGlobalSettingsChange({ display: updates });
+            }}
+            onTickerChange={(updates): void => {
+              onGlobalSettingsChange({ ticker: updates });
+            }}
+            onFontSizeChange={(section, value): void => {
+              onGlobalSettingsChange({ fontSizes: { [section]: value } });
+            }}
             onObserverColorsChange={onObserverColorsChange}
             onViewPreviewChange={onViewPreviewChange}
-            onViewModeSelect={onViewModeSelect}
+            onViewModeChange={onViewModeSelect}
           />
         )}
       </>
