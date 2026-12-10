@@ -98,6 +98,14 @@ always supply specific files or folders; never lint the whole repository.
 5. Before completion, run format, lint, typecheck, and tests using the permitted
    commands; commit any remaining fixes.
 6. Raise a PR only when instructed, using `gh` and sections **Context**,
-   **This change**, and optionally **Subsequent work**. Summarize the result,
-   link the PR, and suggest starting the Copilot loop.
+   **This change**, and optionally **Subsequent work**. For frontend PRs with
+   observable UI changes, include labeled before-and-after screenshots of the
+   actual UI under comparable conditions; for a stack, compare each PR's base
+   to its head. Do not present mockups or reconstructed states as actual
+   captures. If screenshots are unavailable, explain why and describe any
+   available evidence and its limitations; if the UI is unchanged, say so
+   instead. Optionally add a diagram for broader context, using colors and text
+   labels with an accessible legend for changed, added, and removed elements
+   (and unchanged context where shown). Summarize the result, link the PR, and
+   suggest starting the Copilot loop.
 7. Update any active plan with progress and prompt for the next action.
