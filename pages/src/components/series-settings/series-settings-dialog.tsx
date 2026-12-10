@@ -2,7 +2,6 @@ import type React from "react";
 import { Dialog } from "../dialog/dialog";
 import { Heading } from "../heading/heading";
 import type { ViewMode } from "../view-mode/view-mode-selector";
-import { Checkbox } from "../checkbox/checkbox";
 import type { AllStreamerSettings } from "../live-tracker/settings/types";
 import { FontSizeSliders } from "../live-tracker/settings/font-size-sliders";
 import { ColorSettingsSection } from "../live-tracker/settings/color-settings-section";
@@ -11,8 +10,8 @@ import { TickerSettingsSection } from "../live-tracker/settings/ticker-settings-
 import { SeriesTitleSection } from "../live-tracker/settings/series-title-section";
 import { CopyUrlButton } from "../live-tracker/settings/copy-url-button";
 import { SeriesTeamSection } from "../live-tracker/settings/series-team-section";
-import { ViewModeButtons } from "../live-tracker/settings/view-mode-buttons";
 import { createLiveSettingsChanges } from "./live-settings-changes";
+import { ViewAndShareSettings } from "./view-and-share-settings";
 import styles from "./series-settings-dialog.module.css";
 
 interface SeriesSettingsDialogProps {
@@ -135,36 +134,14 @@ export function SeriesSettingsDialog({
 
         {/* Right Column - View Mode Selection */}
         <div className={styles.rightColumn}>
-          <div className={styles.section}>
-            <Heading tagName="h3" styleAs="h6" spacing={3} className={styles.sectionHeader}>
-              View Mode
-            </Heading>
-            <p className={styles.sectionDescription}>Select how to display the tracker</p>
-
-            <div className={styles.viewModeButtonsContainer}>
-              <ViewModeButtons viewMode={viewMode} onViewModeSelect={onViewModeChange} />
-              {viewMode === "streamer" && (
-                <Checkbox
-                  label="Preview Mode (press F11 to toggle full screen)"
-                  checked={settings.global.viewPreview}
-                  onChange={(checked): void => {
-                    onViewPreviewChange(checked);
-                  }}
-                />
-              )}
-            </div>
-          </div>
-
-          {/* Copy URL for OBS */}
-          <div className={styles.section}>
-            <Heading tagName="h3" styleAs="h6" spacing={3} className={styles.sectionHeader}>
-              Share Settings
-            </Heading>
-            <p className={styles.sectionDescription}>Copy URL with all current settings for OBS Browser Source</p>
-            <div className={styles.copyUrlContainer}>
-              <CopyUrlButton settings={settings} server={server} queue={queue} viewMode={"streamer"} />
-            </div>
-          </div>
+          <ViewAndShareSettings
+            context="live"
+            viewMode={viewMode}
+            viewPreview={settings.global.viewPreview}
+            copyUrlButton={<CopyUrlButton settings={settings} server={server} queue={queue} viewMode={"streamer"} />}
+            onViewModeChange={onViewModeChange}
+            onViewPreviewChange={onViewPreviewChange}
+          />
         </div>
       </div>
     </Dialog>

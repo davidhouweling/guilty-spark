@@ -1,14 +1,13 @@
 import type { ReactElement } from "react";
 import { Dialog } from "../../dialog/dialog";
 import { Heading } from "../../heading/heading";
-import { Checkbox } from "../../checkbox/checkbox";
 import { SeriesTitleSection } from "../../live-tracker/settings/series-title-section";
 import { SeriesTeamNameInputs } from "../../live-tracker/settings/series-team-name-inputs";
 import { ObserverColorSettings } from "../../live-tracker/settings/observer-color-settings";
 import { DisplaySettingsSection } from "../../live-tracker/settings/display-settings-section";
 import { TickerSettingsSection } from "../../live-tracker/settings/ticker-settings-section";
 import { FontSizeSliders } from "../../live-tracker/settings/font-size-sliders";
-import { ViewModeButtons } from "../../live-tracker/settings/view-mode-buttons";
+import { ViewAndShareSettings } from "../../series-settings/view-and-share-settings";
 import type {
   AllStreamerSettings,
   ObserverViewColorSettings,
@@ -117,26 +116,15 @@ export function ArchiveSettingsDialog({
             )}
           </section>
         </section>
-        <section className={styles.section}>
-          <Heading tagName="h3" styleAs="h6" spacing={3}>
-            View Mode
-          </Heading>
-          <div className={styles.viewModeButtonsContainer}>
-            <ViewModeButtons viewMode={viewMode} onViewModeSelect={onViewModeSelect} />
-            <Checkbox
-              label="Preview overlay background"
-              description="Show an in-game observer background in streamer view."
-              checked={streamerSettings.global.viewPreview}
-              onChange={onViewPreviewChange}
-            />
-          </div>
-          <section className={styles.section}>
-            <Heading tagName="h3" styleAs="h6" spacing={3}>
-              Share Settings
-            </Heading>
-            <p>Copy URL with all current settings for OBS Browser Source</p>
-            <ArchiveOverlayUrlButton {...archiveOverlayUrl} onCopy={onCopyArchiveOverlayUrl} />
-          </section>
+        <div className={styles.rightColumn}>
+          <ViewAndShareSettings
+            context="archive"
+            viewMode={viewMode}
+            viewPreview={streamerSettings.global.viewPreview}
+            copyUrlButton={<ArchiveOverlayUrlButton {...archiveOverlayUrl} onCopy={onCopyArchiveOverlayUrl} />}
+            onViewModeChange={onViewModeSelect}
+            onViewPreviewChange={onViewPreviewChange}
+          />
           <section className={styles.section}>
             <Heading tagName="h3" styleAs="h6" spacing={3}>
               Team Colors
@@ -155,7 +143,7 @@ export function ArchiveSettingsDialog({
               <p>Team colors cannot be customized because stable series teams are unavailable.</p>
             )}
           </section>
-        </section>
+        </div>
       </div>
     </Dialog>
   );

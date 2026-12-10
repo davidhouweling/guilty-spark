@@ -253,6 +253,9 @@ describe("SeriesSettingsDialog", () => {
     };
     const { rerender } = render(<SeriesSettingsDialog {...props} viewMode="standard" />);
 
+    expect(screen.getByText("Select how to display the tracker")).toBeInTheDocument();
+    expect(screen.queryByText("Select how to display the archived series")).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /Preview overlay background/ })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Narrow View" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: "Wide View" })).toHaveAttribute("aria-pressed", "false");
     expect(screen.queryByRole("checkbox", { name: /Preview Mode/ })).not.toBeInTheDocument();
@@ -270,6 +273,7 @@ describe("SeriesSettingsDialog", () => {
     expect(screen.getByRole("button", { name: "Streamer Overlay" })).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(screen.getByRole("checkbox", { name: "Preview Mode (press F11 to toggle full screen)" }));
     expect(onViewPreviewChange).toHaveBeenCalledWith(true);
+    expect(props.onSettingsChange).not.toHaveBeenCalled();
   });
 
   it("returns focus to the current settings trigger after the dialog remounts across display modes", () => {
