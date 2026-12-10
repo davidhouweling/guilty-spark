@@ -2,7 +2,15 @@ import "@testing-library/jest-dom/vitest";
 
 import type React from "react";
 import { describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { Preconditions } from "@guilty-spark/shared/base/preconditions";
+import { sampleLiveTrackerStateMessage } from "@guilty-spark/shared/live-tracker/fakes/data";
+import { aFakeLiveTrackerScenarioWith } from "../../services/live-tracker/fakes/scenario";
+import { aFakeLiveTrackerServiceWith } from "../../services/live-tracker/fakes/live-tracker.fake";
+import { aFakeMatchAnalyticsServiceWith } from "../../services/stats/fakes/match-analytics.fake";
+import { aFakeSeriesMatchesServiceWith } from "../../services/series-matches/fakes/series-matches.fake";
+import { aFakeLivePreSeriesServiceWith } from "../../services/live-pre-series/fakes/live-pre-series.fake";
+import type { Services } from "../../apps/live-tracker/services";
 
 // Mock TeamIcon to avoid PNG import issues in tests
 vi.mock("../../components/icons/team-icon", () => ({
@@ -13,6 +21,79 @@ import { LiveTrackerApp } from "../../apps/live-tracker/create";
 import * as servicesInstaller from "../../apps/live-tracker/services";
 
 describe("/tracker page wiring", () => {
+  it.each([
+    ["legacy", false],
+    ["legacy", true],
+    ["canonical", false],
+    ["canonical", true],
+  ])("respects interaction during service startup on the %s route (scroll: %s)", async (route, scrolled) => {
+    const scrollDescriptor = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+    const scroll = vi.fn<Element["scrollIntoView"]>();
+    Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: scroll });
+    const originalUrl = window.location.href;
+    const { matchId } = Preconditions.checkExists(sampleLiveTrackerStateMessage.data.matchSummaries[0]);
+    const identity = route === "canonical" ? { type: "team" as const, guildId: "1", queueNumber: "3" } : undefined;
+    const path = identity == null ? "/tracker?server=1&queue=3" : "/stats/discord/1/3";
+    window.history.replaceState({}, "", `${path}#${matchId}`);
+    const services: Services = {
+      liveTrackerService: aFakeLiveTrackerServiceWith({
+        scenario: aFakeLiveTrackerScenarioWith({ frames: [sampleLiveTrackerStateMessage] }),
+      }),
+      matchAnalyticsService: aFakeMatchAnalyticsServiceWith(),
+      seriesMatchesService: aFakeSeriesMatchesServiceWith(),
+      livePreSeriesService: aFakeLivePreSeriesServiceWith(),
+    };
+    let releaseServices: ((services: Services) => void) | undefined;
+    const install = vi.spyOn(servicesInstaller, "installServices").mockImplementation(
+      async () =>
+        new Promise((resolve) => {
+          releaseServices = resolve;
+        }),
+    );
+    try {
+      render(<LiveTrackerApp apiHost="http://example.local" identity={identity} />);
+      await waitFor(() => {
+        expect(install).toHaveBeenCalledOnce();
+      });
+      if (scrolled) {
+        fireEvent.scroll(window);
+      }
+      act(() => {
+        Preconditions.checkExists(releaseServices)(services);
+      });
+      await waitFor(() => {
+        expect(document.getElementById(matchId)).toBeInTheDocument();
+      });
+      if (scrolled) {
+        expect(scroll).not.toHaveBeenCalled();
+        cleanup();
+        render(<LiveTrackerApp apiHost="http://example.local" identity={identity} />);
+        await waitFor(() => {
+          expect(install).toHaveBeenCalledTimes(2);
+        });
+        act(() => {
+          Preconditions.checkExists(releaseServices)(services);
+        });
+        await waitFor(() => {
+          expect(document.getElementById(matchId)).toBeInTheDocument();
+          expect(scroll).toHaveBeenCalledOnce();
+        });
+      } else {
+        expect(scroll).toHaveBeenCalledOnce();
+        expect(scroll.mock.instances[0]).toBe(document.getElementById(matchId));
+      }
+    } finally {
+      cleanup();
+      install.mockRestore();
+      window.history.replaceState({}, "", originalUrl);
+      if (scrollDescriptor == null) {
+        Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+      } else {
+        Object.defineProperty(Element.prototype, "scrollIntoView", scrollDescriptor);
+      }
+    }
+  });
+
   it("boots the tracker island via the services installer", async () => {
     window.history.pushState({}, "", "/tracker?server=1&queue=3");
 

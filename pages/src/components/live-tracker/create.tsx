@@ -1,5 +1,6 @@
 import type React from "react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
+import type { RefObject } from "react";
 import { Preconditions } from "@guilty-spark/shared/base/preconditions";
 import type { AnalyticsModule } from "@guilty-spark/shared/contracts/stats/match-analytics";
 import type { LiveTrackerIdentity } from "@guilty-spark/shared/live-tracker/types";
@@ -24,36 +25,14 @@ import { LiveTrackerStore } from "./live-tracker-store";
 import { LiveTrackerView } from "./live-tracker";
 import { LiveTrackerProvider } from "./live-tracker-context";
 import { useStreamerSettings } from "./settings/use-streamer-settings";
+import { usePendingMatchAnchor } from "./use-pending-match-anchor";
 import type { LiveProgressiveMatch } from "./types";
 
-function useInitialMatchAnchor(matches: readonly LiveProgressiveMatch[], loaded: boolean): void {
-  const pendingHash = useRef(window.location.hash);
-
-  useLayoutEffect(() => {
-    const cancel = (): void => {
-      pendingHash.current = "";
-    };
-    const cancelForScrollKey = (event: KeyboardEvent): void => {
-      if (["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End", " "].includes(event.key)) {
-        cancel();
-      }
-    };
-    window.addEventListener("hashchange", cancel);
-    window.addEventListener("scroll", cancel);
-    window.addEventListener("wheel", cancel);
-    window.addEventListener("touchmove", cancel);
-    window.addEventListener("pointerdown", cancel);
-    window.addEventListener("keydown", cancelForScrollKey);
-    return (): void => {
-      window.removeEventListener("hashchange", cancel);
-      window.removeEventListener("scroll", cancel);
-      window.removeEventListener("wheel", cancel);
-      window.removeEventListener("touchmove", cancel);
-      window.removeEventListener("pointerdown", cancel);
-      window.removeEventListener("keydown", cancelForScrollKey);
-    };
-  }, []);
-
+function useInitialMatchAnchor(
+  matches: readonly LiveProgressiveMatch[],
+  loaded: boolean,
+  pendingHash: RefObject<string>,
+): void {
   useLayoutEffect(() => {
     const hash = pendingHash.current;
     if (!loaded || hash === "" || window.location.hash !== hash) {
@@ -65,7 +44,7 @@ function useInitialMatchAnchor(matches: readonly LiveProgressiveMatch[], loaded:
       pendingHash.current = "";
       anchor.scrollIntoView({ block: "start", behavior: "instant" });
     }
-  }, [loaded, matches]);
+  }, [loaded, matches, pendingHash]);
 }
 
 export interface CreateLiveTrackerConfig {
@@ -75,6 +54,7 @@ export interface CreateLiveTrackerConfig {
   readonly livePreSeriesService: LivePreSeriesService;
   readonly identity?: LiveTrackerIdentity | undefined;
   readonly onUnavailable?: (() => void) | undefined;
+  readonly pendingMatchAnchor?: RefObject<string> | undefined;
 }
 
 interface LiveTrackerInternalProps {
@@ -83,6 +63,7 @@ interface LiveTrackerInternalProps {
 
 function LiveTrackerInternal({ config }: LiveTrackerInternalProps): React.ReactElement {
   const { liveTrackerService, matchAnalyticsService, seriesMatchesService, livePreSeriesService } = config;
+  const pendingMatchAnchor = usePendingMatchAnchor(config.pendingMatchAnchor);
   const store = useMemo(() => new LiveTrackerStore(), []);
   const statsController = useMemo(() => new StatsDetailController(), []);
   const seriesDetailPresenter = useMemo(
@@ -206,7 +187,7 @@ function LiveTrackerInternal({ config }: LiveTrackerInternalProps): React.ReactE
       model.seriesAnalyticsByMatchId,
     );
   }, [model, corePresenter, seriesDetailPresenter, progressivePresenter, teamColorsArray, teamNames]);
-  useInitialMatchAnchor(progressiveMatches, loaderStatus === ComponentLoaderStatus.LOADED);
+  useInitialMatchAnchor(progressiveMatches, loaderStatus === ComponentLoaderStatus.LOADED, pendingMatchAnchor);
   const onAnalyticsTabSelected = useCallback(
     (module: AnalyticsModule, matchId?: string): void => {
       presenter.loadAnalytics(module, matchId);
