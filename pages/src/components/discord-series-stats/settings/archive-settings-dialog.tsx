@@ -1,9 +1,7 @@
 import type { ReactElement } from "react";
 import { Dialog } from "../../dialog/dialog";
-import { Heading } from "../../heading/heading";
-import { SeriesTitleSection } from "../../live-tracker/settings/series-title-section";
-import { SeriesTeamNameInputs } from "../../live-tracker/settings/series-team-name-inputs";
 import { GlobalSettingsSection } from "../../series-settings/global-settings-section";
+import { SeriesSpecificSettingsSection } from "../../series-settings/series-specific-settings-section";
 import { ViewAndShareSettings } from "../../series-settings/view-and-share-settings";
 import type {
   AllStreamerSettings,
@@ -14,7 +12,6 @@ import type { ViewMode } from "../../view-mode/view-mode-selector";
 import type { ArchiveOverlayUrlViewModel, ArchiveGlobalSettingsUpdates } from "../types";
 import { ArchiveOverlayUrlButton } from "../archive-overlay-url-button";
 import styles from "../../series-settings/series-settings-dialog.module.css";
-import teamStyles from "../../live-tracker/settings/series-team-section.module.css";
 
 interface ArchiveSettingsDialogProps {
   readonly viewMode: ViewMode;
@@ -71,33 +68,14 @@ export function ArchiveSettingsDialog({
               onGlobalSettingsChange({ fontSizes: { [section]: value } });
             }}
           />
-          <section className={styles.section}>
-            <Heading tagName="h3" styleAs="h6" spacing={3}>
-              Series title
-            </Heading>
-            <SeriesTitleSection
-              settings={seriesSettings}
-              defaultTitle={defaultTitle}
-              defaultSubtitle={defaultSubtitle}
-              onChange={onSeriesSettingsChange}
-            />
-            <section className={styles.section}>
-              <Heading tagName="h3" styleAs="h6" spacing={3}>
-                Team Names
-              </Heading>
-              {colorLabels != null ? (
-                <div className={teamStyles.container}>
-                  <SeriesTeamNameInputs
-                    settings={seriesSettings}
-                    onChange={onSeriesSettingsChange}
-                    description="These names apply to overview cards and match Timeline labels."
-                  />
-                </div>
-              ) : (
-                <p>Team names cannot be customized because stable series teams are unavailable.</p>
-              )}
-            </section>
-          </section>
+          <SeriesSpecificSettingsSection
+            context="archive"
+            settings={seriesSettings}
+            stableTeamSlotsAvailable={colorLabels != null}
+            defaultTitle={defaultTitle}
+            defaultSubtitle={defaultSubtitle}
+            onChange={onSeriesSettingsChange}
+          />
         </div>
         <div className={styles.rightColumn}>
           <ViewAndShareSettings

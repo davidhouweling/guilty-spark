@@ -151,6 +151,11 @@ describe("SeriesSettingsDialog", () => {
       ...DEFAULT_ALL_SETTINGS,
       series: { ...DEFAULT_ALL_SETTINGS.series, titleOverride: "Finals" },
     });
+    fireEvent.click(screen.getByRole("checkbox", { name: /Disable toggling to player names/ }));
+    expect(onSettingsChange).toHaveBeenLastCalledWith({
+      ...DEFAULT_ALL_SETTINGS,
+      series: { ...DEFAULT_ALL_SETTINGS.series, disableTeamPlayerNames: true },
+    });
     const dialog = screen.getByRole("dialog", { name: "Overlay Settings" });
     const buttons = dialog.querySelectorAll<HTMLButtonElement>("button:not(:disabled)");
     const first = buttons.item(0);
