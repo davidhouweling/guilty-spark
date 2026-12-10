@@ -1,5 +1,6 @@
 import type React from "react";
-import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
+import type { RefObject } from "react";
 import { Preconditions } from "@guilty-spark/shared/base/preconditions";
 import type { AnalyticsModule } from "@guilty-spark/shared/contracts/stats/match-analytics";
 import type { LiveTrackerIdentity } from "@guilty-spark/shared/live-tracker/types";
@@ -24,6 +25,8 @@ import { LiveTrackerStore } from "./live-tracker-store";
 import { LiveTrackerView } from "./live-tracker";
 import { LiveTrackerProvider } from "./live-tracker-context";
 import { useStreamerSettings } from "./settings/use-streamer-settings";
+import { usePendingMatchAnchor } from "./use-pending-match-anchor";
+import type { PendingMatchAnchor } from "./types";
 
 export interface CreateLiveTrackerConfig {
   readonly liveTrackerService: LiveTrackerService;
@@ -32,6 +35,7 @@ export interface CreateLiveTrackerConfig {
   readonly livePreSeriesService: LivePreSeriesService;
   readonly identity?: LiveTrackerIdentity | undefined;
   readonly onUnavailable?: (() => void) | undefined;
+  readonly pendingMatchAnchor?: RefObject<PendingMatchAnchor> | undefined;
 }
 
 interface LiveTrackerInternalProps {
@@ -40,6 +44,7 @@ interface LiveTrackerInternalProps {
 
 function LiveTrackerInternal({ config }: LiveTrackerInternalProps): React.ReactElement {
   const { liveTrackerService, matchAnalyticsService, seriesMatchesService, livePreSeriesService } = config;
+  const pendingMatchAnchor = usePendingMatchAnchor(config.pendingMatchAnchor);
   const store = useMemo(() => new LiveTrackerStore(), []);
   const statsController = useMemo(() => new StatsDetailController(), []);
   const seriesDetailPresenter = useMemo(
@@ -163,6 +168,32 @@ function LiveTrackerInternal({ config }: LiveTrackerInternalProps): React.ReactE
       model.seriesAnalyticsByMatchId,
     );
   }, [model, corePresenter, seriesDetailPresenter, progressivePresenter, teamColorsArray, teamNames]);
+  const { timedOut } = pendingMatchAnchor.current;
+  useLayoutEffect(() => {
+    const { hash } = pendingMatchAnchor.current;
+    if (loaderStatus !== ComponentLoaderStatus.LOADED || hash === "" || window.location.hash !== hash) {
+      return;
+    }
+    const matchId = LiveTrackerPresenter.presentInitialMatchAnchor(
+      progressiveMatches,
+      model.reconciledMatches,
+      model.seriesDetailStatus,
+      hash,
+      timedOut,
+    );
+    const anchor = matchId == null ? null : document.getElementById(matchId);
+    if (anchor != null) {
+      pendingMatchAnchor.current.hash = "";
+      anchor.scrollIntoView({ block: "start", behavior: "instant" });
+    }
+  }, [
+    loaderStatus,
+    model.reconciledMatches,
+    model.seriesDetailStatus,
+    pendingMatchAnchor,
+    progressiveMatches,
+    timedOut,
+  ]);
   const onAnalyticsTabSelected = useCallback(
     (module: AnalyticsModule, matchId?: string): void => {
       presenter.loadAnalytics(module, matchId);

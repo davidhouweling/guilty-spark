@@ -90,6 +90,11 @@ export interface LiveProgressiveMatch {
   readonly statusMessage: string | null;
 }
 
+export interface PendingMatchAnchor {
+  hash: string;
+  timedOut: boolean;
+}
+
 export interface LiveTrackerViewProps {
   readonly progressiveMatches: readonly LiveProgressiveMatch[];
   readonly teamColorsArray: TeamColor[];

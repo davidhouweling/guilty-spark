@@ -126,9 +126,10 @@ async function renderLiveTrackerWith(
     readonly additionalMessages?: readonly LiveTrackerMessage[];
     readonly seriesMatchesService?: SeriesMatchesService;
     readonly livePreSeriesService?: LivePreSeriesService;
+    readonly pathname?: string;
   } = {},
 ): Promise<SteppableLiveTrackerConnection> {
-  window.history.pushState({}, "", `/tracker${search}`);
+  window.history.pushState({}, "", `${options.pathname ?? "/tracker"}${search}`);
 
   const scenario = aFakeLiveTrackerScenarioWith({
     intervalMs: 10,
@@ -142,6 +143,8 @@ async function renderLiveTrackerWith(
     matchAnalyticsService: analyticsService,
     seriesMatchesService: options.seriesMatchesService ?? aFakeSeriesMatchesServiceWith(),
     livePreSeriesService: options.livePreSeriesService ?? aFakeLivePreSeriesServiceWith(),
+    identity:
+      options.pathname?.startsWith("/stats/") === true ? { type: "team", guildId: "1", queueNumber: "3" } : undefined,
   });
 
   render(<LiveTracker />);
@@ -155,10 +158,251 @@ async function renderLiveTrackerWith(
   return connection;
 }
 
+function mockScrollIntoView(): { scroll: ReturnType<typeof vi.fn<Element["scrollIntoView"]>>; restore: () => void } {
+  const descriptor = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+  const scroll = vi.fn<Element["scrollIntoView"]>();
+  Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: scroll });
+  return {
+    scroll,
+    restore: (): void => {
+      if (descriptor == null) {
+        Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+      } else {
+        Object.defineProperty(Element.prototype, "scrollIntoView", descriptor);
+      }
+    },
+  };
+}
 describe("LiveTracker", () => {
   afterEach(() => {
     cleanup();
     localStorage.clear();
+  });
+
+  it.each(["/tracker", "/stats/discord/1/3"])(
+    "restores an initial match anchor once after preceding details settle in %s",
+    async (pathname) => {
+      const { scroll, restore } = mockScrollIntoView();
+      try {
+        const service = aFakeSeriesMatchesServiceWith();
+        vi.spyOn(service, "getMatchCore").mockImplementation(async () => new Promise(vi.fn()));
+        const response = aFakeSeriesDetailResponseWith({
+          matches: {
+            matchIds: ["m1", "m2"],
+            results: ["m1", "m2"].map((matchId) => ({
+              status: "resolved",
+              matchId,
+              detail: aFakeMatchDetailWith({ matchId }),
+            })),
+          },
+        });
+        let releaseDetails: ((value: typeof response) => void) | undefined;
+        vi.spyOn(service, "getSeriesDetail").mockImplementation(
+          async () =>
+            new Promise((resolve) => {
+              releaseDetails = resolve;
+            }),
+        );
+        const connection = await renderLiveTrackerWith(
+          aStateMessage(["m1", "m2"]),
+          undefined,
+          pathname === "/tracker" ? "?server=1&queue=3&viewMode=wide#m2" : "?viewMode=wide#m2",
+          { pathname, seriesMatchesService: service },
+        );
+        connection.step();
+        await screen.findByRole("heading", { name: "Match 2: Slayer: Aquarius" });
+        const anchor = Preconditions.checkExists(document.getElementById("m2"));
+        expect(scroll).not.toHaveBeenCalled();
+        expect(
+          within(screen.getByRole("list", { name: "Series score tiles" })).getAllByRole("link")[1],
+        ).toHaveAttribute("href", "#m2");
+        act(() => {
+          Preconditions.checkExists(releaseDetails)(response);
+        });
+        await screen.findByRole("heading", { name: "Series Totals" });
+        await waitFor(() => {
+          expect(within(anchor).getByRole("table", { name: "Player statistics" })).toBeInTheDocument();
+        });
+        expect(document.getElementById("m2")).toBe(anchor);
+        expect(document.querySelectorAll('[id="m2"]')).toHaveLength(1);
+        expect(scroll).toHaveBeenCalledOnce();
+        expect(scroll.mock.instances[0]).toBe(anchor);
+        expect(scroll).toHaveBeenCalledWith({ block: "start", behavior: "instant" });
+      } finally {
+        restore();
+      }
+    },
+  );
+
+  it("waits for a preceding core when full details are unavailable", async () => {
+    const { scroll, restore } = mockScrollIntoView();
+    try {
+      const service = aFakeSeriesMatchesServiceWith();
+      const core = await service.getMatchCore("m1");
+      let releaseCore: ((value: typeof core) => void) | undefined;
+      vi.spyOn(service, "getMatchCore").mockImplementation(
+        async () =>
+          new Promise((resolve) => {
+            releaseCore = resolve;
+          }),
+      );
+      vi.spyOn(service, "getSeriesDetail").mockResolvedValue(
+        aFakeSeriesDetailResponseWith({
+          aggregation: { status: "unavailable", reason: "incomplete-matches" },
+          matches: {
+            matchIds: ["m1", "m2"],
+            results: [
+              { status: "unavailable", matchId: "m1", reason: "fetch-failed" },
+              { status: "resolved", matchId: "m2", detail: aFakeMatchDetailWith({ matchId: "m2" }) },
+            ],
+          },
+        }),
+      );
+      const connection = await renderLiveTrackerWith(
+        aStateMessage(["m1", "m2"]),
+        undefined,
+        "?server=1&queue=3&viewMode=wide#m2",
+        { seriesMatchesService: service },
+      );
+      connection.step();
+      await screen.findByText("Unable to load some match details");
+      expect(scroll).not.toHaveBeenCalled();
+      act(() => {
+        Preconditions.checkExists(releaseCore)(core);
+      });
+      await waitFor(() => {
+        expect(scroll).toHaveBeenCalledOnce();
+      });
+      expect(scroll.mock.instances[0]).toBe(document.getElementById("m2"));
+    } finally {
+      restore();
+    }
+  });
+
+  it("treats failed preceding requests as settled", async () => {
+    const { scroll, restore } = mockScrollIntoView();
+    try {
+      const service = aFakeSeriesMatchesServiceWith();
+      vi.spyOn(service, "getSeriesDetail").mockRejectedValue(new Error("details failed"));
+      vi.spyOn(service, "getMatchCore").mockRejectedValue(new Error("core failed"));
+      const connection = await renderLiveTrackerWith(
+        aStateMessage(["m1", "m2"]),
+        undefined,
+        "?server=1&queue=3&viewMode=wide#m2",
+        { seriesMatchesService: service },
+      );
+      connection.step();
+      await screen.findByText("details failed");
+      await waitFor(() => {
+        expect(scroll).toHaveBeenCalledOnce();
+      });
+      expect(scroll.mock.instances[0]).toBe(document.getElementById("m2"));
+    } finally {
+      restore();
+    }
+  });
+
+  it.each([
+    ["before", false],
+    ["before", true],
+    ["after", false],
+    ["after", true],
+  ])("handles a target arriving %s the deadline (user scrolled: %s)", async (arrival, interacted) => {
+    const { scroll, restore } = mockScrollIntoView();
+    const timers = vi.spyOn(window, "setTimeout");
+    try {
+      const service = aFakeSeriesMatchesServiceWith();
+      vi.spyOn(service, "getMatchCore").mockImplementation(async () => new Promise(vi.fn()));
+      const response = aFakeSeriesDetailResponseWith();
+      let releaseDetails: ((value: typeof response) => void) | undefined;
+      vi.spyOn(service, "getSeriesDetail").mockImplementation(
+        async () =>
+          new Promise((resolve) => {
+            releaseDetails = resolve;
+          }),
+      );
+      const connection = await renderLiveTrackerWith(
+        aStateMessage(["m1", "m2"]),
+        undefined,
+        "?server=1&queue=3&viewMode=wide#m2",
+        { seriesMatchesService: service },
+      );
+      if (arrival === "before") {
+        connection.step();
+        await screen.findByRole("heading", { name: "Match 2: Slayer: Aquarius" });
+      }
+      expect(scroll).not.toHaveBeenCalled();
+      if (interacted && arrival === "before") {
+        fireEvent.scroll(window);
+      }
+      const callback = timers.mock.calls.find(([, delay]) => delay === 10_000)?.[0];
+      if (typeof callback !== "function") {
+        throw new Error("Missing match anchor deadline");
+      }
+      act(() => {
+        callback();
+      });
+      if (arrival === "after") {
+        expect(scroll).not.toHaveBeenCalled();
+        if (interacted) {
+          fireEvent.wheel(window);
+        }
+        connection.step();
+        await screen.findByRole("heading", { name: "Match 2: Slayer: Aquarius" });
+      }
+      expect(scroll).toHaveBeenCalledTimes(interacted ? 0 : 1);
+      act(() => {
+        Preconditions.checkExists(releaseDetails)(response);
+      });
+      await screen.findByRole("heading", { name: "Series Totals" });
+      expect(scroll).toHaveBeenCalledTimes(interacted ? 0 : 1);
+    } finally {
+      timers.mockRestore();
+      restore();
+    }
+  });
+
+  it.each(["scroll", "wheel", "touchmove", "pointerdown", "keydown", "hashchange"])(
+    "does not restore the initial anchor after %s before matches arrive",
+    async (event) => {
+      const { scroll, restore } = mockScrollIntoView();
+      try {
+        const connection = await renderLiveTrackerWith(
+          aStateMessage(["m1"]),
+          undefined,
+          "?server=1&queue=3&viewMode=wide#m1",
+        );
+        if (event === "keydown") {
+          fireEvent.keyDown(window, { key: "PageDown" });
+        } else if (event === "hashchange") {
+          window.history.replaceState({}, "", "?server=1&queue=3&viewMode=wide#m2");
+          fireEvent(window, new Event(event));
+        } else {
+          fireEvent(window, new Event(event));
+        }
+        connection.step();
+        await screen.findByRole("heading", { name: "Match 1: Slayer: Aquarius" });
+        expect(scroll).not.toHaveBeenCalled();
+      } finally {
+        restore();
+      }
+    },
+  );
+
+  it("does not scroll for a fragment that is not a live match", async () => {
+    const { scroll, restore } = mockScrollIntoView();
+    try {
+      const connection = await renderLiveTrackerWith(
+        aStateMessage(["m1"]),
+        undefined,
+        "?server=1&queue=3&viewMode=wide#other",
+      );
+      connection.step();
+      await screen.findByRole("heading", { name: "Match 1: Slayer: Aquarius" });
+      expect(scroll).not.toHaveBeenCalled();
+    } finally {
+      restore();
+    }
   });
 
   it("opens the normal settings cog with the keyboard and restores focus on close", async () => {

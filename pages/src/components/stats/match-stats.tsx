@@ -26,7 +26,7 @@ import styles from "./match-stats.module.css";
 
 interface MatchStatsProps {
   readonly data: MatchStatsData[];
-  readonly id: string;
+  readonly id: string | undefined;
   readonly backgroundImageUrl: string;
   readonly gameModeIconUrl: string;
   readonly gameModeAlt: string;
