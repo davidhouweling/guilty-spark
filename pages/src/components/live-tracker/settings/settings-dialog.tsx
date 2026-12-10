@@ -11,7 +11,7 @@ import type {
   TickerSettings,
   SeriesStreamerSettings,
 } from "./types";
-import { FontSizeSlider } from "./font-size-slider";
+import { FontSizeSliders } from "./font-size-sliders";
 import { ColorSettingsSection } from "./color-settings-section";
 import { DisplaySettingsSection } from "./display-settings-section";
 import { TickerSettingsSection } from "./ticker-settings-section";
@@ -200,43 +200,11 @@ export function SettingsDialog({
               Font Sizes
             </Heading>
             <p className={styles.subsectionDescription}>Adjust text size for each section (100% = default)</p>
-            <div className={styles.fontSizeContainer}>
-              <FontSizeSlider
-                label="Queue Info"
-                value={settings.global.fontSizes.queueInfo}
-                onChange={(value): void => {
-                  handleFontSizeChange("queueInfo", value);
-                }}
-              />
-              <FontSizeSlider
-                label="Score"
-                value={settings.global.fontSizes.score}
-                onChange={(value): void => {
-                  handleFontSizeChange("score", value);
-                }}
-              />
-              <FontSizeSlider
-                label="Teams"
-                value={settings.global.fontSizes.teams}
-                onChange={(value): void => {
-                  handleFontSizeChange("teams", value);
-                }}
-              />
-              <FontSizeSlider
-                label="Tabs"
-                value={settings.global.fontSizes.tabs}
-                onChange={(value): void => {
-                  handleFontSizeChange("tabs", value);
-                }}
-              />
-              <FontSizeSlider
-                label="Info Ticker"
-                value={settings.global.fontSizes.ticker}
-                onChange={(value): void => {
-                  handleFontSizeChange("ticker", value);
-                }}
-              />
-            </div>
+            <FontSizeSliders
+              settings={settings.global.fontSizes}
+              order={["queueInfo", "score", "teams", "tabs", "ticker"]}
+              onChange={handleFontSizeChange}
+            />
           </div>
 
           {/* Series-Specific Settings */}

@@ -88,6 +88,43 @@ function StatefulLiveSettingsDialog(): ReactElement {
 }
 
 describe("SettingsDialog", () => {
+  it("preserves font slider order, values and full settings updates", () => {
+    expect.assertions(11);
+    const fontSizes = { queueInfo: 60, score: 70, teams: 80, tabs: 90, ticker: 100 };
+    const settings = { ...DEFAULT_ALL_SETTINGS, global: { ...DEFAULT_ALL_SETTINGS.global, fontSizes } };
+    const onSettingsChange = vi.fn();
+    render(
+      <SettingsDialog
+        isOpen
+        settings={settings}
+        viewMode="wide"
+        onClose={vi.fn()}
+        onSettingsChange={onSettingsChange}
+        onViewModeChange={vi.fn()}
+        onViewPreviewChange={vi.fn()}
+      />,
+    );
+    const sections = [
+      ["Queue Info", "queueInfo", 60],
+      ["Score", "score", 70],
+      ["Teams", "teams", 80],
+      ["Tabs", "tabs", 90],
+      ["Info Ticker", "ticker", 100],
+    ] as const;
+    expect(screen.getAllByRole("slider").map((slider) => slider.getAttribute("aria-label"))).toEqual(
+      sections.map(([label]) => `${label} font size`),
+    );
+    for (const [label, key, value] of sections) {
+      const slider = screen.getByRole("slider", { name: `${label} font size` });
+      expect(slider).toHaveValue(value.toString());
+      fireEvent.change(slider, { target: { value: "120" } });
+      expect(onSettingsChange).toHaveBeenLastCalledWith({
+        ...settings,
+        global: { ...settings.global, fontSizes: { ...fontSizes, [key]: 120 } },
+      });
+    }
+  });
+
   it("retains live controls and callbacks in the shared dialog", () => {
     const onClose = vi.fn();
     const onViewModeChange = vi.fn();
