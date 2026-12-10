@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import type { ReactElement } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
+import type { ReactElement, RefObject } from "react";
 import type { AnalyticsModule } from "@guilty-spark/shared/contracts/stats/match-analytics";
 import { Preconditions } from "@guilty-spark/shared/base/preconditions";
 import { ComponentLoader, ComponentLoaderStatus } from "../../components/component-loader/component-loader";
@@ -11,6 +11,7 @@ import type { DiscordSeriesStatsService } from "../../services/stats/discord-ser
 import type { MatchAnalyticsService } from "../../services/stats/match-analytics-types";
 import type { ViewMode } from "../../components/view-mode/view-mode-selector";
 import { useStreamerSettings } from "../../components/live-tracker/settings/use-streamer-settings";
+import { usePendingMatchAnchor } from "../../components/live-tracker/use-pending-match-anchor";
 import type { ObserverViewColorSettings, SeriesStreamerSettings } from "../../components/live-tracker/settings/types";
 import type { ArchiveGlobalSettingsUpdates } from "../../components/discord-series-stats/types";
 import { DiscordSeriesStatsPresenter } from "./discord-series-stats-presenter";
@@ -21,6 +22,7 @@ interface DiscordSeriesStatsAppProps {
   readonly apiHost: string;
   readonly guildId: string;
   readonly queueNumber: string;
+  readonly pendingMatchAnchor?: RefObject<string> | undefined;
 }
 
 interface DiscordSeriesStatsDataProps {
@@ -28,6 +30,7 @@ interface DiscordSeriesStatsDataProps {
   readonly matchAnalyticsService: MatchAnalyticsService;
   readonly guildId: string;
   readonly queueNumber: string;
+  readonly pendingMatchAnchor: RefObject<string>;
 }
 
 function DiscordSeriesStatsData({
@@ -35,6 +38,7 @@ function DiscordSeriesStatsData({
   matchAnalyticsService,
   guildId,
   queueNumber,
+  pendingMatchAnchor,
 }: DiscordSeriesStatsDataProps): ReactElement {
   const { settings, updateGlobalSettings } = useStreamerSettings();
   const [initialSettings] = useState(() => settings);
@@ -86,6 +90,20 @@ function DiscordSeriesStatsData({
   );
 
   const model = useMemo(() => DiscordSeriesStatsPresenter.present(snapshot), [snapshot]);
+  useLayoutEffect(() => {
+    const hash = pendingMatchAnchor.current;
+    if (model.state !== "resolved" || hash === "" || window.location.hash !== hash) {
+      return;
+    }
+    const match = model.data.matches.results.find(
+      (result) => result.status === "resolved" && hash === `#${encodeURIComponent(result.matchId)}`,
+    );
+    const anchor = match == null ? null : document.getElementById(match.matchId);
+    if (anchor != null) {
+      pendingMatchAnchor.current = "";
+      anchor.scrollIntoView({ block: "start", behavior: "instant" });
+    }
+  }, [model, pendingMatchAnchor]);
   const streamerSettings = useMemo(
     () => ({
       ...snapshot.urlSettings,
@@ -178,7 +196,13 @@ function DiscordSeriesStatsData({
   );
 }
 
-export function DiscordSeriesStatsApp({ apiHost, guildId, queueNumber }: DiscordSeriesStatsAppProps): ReactElement {
+export function DiscordSeriesStatsApp({
+  apiHost,
+  guildId,
+  queueNumber,
+  pendingMatchAnchor: inheritedMatchAnchor,
+}: DiscordSeriesStatsAppProps): ReactElement {
+  const pendingMatchAnchor = usePendingMatchAnchor(inheritedMatchAnchor);
   const [loadingServices, setLoadingServices] = useState(ComponentLoaderStatus.PENDING);
   const [services, setServices] = useState<Awaited<ReturnType<typeof installServices>> | null>(null);
 
@@ -225,6 +249,7 @@ export function DiscordSeriesStatsApp({ apiHost, guildId, queueNumber }: Discord
             matchAnalyticsService={services.matchAnalyticsService}
             guildId={guildId}
             queueNumber={queueNumber}
+            pendingMatchAnchor={pendingMatchAnchor}
           />
         ) : (
           <ErrorState message="Stats service failed to load" />

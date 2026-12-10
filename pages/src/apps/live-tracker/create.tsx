@@ -102,7 +102,14 @@ export function LiveTrackerApp({ apiHost, identity }: LiveTrackerAppProps): Reac
     archiveIdentity?.guildId === identity.guildId &&
     archiveIdentity.queueNumber === identity.queueNumber
   ) {
-    return <DiscordSeriesStatsApp apiHost={apiHost} guildId={identity.guildId} queueNumber={identity.queueNumber} />;
+    return (
+      <DiscordSeriesStatsApp
+        apiHost={apiHost}
+        guildId={identity.guildId}
+        queueNumber={identity.queueNumber}
+        pendingMatchAnchor={pendingMatchAnchor}
+      />
+    );
   }
 
   if (invalidParams) {

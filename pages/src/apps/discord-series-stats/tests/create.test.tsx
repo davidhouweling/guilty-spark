@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { Preconditions } from "@guilty-spark/shared/base/preconditions";
 import { DiscordSeriesStatsApp } from "../create";
@@ -37,8 +37,20 @@ vi.mock("../../../components/icons/medal-icon", () => ({
   MedalIcon: ({ medalName }: { medalName: string }): ReactNode => <div>{medalName}</div>,
 }));
 
+const originalScrollDescriptor = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+const scrollIntoView = vi.fn<Element["scrollIntoView"]>();
+beforeEach(() => {
+  scrollIntoView.mockClear();
+  Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: scrollIntoView });
+});
+
 afterEach(() => {
   cleanup();
+  if (originalScrollDescriptor == null) {
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  } else {
+    Object.defineProperty(Element.prototype, "scrollIntoView", originalScrollDescriptor);
+  }
   vi.unstubAllGlobals();
   mockInstallServices.mockReset();
   localStorage.clear();
@@ -46,6 +58,77 @@ afterEach(() => {
 });
 
 describe("DiscordSeriesStatsApp", () => {
+  it.each(["none", "services", "detail"])(
+    "restores a match fragment unless interaction occurs during %s startup",
+    async (cancelAt) => {
+      window.history.replaceState({}, "", "/stats/discord/123/5?viewMode=wide#match-two");
+      const archive = aFakeDiscordSeriesStatsAppServicesWith({
+        ...aFakeResolvedDiscordSeriesStatsDetailResultWith(),
+        data: aFakeSeriesDetailWithTeamSwap(),
+      });
+      let releaseServices: ((value: typeof archive) => void) | undefined;
+      let releaseDetail:
+        ((value: ReturnType<typeof aFakeResolvedDiscordSeriesStatsDetailResultWith>) => void) | undefined;
+      mockInstallServices.mockImplementation(
+        async () =>
+          new Promise((resolve) => {
+            releaseServices = resolve;
+          }),
+      );
+      const result = await archive.discordSeriesStatsService.getDetail("123", "5");
+      const getDetail = vi.spyOn(archive.discordSeriesStatsService, "getDetail").mockImplementation(
+        async () =>
+          new Promise((resolve) => {
+            releaseDetail = resolve;
+          }),
+      );
+      render(<DiscordSeriesStatsApp apiHost="https://api.example.test" guildId="123" queueNumber="5" />);
+      await waitFor(() => {
+        expect(releaseServices).toBeDefined();
+      });
+      if (cancelAt === "services") {
+        fireEvent.wheel(window);
+      }
+      act(() => {
+        Preconditions.checkExists(releaseServices)(archive);
+      });
+      await waitFor(() => {
+        expect(getDetail).toHaveBeenCalledOnce();
+      });
+      if (cancelAt === "detail") {
+        fireEvent.keyDown(window, { key: "PageDown" });
+      }
+      act(() => {
+        Preconditions.checkExists(releaseDetail)(result);
+      });
+      await screen.findByRole("heading", { name: "Matches" });
+      if (cancelAt === "none") {
+        expect(scrollIntoView).toHaveBeenCalledOnce();
+        expect(scrollIntoView.mock.instances[0]).toBe(document.getElementById("match-two"));
+        expect(scrollIntoView).toHaveBeenCalledWith({ block: "start", behavior: "instant" });
+        fireEvent.click(screen.getByRole("button", { name: "Open series settings" }));
+        expect(scrollIntoView).toHaveBeenCalledOnce();
+      } else {
+        expect(scrollIntoView).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it("does not scroll to a non-match fragment", async () => {
+    window.history.replaceState({}, "", "/stats/discord/123/5#other");
+    mockInstallServices.mockResolvedValue(aFakeDiscordSeriesStatsAppServicesWith());
+    const unrelated = document.createElement("div");
+    unrelated.id = "other";
+    document.body.appendChild(unrelated);
+    try {
+      render(<DiscordSeriesStatsApp apiHost="https://api.example.test" guildId="123" queueNumber="5" />);
+      await screen.findByRole("heading", { name: "Matches" });
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    } finally {
+      unrelated.remove();
+    }
+  });
+
   it("shows a player on each team in the default fake series", async () => {
     mockInstallServices.mockResolvedValue(aFakeDiscordSeriesStatsAppServicesWith());
     render(
