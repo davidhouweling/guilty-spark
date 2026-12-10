@@ -17,19 +17,15 @@ export function usePendingMatchAnchor(inherited?: RefObject<string>): RefObject<
         cancel();
       }
     };
-    const cancelForHashChange = (): void => {
-      if (window.location.hash !== pending.current) {
-        cancel();
-      }
-    };
-    // A scroll event alone can be caused by browser layout or history restoration.
-    window.addEventListener("hashchange", cancelForHashChange);
+    window.addEventListener("hashchange", cancel);
+    window.addEventListener("scroll", cancel);
     window.addEventListener("wheel", cancel);
     window.addEventListener("touchmove", cancel);
     window.addEventListener("pointerdown", cancel);
     window.addEventListener("keydown", cancelForScrollKey);
     return (): void => {
-      window.removeEventListener("hashchange", cancelForHashChange);
+      window.removeEventListener("hashchange", cancel);
+      window.removeEventListener("scroll", cancel);
       window.removeEventListener("wheel", cancel);
       window.removeEventListener("touchmove", cancel);
       window.removeEventListener("pointerdown", cancel);
