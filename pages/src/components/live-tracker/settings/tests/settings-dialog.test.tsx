@@ -164,6 +164,82 @@ describe("SeriesSettingsDialog", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it("preserves unrelated live settings when changing colors, display and ticker options", () => {
+    const scrollDescriptor = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+    Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
+    try {
+      const onSettingsChange = vi.fn();
+      const props = {
+        isOpen: true,
+        viewMode: "wide" as const,
+        availablePlayers: [{ id: "123", name: "Player" }],
+        onClose: vi.fn(),
+        onSettingsChange,
+        onViewModeChange: vi.fn(),
+        onViewPreviewChange: vi.fn(),
+      };
+      const settings = DEFAULT_ALL_SETTINGS;
+      const { rerender } = render(<SeriesSettingsDialog {...props} settings={settings} />);
+
+      fireEvent.click(screen.getByRole("button", { name: "Select Eagle Team Color" }));
+      fireEvent.click(screen.getByRole("button", { name: "Jade" }));
+      expect(onSettingsChange).toHaveBeenLastCalledWith({
+        ...settings,
+        global: {
+          ...settings.global,
+          colors: {
+            ...settings.global.colors,
+            observerView: { ...settings.global.colors.observerView, eagleColor: "jade" },
+          },
+        },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Player View" }));
+      expect(onSettingsChange).toHaveBeenLastCalledWith({
+        ...settings,
+        global: { ...settings.global, colors: { ...settings.global.colors, mode: "player" } },
+      });
+
+      const playerSettings = {
+        ...settings,
+        global: { ...settings.global, colors: { ...settings.global.colors, mode: "player" as const } },
+      };
+      rerender(<SeriesSettingsDialog {...props} settings={playerSettings} />);
+      fireEvent.change(screen.getByLabelText("Select Your Player"), { target: { value: "123" } });
+      expect(onSettingsChange).toHaveBeenLastCalledWith({
+        ...playerSettings,
+        global: {
+          ...playerSettings.global,
+          colors: {
+            ...playerSettings.global.colors,
+            playerView: { ...playerSettings.global.colors.playerView, selectedPlayerId: "123" },
+          },
+        },
+      });
+      fireEvent.click(screen.getByRole("checkbox", { name: "Show Score" }));
+      expect(onSettingsChange).toHaveBeenLastCalledWith({
+        ...playerSettings,
+        global: {
+          ...playerSettings.global,
+          display: { ...playerSettings.global.display, showScore: false },
+        },
+      });
+      fireEvent.click(screen.getByRole("checkbox", { name: /Show Objective Statistics/ }));
+      expect(onSettingsChange).toHaveBeenLastCalledWith({
+        ...playerSettings,
+        global: {
+          ...playerSettings.global,
+          ticker: { ...playerSettings.global.ticker, showObjectiveStats: true },
+        },
+      });
+    } finally {
+      if (scrollDescriptor == null) {
+        Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+      } else {
+        Object.defineProperty(Element.prototype, "scrollIntoView", scrollDescriptor);
+      }
+    }
+  });
+
   it("selects view modes and only shows the live preview control in streamer mode", () => {
     const onViewModeChange = vi.fn();
     const onViewPreviewChange = vi.fn();

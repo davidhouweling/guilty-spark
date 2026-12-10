@@ -3,14 +3,7 @@ import { Dialog } from "../dialog/dialog";
 import { Heading } from "../heading/heading";
 import type { ViewMode } from "../view-mode/view-mode-selector";
 import { Checkbox } from "../checkbox/checkbox";
-import type {
-  AllStreamerSettings,
-  FontSizeSettings,
-  ColorMode,
-  DisplaySettings,
-  TickerSettings,
-  SeriesStreamerSettings,
-} from "../live-tracker/settings/types";
+import type { AllStreamerSettings } from "../live-tracker/settings/types";
 import { FontSizeSliders } from "../live-tracker/settings/font-size-sliders";
 import { ColorSettingsSection } from "../live-tracker/settings/color-settings-section";
 import { DisplaySettingsSection } from "../live-tracker/settings/display-settings-section";
@@ -19,6 +12,7 @@ import { SeriesTitleSection } from "../live-tracker/settings/series-title-sectio
 import { CopyUrlButton } from "../live-tracker/settings/copy-url-button";
 import { SeriesTeamSection } from "../live-tracker/settings/series-team-section";
 import { ViewModeButtons } from "../live-tracker/settings/view-mode-buttons";
+import { createLiveSettingsChanges } from "./live-settings-changes";
 import styles from "./series-settings-dialog.module.css";
 
 interface SeriesSettingsDialogProps {
@@ -52,99 +46,7 @@ export function SeriesSettingsDialog({
   onViewPreviewChange,
   returnFocusRef,
 }: SeriesSettingsDialogProps): React.ReactElement | null {
-  const handleFontSizeChange = (section: keyof FontSizeSettings, value: number): void => {
-    onSettingsChange({
-      ...settings,
-      global: {
-        ...settings.global,
-        fontSizes: {
-          ...settings.global.fontSizes,
-          [section]: value,
-        },
-      },
-    });
-  };
-
-  const handleColorModeChange = (mode: ColorMode): void => {
-    onSettingsChange({
-      ...settings,
-      global: {
-        ...settings.global,
-        colors: {
-          ...settings.global.colors,
-          mode,
-        },
-      },
-    });
-  };
-
-  const handlePlayerViewChange = (updates: Partial<typeof settings.global.colors.playerView>): void => {
-    onSettingsChange({
-      ...settings,
-      global: {
-        ...settings.global,
-        colors: {
-          ...settings.global.colors,
-          playerView: {
-            ...settings.global.colors.playerView,
-            ...updates,
-          },
-        },
-      },
-    });
-  };
-
-  const handleObserverViewChange = (updates: Partial<typeof settings.global.colors.observerView>): void => {
-    onSettingsChange({
-      ...settings,
-      global: {
-        ...settings.global,
-        colors: {
-          ...settings.global.colors,
-          observerView: {
-            ...settings.global.colors.observerView,
-            ...updates,
-          },
-        },
-      },
-    });
-  };
-
-  const handleDisplayChange = (updates: Partial<DisplaySettings>): void => {
-    onSettingsChange({
-      ...settings,
-      global: {
-        ...settings.global,
-        display: {
-          ...settings.global.display,
-          ...updates,
-        },
-      },
-    });
-  };
-
-  const handleTickerChange = (updates: Partial<TickerSettings>): void => {
-    onSettingsChange({
-      ...settings,
-      global: {
-        ...settings.global,
-        ticker: {
-          ...settings.global.ticker,
-          ...updates,
-        },
-      },
-    });
-  };
-
-  const handleSeriesChange = (updates: Partial<SeriesStreamerSettings>): void => {
-    onSettingsChange({
-      ...settings,
-      series: {
-        ...settings.series,
-        ...updates,
-      },
-    });
-  };
+  const changes = createLiveSettingsChanges(settings, onSettingsChange);
 
   return (
     <Dialog open={isOpen} title="Overlay Settings" onClose={onClose} returnFocusRef={returnFocusRef}>
@@ -170,9 +72,9 @@ export function SeriesSettingsDialog({
               playerView={settings.global.colors.playerView}
               observerView={settings.global.colors.observerView}
               availablePlayers={availablePlayers}
-              onModeChange={handleColorModeChange}
-              onPlayerViewChange={handlePlayerViewChange}
-              onObserverViewChange={handleObserverViewChange}
+              onModeChange={changes.colorMode}
+              onPlayerViewChange={changes.playerView}
+              onObserverViewChange={changes.observerView}
             />
 
             <hr className={styles.divider} />
@@ -182,7 +84,7 @@ export function SeriesSettingsDialog({
               Display Options
             </Heading>
             <p className={styles.subsectionDescription}>Control what information is shown</p>
-            <DisplaySettingsSection settings={settings.global.display} onChange={handleDisplayChange} />
+            <DisplaySettingsSection settings={settings.global.display} onChange={changes.display} />
 
             <hr className={styles.divider} />
 
@@ -191,7 +93,7 @@ export function SeriesSettingsDialog({
               Information Ticker
             </Heading>
             <p className={styles.subsectionDescription}>Customize stats and medals shown in ticker</p>
-            <TickerSettingsSection settings={settings.global.ticker} onChange={handleTickerChange} />
+            <TickerSettingsSection settings={settings.global.ticker} onChange={changes.ticker} />
 
             <hr className={styles.divider} />
 
@@ -203,7 +105,7 @@ export function SeriesSettingsDialog({
             <FontSizeSliders
               settings={settings.global.fontSizes}
               order={["queueInfo", "score", "teams", "tabs", "ticker"]}
-              onChange={handleFontSizeChange}
+              onChange={changes.fontSize}
             />
           </div>
 
@@ -217,7 +119,7 @@ export function SeriesSettingsDialog({
             </Heading>
             <SeriesTitleSection
               settings={settings.series}
-              onChange={handleSeriesChange}
+              onChange={changes.series}
               defaultTitle={defaultTitle}
               defaultSubtitle={defaultSubtitle}
             />
@@ -227,7 +129,7 @@ export function SeriesSettingsDialog({
             <Heading tagName="h4" styleAs="h6" spacing={2} className={styles.subsectionHeader}>
               Team Names
             </Heading>
-            <SeriesTeamSection settings={settings.series} onChange={handleSeriesChange} />
+            <SeriesTeamSection settings={settings.series} onChange={changes.series} />
           </div>
         </div>
 
