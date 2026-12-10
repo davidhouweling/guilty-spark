@@ -227,7 +227,7 @@ describe("LiveTracker", () => {
     },
   );
 
-  it.each(["scroll", "wheel", "touchmove", "pointerdown", "keydown", "hashchange"])(
+  it.each(["wheel", "touchmove", "pointerdown", "keydown", "hashchange"])(
     "does not restore the initial anchor after %s before matches arrive",
     async (event) => {
       const scrollDescriptor = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");

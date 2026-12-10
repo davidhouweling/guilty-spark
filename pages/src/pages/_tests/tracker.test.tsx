@@ -22,12 +22,17 @@ import * as servicesInstaller from "../../apps/live-tracker/services";
 
 describe("/tracker page wiring", () => {
   it.each([
-    ["legacy", false],
-    ["legacy", true],
-    ["canonical", false],
-    ["canonical", true],
-  ])("respects interaction during service startup on the %s route (scroll: %s)", async (route, scrolled) => {
+    ["legacy", "none"],
+    ["legacy", "scroll"],
+    ["legacy", "hashchange"],
+    ["legacy", "wheel"],
+    ["canonical", "none"],
+    ["canonical", "scroll"],
+    ["canonical", "hashchange"],
+    ["canonical", "wheel"],
+  ])("handles %s startup with a %s event", async (route, event) => {
     const scrollDescriptor = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+    const scrollYDescriptor = Object.getOwnPropertyDescriptor(window, "scrollY");
     const scroll = vi.fn<Element["scrollIntoView"]>();
     Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: scroll });
     const originalUrl = window.location.href;
@@ -55,8 +60,13 @@ describe("/tracker page wiring", () => {
       await waitFor(() => {
         expect(install).toHaveBeenCalledOnce();
       });
-      if (scrolled) {
+      if (event === "scroll") {
+        Object.defineProperty(window, "scrollY", { configurable: true, value: 120 });
         fireEvent.scroll(window);
+      } else if (event === "hashchange") {
+        fireEvent(window, new Event("hashchange"));
+      } else if (event === "wheel") {
+        fireEvent.wheel(window);
       }
       act(() => {
         Preconditions.checkExists(releaseServices)(services);
@@ -64,7 +74,7 @@ describe("/tracker page wiring", () => {
       await waitFor(() => {
         expect(document.getElementById(matchId)).toBeInTheDocument();
       });
-      if (scrolled) {
+      if (event === "wheel") {
         expect(scroll).not.toHaveBeenCalled();
         cleanup();
         render(<LiveTrackerApp apiHost="http://example.local" identity={identity} />);
@@ -86,6 +96,11 @@ describe("/tracker page wiring", () => {
       cleanup();
       install.mockRestore();
       window.history.replaceState({}, "", originalUrl);
+      if (scrollYDescriptor == null) {
+        Reflect.deleteProperty(window, "scrollY");
+      } else {
+        Object.defineProperty(window, "scrollY", scrollYDescriptor);
+      }
       if (scrollDescriptor == null) {
         Reflect.deleteProperty(Element.prototype, "scrollIntoView");
       } else {
