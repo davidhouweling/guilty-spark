@@ -14,6 +14,7 @@ interface DialogProps {
   readonly panelClassName?: string;
   readonly bodyClassName?: string;
   readonly closeDisabled?: boolean | undefined;
+  readonly returnFocusRef?: React.RefObject<HTMLElement | null> | undefined;
 }
 
 export function Dialog({
@@ -25,6 +26,7 @@ export function Dialog({
   panelClassName,
   bodyClassName,
   closeDisabled = false,
+  returnFocusRef,
 }: DialogProps): React.ReactElement | null {
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
@@ -89,6 +91,12 @@ export function Dialog({
 
     return (): void => {
       document.removeEventListener("keydown", handleKeyDown);
+      const explicitFocusTarget = returnFocusRef?.current;
+      if (explicitFocusTarget?.isConnected === true) {
+        explicitFocusTarget.focus();
+        return;
+      }
+
       const previousFocusTarget = previouslyFocused.current;
       if (previousFocusTarget?.isConnected === true && previousFocusTarget !== document.body) {
         previousFocusTarget.focus();
@@ -98,7 +106,7 @@ export function Dialog({
       const currentTrigger = document.querySelector<HTMLElement>('button[aria-haspopup="dialog"]');
       currentTrigger?.focus();
     };
-  }, [open]);
+  }, [open, returnFocusRef]);
 
   if (!open) {
     return null;

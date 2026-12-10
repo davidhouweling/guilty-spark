@@ -314,8 +314,10 @@ describe("DiscordSeriesDetailStats", () => {
   });
 
   it("edits supported archive overlay settings and hides unavailable team identity controls", () => {
+    expect.assertions(15);
     const DiscordSeriesStats = createDiscordSeriesDetailStats();
     const onGlobalSettingsChange = vi.fn();
+    const fontSizes = { queueInfo: 60, score: 70, teams: 80, ticker: 90, tabs: 100 };
     const data = aFakeSeriesDetailResponseWith({
       aggregation: { status: "unavailable", reason: "incomplete-matches" },
     });
@@ -325,7 +327,7 @@ describe("DiscordSeriesDetailStats", () => {
         data={data}
         analyticsByMatchId={new Map()}
         viewMode="wide"
-        streamerSettings={DEFAULT_ALL_SETTINGS}
+        streamerSettings={{ ...DEFAULT_ALL_SETTINGS, global: { ...DEFAULT_ALL_SETTINGS.global, fontSizes } }}
         seriesSettings={DEFAULT_SERIES_SETTINGS}
         observerColors={DEFAULT_COLOR_SETTINGS.observerView}
         onGlobalSettingsChange={onGlobalSettingsChange}
@@ -338,6 +340,22 @@ describe("DiscordSeriesDetailStats", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Open series settings" }));
+    const sections = [
+      ["Queue Info", "queueInfo", 60],
+      ["Score", "score", 70],
+      ["Teams", "teams", 80],
+      ["Info Ticker", "ticker", 90],
+      ["Tabs", "tabs", 100],
+    ] as const;
+    expect(screen.getAllByRole("slider").map((slider) => slider.getAttribute("aria-label"))).toEqual(
+      sections.map(([label]) => `${label} font size`),
+    );
+    for (const [label, key, value] of sections) {
+      const slider = screen.getByRole("slider", { name: `${label} font size` });
+      expect(slider).toHaveValue(value.toString());
+      fireEvent.change(slider, { target: { value: "120" } });
+      expect(onGlobalSettingsChange).toHaveBeenLastCalledWith({ fontSizes: { [key]: 120 } });
+    }
     expect(screen.queryByRole("checkbox", { name: "Show Team Details" })).not.toBeInTheDocument();
     expect(screen.queryByRole("checkbox", { name: "Show Discord Names" })).not.toBeInTheDocument();
     expect(screen.queryByText(/pre-series/i)).not.toBeInTheDocument();

@@ -7,11 +7,10 @@ import { SeriesTeamNameInputs } from "../../live-tracker/settings/series-team-na
 import { ObserverColorSettings } from "../../live-tracker/settings/observer-color-settings";
 import { DisplaySettingsSection } from "../../live-tracker/settings/display-settings-section";
 import { TickerSettingsSection } from "../../live-tracker/settings/ticker-settings-section";
-import { FontSizeSlider } from "../../live-tracker/settings/font-size-slider";
-import { ViewModeButton } from "../../live-tracker/settings/view-mode-button";
+import { FontSizeSliders } from "../../live-tracker/settings/font-size-sliders";
+import { ViewModeButtons } from "../../live-tracker/settings/view-mode-buttons";
 import type {
   AllStreamerSettings,
-  FontSizeSettings,
   ObserverViewColorSettings,
   SeriesStreamerSettings,
 } from "../../live-tracker/settings/types";
@@ -20,14 +19,6 @@ import type { ArchiveOverlayUrlViewModel, ArchiveGlobalSettingsUpdates } from ".
 import { ArchiveOverlayUrlButton } from "../archive-overlay-url-button";
 import styles from "../../live-tracker/settings/settings-dialog.module.css";
 import teamStyles from "../../live-tracker/settings/series-team-section.module.css";
-
-const fontSizeSections: readonly { key: keyof FontSizeSettings; label: string }[] = [
-  { key: "queueInfo", label: "Queue Info" },
-  { key: "score", label: "Score" },
-  { key: "teams", label: "Teams" },
-  { key: "ticker", label: "Info Ticker" },
-  { key: "tabs", label: "Tabs" },
-];
 
 interface ArchiveSettingsDialogProps {
   readonly viewMode: ViewMode;
@@ -93,18 +84,13 @@ export function ArchiveSettingsDialog({
           <Heading tagName="h3" styleAs="h6" spacing={3}>
             Font Sizes
           </Heading>
-          <div className={styles.fontSizeContainer}>
-            {fontSizeSections.map(({ key, label }) => (
-              <FontSizeSlider
-                key={key}
-                label={label}
-                value={streamerSettings.global.fontSizes[key]}
-                onChange={(value): void => {
-                  onGlobalSettingsChange({ fontSizes: { [key]: value } });
-                }}
-              />
-            ))}
-          </div>
+          <FontSizeSliders
+            settings={streamerSettings.global.fontSizes}
+            order={["queueInfo", "score", "teams", "ticker", "tabs"]}
+            onChange={(section, value): void => {
+              onGlobalSettingsChange({ fontSizes: { [section]: value } });
+            }}
+          />
           <Heading tagName="h3" styleAs="h6" spacing={3}>
             Series title
           </Heading>
@@ -136,30 +122,7 @@ export function ArchiveSettingsDialog({
             View Mode
           </Heading>
           <div className={styles.viewModeButtonsContainer}>
-            <ViewModeButton
-              label="Narrow View"
-              description="Narrower container width"
-              isSelected={viewMode === "standard"}
-              onClick={(): void => {
-                onViewModeSelect("standard");
-              }}
-            />
-            <ViewModeButton
-              label="Wide View"
-              description="Full width container (default)"
-              isSelected={viewMode === "wide"}
-              onClick={(): void => {
-                onViewModeSelect("wide");
-              }}
-            />
-            <ViewModeButton
-              label="Streamer Overlay"
-              description="OBS transparent mode"
-              isSelected={viewMode === "streamer"}
-              onClick={(): void => {
-                onViewModeSelect("streamer");
-              }}
-            />
+            <ViewModeButtons viewMode={viewMode} onViewModeSelect={onViewModeSelect} />
             <Checkbox
               label="Preview overlay background"
               description="Show an in-game observer background in streamer view."

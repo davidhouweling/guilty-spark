@@ -1,5 +1,5 @@
 import type React from "react";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import ReactTimeAgo from "react-time-ago";
 import classNames from "classnames";
 import { Heading } from "../heading/heading";
@@ -141,6 +141,7 @@ export function LiveTrackerView({
   const livePreSeriesState = useLivePreSeriesState();
   const { onRetryLivePreSeries } = useLivePreSeriesActions();
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const settingsTriggerRef = useRef<HTMLButtonElement>(null);
   const detailState = useSeriesDetailState();
 
   // State for view mode
@@ -232,6 +233,7 @@ export function LiveTrackerView({
   const settingsTrigger = (
     <SettingsTrigger
       compact={viewMode === "streamer"}
+      triggerRef={settingsTriggerRef}
       onClick={(): void => {
         setIsSettingsOpen(true);
       }}
@@ -241,6 +243,7 @@ export function LiveTrackerView({
   const settingsDialog = (
     <SettingsDialog
       isOpen={isSettingsOpen}
+      returnFocusRef={settingsTriggerRef}
       settings={settings}
       viewMode={viewMode}
       availablePlayers={availablePlayers}

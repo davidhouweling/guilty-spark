@@ -1,17 +1,20 @@
-import type { ReactElement } from "react";
-import styles from "../../close-button/close-button.module.css";
+import type { ReactElement, Ref } from "react";
+import styles from "../close-button/close-button.module.css";
 
-interface ArchiveSettingsTriggerProps {
+interface SettingsCogProps {
   readonly onClick: () => void;
+  readonly ariaLabel: string;
+  readonly triggerRef?: Ref<HTMLButtonElement> | undefined;
 }
 
-export function ArchiveSettingsTrigger({ onClick }: ArchiveSettingsTriggerProps): ReactElement {
+export function SettingsCog({ onClick, ariaLabel, triggerRef }: SettingsCogProps): ReactElement {
   return (
     <button
+      ref={triggerRef}
       type="button"
       className={styles.closeButton}
       onClick={onClick}
-      aria-label="Open series settings"
+      aria-label={ariaLabel}
       aria-haspopup="dialog"
     >
       <svg className={styles.closeIcon} viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">

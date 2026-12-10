@@ -11,7 +11,7 @@ import type {
   TickerSettings,
   SeriesStreamerSettings,
 } from "./types";
-import { FontSizeSlider } from "./font-size-slider";
+import { FontSizeSliders } from "./font-size-sliders";
 import { ColorSettingsSection } from "./color-settings-section";
 import { DisplaySettingsSection } from "./display-settings-section";
 import { TickerSettingsSection } from "./ticker-settings-section";
@@ -19,7 +19,7 @@ import { SeriesTitleSection } from "./series-title-section";
 import { CopyUrlButton } from "./copy-url-button";
 import styles from "./settings-dialog.module.css";
 import { SeriesTeamSection } from "./series-team-section";
-import { ViewModeButton } from "./view-mode-button";
+import { ViewModeButtons } from "./view-mode-buttons";
 
 interface SettingsDialogProps {
   readonly isOpen: boolean;
@@ -34,6 +34,7 @@ interface SettingsDialogProps {
   readonly availablePlayers?: readonly { id: string; name: string }[];
   readonly server?: string;
   readonly queue?: number;
+  readonly returnFocusRef?: React.RefObject<HTMLButtonElement | null> | undefined;
 }
 
 export function SettingsDialog({
@@ -49,6 +50,7 @@ export function SettingsDialog({
   onClose,
   onViewModeChange,
   onViewPreviewChange,
+  returnFocusRef,
 }: SettingsDialogProps): React.ReactElement | null {
   const handleFontSizeChange = (section: keyof FontSizeSettings, value: number): void => {
     onSettingsChange({
@@ -145,7 +147,7 @@ export function SettingsDialog({
   };
 
   return (
-    <Dialog open={isOpen} title="Overlay Settings" onClose={onClose}>
+    <Dialog open={isOpen} title="Overlay Settings" onClose={onClose} returnFocusRef={returnFocusRef}>
       <div className={styles.twoColumn}>
         {/* Left Column - Configuration Options */}
         <div className={styles.leftColumn}>
@@ -198,43 +200,11 @@ export function SettingsDialog({
               Font Sizes
             </Heading>
             <p className={styles.subsectionDescription}>Adjust text size for each section (100% = default)</p>
-            <div className={styles.fontSizeContainer}>
-              <FontSizeSlider
-                label="Queue Info"
-                value={settings.global.fontSizes.queueInfo}
-                onChange={(value): void => {
-                  handleFontSizeChange("queueInfo", value);
-                }}
-              />
-              <FontSizeSlider
-                label="Score"
-                value={settings.global.fontSizes.score}
-                onChange={(value): void => {
-                  handleFontSizeChange("score", value);
-                }}
-              />
-              <FontSizeSlider
-                label="Teams"
-                value={settings.global.fontSizes.teams}
-                onChange={(value): void => {
-                  handleFontSizeChange("teams", value);
-                }}
-              />
-              <FontSizeSlider
-                label="Tabs"
-                value={settings.global.fontSizes.tabs}
-                onChange={(value): void => {
-                  handleFontSizeChange("tabs", value);
-                }}
-              />
-              <FontSizeSlider
-                label="Info Ticker"
-                value={settings.global.fontSizes.ticker}
-                onChange={(value): void => {
-                  handleFontSizeChange("ticker", value);
-                }}
-              />
-            </div>
+            <FontSizeSliders
+              settings={settings.global.fontSizes}
+              order={["queueInfo", "score", "teams", "tabs", "ticker"]}
+              onChange={handleFontSizeChange}
+            />
           </div>
 
           {/* Series-Specific Settings */}
@@ -270,30 +240,7 @@ export function SettingsDialog({
             <p className={styles.sectionDescription}>Select how to display the tracker</p>
 
             <div className={styles.viewModeButtonsContainer}>
-              <ViewModeButton
-                label="Narrow View"
-                description="Narrower container width"
-                isSelected={viewMode === "standard"}
-                onClick={(): void => {
-                  onViewModeChange("standard");
-                }}
-              />
-              <ViewModeButton
-                label="Wide View"
-                description="Full width container (default)"
-                isSelected={viewMode === "wide"}
-                onClick={(): void => {
-                  onViewModeChange("wide");
-                }}
-              />
-              <ViewModeButton
-                label="Streamer Overlay"
-                description="OBS transparent mode"
-                isSelected={viewMode === "streamer"}
-                onClick={(): void => {
-                  onViewModeChange("streamer");
-                }}
-              />
+              <ViewModeButtons viewMode={viewMode} onViewModeSelect={onViewModeChange} />
               {viewMode === "streamer" && (
                 <Checkbox
                   label="Preview Mode (press F11 to toggle full screen)"
