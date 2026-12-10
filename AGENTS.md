@@ -105,7 +105,7 @@ always supply specific files or folders; never lint the whole repository.
    captures. If screenshots are unavailable, explain why and describe any
    available evidence and its limitations; if the UI is unchanged, say so
    instead. Optionally add a diagram for broader context, using colors and text
-   labels with an accessible legend for changed, added, and removed elements
-   (and unchanged context where shown). Summarize the result, link the PR, and
-   suggest starting the Copilot loop.
+   labels with an accessible legend: green for added, orange for changed, red
+   for removed, and neutral for unchanged context. Summarize the result, link
+   the PR, and suggest starting the Copilot loop.
 7. Update any active plan with progress and prompt for the next action.
