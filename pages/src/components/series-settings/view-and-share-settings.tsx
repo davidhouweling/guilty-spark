@@ -39,6 +39,7 @@ export function ViewAndShareSettings({
             <Checkbox
               label={isArchive ? "Preview overlay background" : "Preview Mode (press F11 to toggle full screen)"}
               {...(isArchive && { description: "Show an in-game observer background in streamer view." })}
+              className={styles.previewCheckbox}
               checked={viewPreview}
               onChange={onViewPreviewChange}
             />

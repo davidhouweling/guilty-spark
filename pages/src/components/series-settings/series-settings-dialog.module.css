@@ -34,6 +34,18 @@
     min-height: 0;
     overflow-y: auto;
   }
+
+  .previewCheckbox {
+    position: relative;
+  }
+
+  /* Match the hidden focus target to the visible label so scrolling reveals it. */
+  .previewCheckbox input {
+    height: 100%;
+    inset: 0;
+    pointer-events: none;
+    width: 100%;
+  }
 }
 
 .section {
