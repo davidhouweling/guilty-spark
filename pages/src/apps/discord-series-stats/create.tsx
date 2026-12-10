@@ -12,6 +12,7 @@ import type { MatchAnalyticsService } from "../../services/stats/match-analytics
 import type { ViewMode } from "../../components/view-mode/view-mode-selector";
 import { useStreamerSettings } from "../../components/live-tracker/settings/use-streamer-settings";
 import { usePendingMatchAnchor } from "../../components/live-tracker/use-pending-match-anchor";
+import type { PendingMatchAnchor } from "../../components/live-tracker/types";
 import type { ObserverViewColorSettings, SeriesStreamerSettings } from "../../components/live-tracker/settings/types";
 import type { ArchiveGlobalSettingsUpdates } from "../../components/discord-series-stats/types";
 import { DiscordSeriesStatsPresenter } from "./discord-series-stats-presenter";
@@ -22,7 +23,7 @@ interface DiscordSeriesStatsAppProps {
   readonly apiHost: string;
   readonly guildId: string;
   readonly queueNumber: string;
-  readonly pendingMatchAnchor?: RefObject<string> | undefined;
+  readonly pendingMatchAnchor?: RefObject<PendingMatchAnchor> | undefined;
 }
 
 interface DiscordSeriesStatsDataProps {
@@ -30,7 +31,32 @@ interface DiscordSeriesStatsDataProps {
   readonly matchAnalyticsService: MatchAnalyticsService;
   readonly guildId: string;
   readonly queueNumber: string;
-  readonly pendingMatchAnchor: RefObject<string>;
+  readonly pendingMatchAnchor: RefObject<PendingMatchAnchor>;
+}
+
+function useArchiveFontsReady(enabled: boolean): boolean {
+  const [ready, setReady] = useState(() => typeof document === "undefined" || !("fonts" in document));
+  useEffect(() => {
+    let cancelled = false;
+    async function waitForFonts(): Promise<void> {
+      try {
+        await document.fonts.ready;
+      } catch (error) {
+        console.error("Failed to wait for archive fonts", error);
+      } finally {
+        if (!cancelled) {
+          setReady(true);
+        }
+      }
+    }
+    if (enabled && !ready) {
+      void waitForFonts();
+    }
+    return (): void => {
+      cancelled = true;
+    };
+  }, [enabled, ready]);
+  return ready;
 }
 
 function DiscordSeriesStatsData({
@@ -90,9 +116,11 @@ function DiscordSeriesStatsData({
   );
 
   const model = useMemo(() => DiscordSeriesStatsPresenter.present(snapshot), [snapshot]);
+  const fontsReady = useArchiveFontsReady(model.state === "resolved");
+  const { timedOut } = pendingMatchAnchor.current;
   useLayoutEffect(() => {
-    const hash = pendingMatchAnchor.current;
-    if (model.state !== "resolved" || hash === "" || window.location.hash !== hash) {
+    const { hash } = pendingMatchAnchor.current;
+    if (model.state !== "resolved" || hash === "" || window.location.hash !== hash || (!fontsReady && !timedOut)) {
       return;
     }
     const match = model.data.matches.results.find(
@@ -100,10 +128,10 @@ function DiscordSeriesStatsData({
     );
     const anchor = match == null ? null : document.getElementById(match.matchId);
     if (anchor != null) {
-      pendingMatchAnchor.current = "";
+      pendingMatchAnchor.current.hash = "";
       anchor.scrollIntoView({ block: "start", behavior: "instant" });
     }
-  }, [model, pendingMatchAnchor]);
+  }, [fontsReady, model, pendingMatchAnchor, timedOut]);
   const streamerSettings = useMemo(
     () => ({
       ...snapshot.urlSettings,

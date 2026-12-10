@@ -55,6 +55,66 @@ async function installRealTracker(): Promise<void> {
 }
 
 describe("canonical live-to-archive race", () => {
+  it("uses the original startup deadline after falling back to archive", async () => {
+    const scrollDescriptor = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+    const fontDescriptor = Object.getOwnPropertyDescriptor(document, "fonts");
+    const scroll = vi.fn<Element["scrollIntoView"]>();
+    Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: scroll });
+    Object.defineProperty(document, "fonts", { configurable: true, value: { ready: new Promise(vi.fn()) } });
+    const originalUrl = window.location.href;
+    const timers = vi.spyOn(window, "setTimeout");
+    try {
+      window.history.replaceState({}, "", "/stats/discord/123/5?viewMode=wide#match-two");
+      await installRealTracker();
+      let releasePreflight: ((value: Response) => void) | undefined;
+      vi.spyOn(globalThis, "fetch").mockImplementation(
+        async () =>
+          new Promise((resolve) => {
+            releasePreflight = resolve;
+          }),
+      );
+      vi.spyOn(archiveServices, "installServices").mockResolvedValue(
+        aFakeDiscordSeriesStatsAppServicesWith({
+          status: 200,
+          data: aFakeSeriesDetailWithTeamSwap(),
+          retryAfterSeconds: null,
+        }),
+      );
+      render(<LiveTrackerApp apiHost={apiHost} identity={identity} />);
+      await waitFor(() => {
+        expect(releasePreflight).toBeDefined();
+      });
+      const callback = timers.mock.calls.find(([, delay]) => delay === 10_000)?.[0];
+      if (typeof callback !== "function") {
+        throw new Error("Missing match anchor deadline");
+      }
+      act(() => {
+        callback();
+      });
+      expect(scroll).not.toHaveBeenCalled();
+      act(() => {
+        Preconditions.checkExists(releasePreflight)(new Response(null, { status: 404 }));
+      });
+      await screen.findByRole("heading", { name: "Matches" });
+      expect(scroll).toHaveBeenCalledOnce();
+      expect(scroll.mock.instances[0]).toBe(document.getElementById("match-two"));
+    } finally {
+      cleanup();
+      timers.mockRestore();
+      window.history.replaceState({}, "", originalUrl);
+      if (fontDescriptor == null) {
+        Reflect.deleteProperty(document, "fonts");
+      } else {
+        Object.defineProperty(document, "fonts", fontDescriptor);
+      }
+      if (scrollDescriptor == null) {
+        Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+      } else {
+        Object.defineProperty(Element.prototype, "scrollIntoView", scrollDescriptor);
+      }
+    }
+  });
+
   it.each([false, true])("preserves initial fragment cancellation across fallback (cancel: %s)", async (cancel) => {
     const scrollDescriptor = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
     const scroll = vi.fn<Element["scrollIntoView"]>();

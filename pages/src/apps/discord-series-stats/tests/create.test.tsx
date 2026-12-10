@@ -58,6 +58,103 @@ afterEach(() => {
 });
 
 describe("DiscordSeriesStatsApp", () => {
+  it("waits for fonts used by archive details rather than only the loading screen", async () => {
+    const originalFonts = Object.getOwnPropertyDescriptor(document, "fonts");
+    let releaseFonts: (() => void) | undefined;
+    const detailFonts = new Promise<void>((resolve) => {
+      releaseFonts = resolve;
+    });
+    const fonts = { ready: Promise.resolve() };
+    Object.defineProperty(document, "fonts", { configurable: true, value: fonts });
+    try {
+      window.history.replaceState({}, "", "/stats/discord/123/5?viewMode=wide#match-two");
+      const archive = aFakeDiscordSeriesStatsAppServicesWith({
+        ...aFakeResolvedDiscordSeriesStatsDetailResultWith(),
+        data: aFakeSeriesDetailWithTeamSwap(),
+      });
+      const result = await archive.discordSeriesStatsService.getDetail("123", "5");
+      let releaseDetail: ((value: typeof result) => void) | undefined;
+      vi.spyOn(archive.discordSeriesStatsService, "getDetail").mockImplementation(
+        async () =>
+          new Promise((resolve) => {
+            releaseDetail = resolve;
+          }),
+      );
+      mockInstallServices.mockResolvedValue(archive);
+      render(<DiscordSeriesStatsApp apiHost="https://api.example.test" guildId="123" queueNumber="5" />);
+      await waitFor(() => {
+        expect(releaseDetail).toBeDefined();
+      });
+      fonts.ready = detailFonts;
+      act(() => {
+        Preconditions.checkExists(releaseDetail)(result);
+      });
+      await screen.findByRole("heading", { name: "Matches" });
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      await act(async () => {
+        Preconditions.checkExists(releaseFonts)();
+        await detailFonts;
+      });
+      expect(scrollIntoView).toHaveBeenCalledOnce();
+    } finally {
+      if (originalFonts == null) {
+        Reflect.deleteProperty(document, "fonts");
+      } else {
+        Object.defineProperty(document, "fonts", originalFonts);
+      }
+    }
+  });
+
+  it.each(["fonts", "deadline", "interaction"])("waits for archive font layout until %s", async (outcome) => {
+    const originalFonts = Object.getOwnPropertyDescriptor(document, "fonts");
+    let releaseFonts: (() => void) | undefined;
+    const ready = new Promise<void>((resolve) => {
+      releaseFonts = resolve;
+    });
+    Object.defineProperty(document, "fonts", { configurable: true, value: { ready } });
+    const timers = vi.spyOn(window, "setTimeout");
+    try {
+      window.history.replaceState({}, "", "/stats/discord/123/5?viewMode=wide#match-two");
+      mockInstallServices.mockResolvedValue(
+        aFakeDiscordSeriesStatsAppServicesWith({
+          ...aFakeResolvedDiscordSeriesStatsDetailResultWith(),
+          data: aFakeSeriesDetailWithTeamSwap(),
+        }),
+      );
+      render(<DiscordSeriesStatsApp apiHost="https://api.example.test" guildId="123" queueNumber="5" />);
+      await screen.findByRole("heading", { name: "Matches" });
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      if (outcome === "interaction") {
+        fireEvent.scroll(window);
+      }
+      if (outcome === "deadline") {
+        const callback = timers.mock.calls.find(([, delay]) => delay === 10_000)?.[0];
+        if (typeof callback !== "function") {
+          throw new Error("Missing match anchor deadline");
+        }
+        act(() => {
+          callback();
+        });
+        expect(scrollIntoView).toHaveBeenCalledOnce();
+      }
+      await act(async () => {
+        Preconditions.checkExists(releaseFonts)();
+        await ready;
+      });
+      expect(scrollIntoView).toHaveBeenCalledTimes(outcome === "interaction" ? 0 : 1);
+      if (outcome !== "interaction") {
+        expect(scrollIntoView.mock.instances[0]).toBe(document.getElementById("match-two"));
+      }
+    } finally {
+      timers.mockRestore();
+      if (originalFonts == null) {
+        Reflect.deleteProperty(document, "fonts");
+      } else {
+        Object.defineProperty(document, "fonts", originalFonts);
+      }
+    }
+  });
+
   it.each(["none", "services", "detail"])(
     "restores a match fragment unless interaction occurs during %s startup",
     async (cancelAt) => {
