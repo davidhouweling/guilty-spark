@@ -5,7 +5,7 @@ import { Container } from "../container/container";
 import { SeriesStatsView as SharedSeriesStatsView } from "../series-stats/series-stats";
 import type { SeriesStatsViewModel as DiscordSeriesStatsViewModel } from "../series-stats/types";
 import type { ViewMode } from "../view-mode/view-mode-selector";
-import { ArchiveSettingsTrigger } from "./settings/archive-settings-trigger";
+import { SettingsCog } from "../settings-cog/settings-cog";
 import styles from "./discord-series-stats.module.css";
 
 interface DiscordSeriesStatsViewProps extends DiscordSeriesStatsViewModel {
@@ -42,7 +42,7 @@ export function DiscordSeriesStatsView({
             </Heading>
             <div className={styles.headerSubtitle}>{subtitle}</div>
           </div>
-          <ArchiveSettingsTrigger onClick={onOpenSettings} />
+          <SettingsCog ariaLabel="Open series settings" onClick={onOpenSettings} />
         </div>
       </Container>
       <div className={styles.content}>

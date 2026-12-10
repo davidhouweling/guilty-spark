@@ -224,6 +224,62 @@ describe("Dialog", () => {
     expect(opener).toHaveFocus();
   });
 
+  it("falls back to the previously focused element when the explicit target is disconnected", () => {
+    const returnFocusRef = { current: document.createElement("button") };
+    const { rerender } = render(
+      <>
+        <button type="button">Opener</button>
+        <Dialog open={false} title="Settings" onClose={() => undefined} returnFocusRef={returnFocusRef}>
+          <p>Settings content</p>
+        </Dialog>
+      </>,
+    );
+    const opener = screen.getByRole("button", { name: "Opener" });
+    opener.focus();
+    rerender(
+      <>
+        <button type="button">Opener</button>
+        <Dialog open title="Settings" onClose={() => undefined} returnFocusRef={returnFocusRef}>
+          <p>Settings content</p>
+        </Dialog>
+      </>,
+    );
+    rerender(
+      <>
+        <button type="button">Opener</button>
+        <Dialog open={false} title="Settings" onClose={() => undefined} returnFocusRef={returnFocusRef}>
+          <p>Settings content</p>
+        </Dialog>
+      </>,
+    );
+    expect(opener).toHaveFocus();
+  });
+
+  it("falls back to a dialog trigger when neither focus target is usable", () => {
+    const returnFocusRef = { current: document.createElement("button") };
+    const { rerender } = render(
+      <>
+        <button type="button" aria-haspopup="dialog">
+          Settings
+        </button>
+        <Dialog open title="Settings" onClose={() => undefined} returnFocusRef={returnFocusRef}>
+          <p>Settings content</p>
+        </Dialog>
+      </>,
+    );
+    rerender(
+      <>
+        <button type="button" aria-haspopup="dialog">
+          Settings
+        </button>
+        <Dialog open={false} title="Settings" onClose={() => undefined} returnFocusRef={returnFocusRef}>
+          <p>Settings content</p>
+        </Dialog>
+      </>,
+    );
+    expect(screen.getByRole("button", { name: "Settings" })).toHaveFocus();
+  });
+
   it("keeps focus in the title input while typing", async () => {
     const user = userEvent.setup();
     render(<EditableDialog />);

@@ -34,6 +34,7 @@ interface SettingsDialogProps {
   readonly availablePlayers?: readonly { id: string; name: string }[];
   readonly server?: string;
   readonly queue?: number;
+  readonly returnFocusRef?: React.RefObject<HTMLButtonElement | null> | undefined;
 }
 
 export function SettingsDialog({
@@ -49,6 +50,7 @@ export function SettingsDialog({
   onClose,
   onViewModeChange,
   onViewPreviewChange,
+  returnFocusRef,
 }: SettingsDialogProps): React.ReactElement | null {
   const handleFontSizeChange = (section: keyof FontSizeSettings, value: number): void => {
     onSettingsChange({
@@ -145,7 +147,7 @@ export function SettingsDialog({
   };
 
   return (
-    <Dialog open={isOpen} title="Overlay Settings" onClose={onClose}>
+    <Dialog open={isOpen} title="Overlay Settings" onClose={onClose} returnFocusRef={returnFocusRef}>
       <div className={styles.twoColumn}>
         {/* Left Column - Configuration Options */}
         <div className={styles.leftColumn}>

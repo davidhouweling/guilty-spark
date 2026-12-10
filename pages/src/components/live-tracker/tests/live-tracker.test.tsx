@@ -2,6 +2,7 @@ import "@testing-library/jest-dom/vitest";
 
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor, cleanup, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 import type {
   LiveTrackerMatchSummary,
@@ -158,6 +159,71 @@ describe("LiveTracker", () => {
   afterEach(() => {
     cleanup();
     localStorage.clear();
+  });
+
+  it("opens the normal settings cog with the keyboard and restores focus on close", async () => {
+    const user = userEvent.setup();
+    const connection = await renderLiveTrackerWith(aStateMessage([]), undefined, "?server=1&queue=3&viewMode=wide");
+    connection.step();
+    const trigger = await screen.findByRole("button", { name: "Open overlay settings" });
+    expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
+    expect(trigger.querySelector("svg")).toBeInTheDocument();
+    expect(trigger).not.toHaveTextContent("Settings");
+
+    trigger.focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("dialog", { name: "Overlay Settings" })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Overlay Settings" })).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  });
+
+  it("returns focus to the cog when a mouse click does not focus it", async () => {
+    render(<button type="button">Previously focused</button>);
+    const connection = await renderLiveTrackerWith(aStateMessage([]), undefined, "?server=1&queue=3&viewMode=wide");
+    connection.step();
+    const trigger = await screen.findByRole("button", { name: "Open overlay settings" });
+    screen.getByRole("button", { name: "Previously focused" }).focus();
+    fireEvent.click(trigger);
+    expect(screen.getByRole("dialog", { name: "Overlay Settings" })).toHaveFocus();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(trigger).toHaveFocus();
+  });
+
+  it.each([
+    ["wide", "Streamer Overlay", true],
+    ["streamer", "Wide View", false],
+  ])("restores focus to the replacement trigger when switching from %s", async (initialMode, nextMode, compact) => {
+    const user = userEvent.setup();
+    render(
+      <button type="button" aria-haspopup="dialog">
+        Other settings
+      </button>,
+    );
+    const connection = await renderLiveTrackerWith(
+      aStateMessage([]),
+      undefined,
+      `?server=1&queue=3&viewMode=${initialMode}`,
+    );
+    connection.step();
+    const original = await screen.findByRole("button", { name: "Open overlay settings" });
+    expect(original).toHaveAttribute("aria-haspopup", "dialog");
+    if (initialMode === "streamer") {
+      expect(original.querySelector("img")).toHaveAttribute("alt", "");
+    }
+
+    await user.click(original);
+    await user.click(screen.getByRole("button", { name: new RegExp(nextMode, "i") }));
+    expect(screen.getByRole("dialog", { name: "Overlay Settings" })).toHaveFocus();
+    const replacement = screen.getByRole("button", { name: "Open overlay settings" });
+    expect(replacement).not.toBe(original);
+    expect(replacement).toHaveAttribute("aria-haspopup", "dialog");
+    expect(replacement.querySelector(compact ? "img" : "svg")).toBeInTheDocument();
+    expect(new URLSearchParams(window.location.search).get("viewMode")).toBe(compact ? "streamer" : "wide");
+    expect(screen.getByRole("button", { name: "Copy URL for OBS" })).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    expect(replacement).toHaveFocus();
   });
 
   it.each(["normal", "streamer"])(
