@@ -120,11 +120,11 @@ function DiscordSeriesStatsData({
   const { timedOut } = pendingMatchAnchor.current;
   useLayoutEffect(() => {
     const { hash } = pendingMatchAnchor.current;
-    if (model.state !== "resolved" || hash === "" || window.location.hash !== hash || (!fontsReady && !timedOut)) {
+    if (hash === "" || window.location.hash !== hash) {
       return;
     }
-    const match = model.data.matches.results.find((result) => hash === `#${encodeURIComponent(result.matchId)}`);
-    const anchor = match == null ? null : document.getElementById(match.matchId);
+    const matchId = DiscordSeriesStatsPresenter.presentInitialMatchAnchor(model, hash, fontsReady, timedOut);
+    const anchor = matchId == null ? null : document.getElementById(matchId);
     if (anchor != null) {
       pendingMatchAnchor.current.hash = "";
       anchor.scrollIntoView({ block: "start", behavior: "instant" });
