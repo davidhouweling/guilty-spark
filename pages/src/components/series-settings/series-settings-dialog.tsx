@@ -1,14 +1,12 @@
 import type React from "react";
 import { Dialog } from "../dialog/dialog";
-import { Heading } from "../heading/heading";
 import type { ViewMode } from "../view-mode/view-mode-selector";
 import type { AllStreamerSettings } from "../live-tracker/settings/types";
-import { SeriesTitleSection } from "../live-tracker/settings/series-title-section";
 import { CopyUrlButton } from "../live-tracker/settings/copy-url-button";
-import { SeriesTeamSection } from "../live-tracker/settings/series-team-section";
 import { createLiveSettingsChanges } from "./live-settings-changes";
 import { ViewAndShareSettings } from "./view-and-share-settings";
 import { GlobalSettingsSection } from "./global-settings-section";
+import { SeriesSpecificSettingsSection } from "./series-specific-settings-section";
 import styles from "./series-settings-dialog.module.css";
 
 interface SeriesSettingsDialogProps {
@@ -61,28 +59,13 @@ export function SeriesSettingsDialog({
             onFontSizeChange={changes.fontSize}
           />
 
-          {/* Series-Specific Settings */}
-          <div className={styles.section}>
-            <Heading tagName="h3" styleAs="h6" spacing={3} className={styles.sectionHeader}>
-              This Series Settings
-            </Heading>
-            <Heading tagName="h4" styleAs="h6" spacing={2} className={styles.subsectionHeader}>
-              Series title
-            </Heading>
-            <SeriesTitleSection
-              settings={settings.series}
-              onChange={changes.series}
-              defaultTitle={defaultTitle}
-              defaultSubtitle={defaultSubtitle}
-            />
-
-            <hr className={styles.divider} />
-
-            <Heading tagName="h4" styleAs="h6" spacing={2} className={styles.subsectionHeader}>
-              Team Names
-            </Heading>
-            <SeriesTeamSection settings={settings.series} onChange={changes.series} />
-          </div>
+          <SeriesSpecificSettingsSection
+            context="live"
+            settings={settings.series}
+            onChange={changes.series}
+            defaultTitle={defaultTitle}
+            defaultSubtitle={defaultSubtitle}
+          />
         </div>
 
         {/* Right Column - View Mode Selection */}

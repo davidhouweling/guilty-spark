@@ -314,7 +314,7 @@ describe("DiscordSeriesDetailStats", () => {
   });
 
   it("edits supported archive overlay settings and hides unavailable team identity controls", () => {
-    expect.assertions(18);
+    expect.assertions(21);
     const DiscordSeriesStats = createDiscordSeriesDetailStats();
     const onGlobalSettingsChange = vi.fn();
     const fontSizes = { queueInfo: 60, score: 70, teams: 80, ticker: 90, tabs: 100 };
@@ -362,11 +362,18 @@ describe("DiscordSeriesDetailStats", () => {
     expect(
       screen.getByText("Team colors cannot be customized because stable series teams are unavailable."),
     ).toBeInTheDocument();
+    expect(
+      screen.getByText("Team names cannot be customized because stable series teams are unavailable."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Team 1 Name" })).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Title" })).toBeInTheDocument();
     expect(screen.getAllByRole("heading", { level: 4 }).map((heading) => heading.textContent)).toEqual([
       "Team Colors",
       "Display Options",
       "Information Ticker",
       "Font Sizes",
+      "Series title",
+      "Team Names",
     ]);
     fireEvent.click(screen.getByRole("checkbox", { name: "Show Score" }));
     expect(onGlobalSettingsChange).toHaveBeenCalledWith({
@@ -374,6 +381,43 @@ describe("DiscordSeriesDetailStats", () => {
     });
     fireEvent.click(screen.getByRole("checkbox", { name: "Show Match Tabs" }));
     expect(onGlobalSettingsChange).toHaveBeenLastCalledWith({ ticker: { showTabs: false } });
+  });
+
+  it("uses the shared series layout with archive-specific controls and partial updates", () => {
+    const DiscordSeriesStats = createDiscordSeriesDetailStats();
+    const onSeriesSettingsChange = vi.fn();
+    render(
+      <DiscordSeriesStats
+        data={aFakeSeriesDetailWithTeamSwap()}
+        analyticsByMatchId={new Map()}
+        viewMode="wide"
+        streamerSettings={DEFAULT_ALL_SETTINGS}
+        seriesSettings={{ ...DEFAULT_SERIES_SETTINGS, cobraTeamNameOverride: "Saved" }}
+        observerColors={DEFAULT_COLOR_SETTINGS.observerView}
+        onGlobalSettingsChange={vi.fn()}
+        onObserverColorsChange={vi.fn()}
+        onSeriesSettingsChange={onSeriesSettingsChange}
+        onViewPreviewChange={vi.fn()}
+        onViewModeSelect={vi.fn()}
+        onAnalyticsTabSelected={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Open series settings" }));
+    expect(screen.getByRole("heading", { name: "This Series Settings" })).toBeInTheDocument();
+    expect(
+      screen.getByText("Override the title and subtitle for this series. Leave empty to use defaults."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Override the team names for this series. Leave empty to use defaults."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /Disable toggling to player names/ })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Finals" } });
+    expect(onSeriesSettingsChange).toHaveBeenLastCalledWith({ titleOverride: "Finals" });
+    fireEvent.change(screen.getByRole("textbox", { name: "Team 1 Name" }), { target: { value: "Blue" } });
+    expect(onSeriesSettingsChange).toHaveBeenLastCalledWith({ eagleTeamNameOverride: "Blue" });
+    fireEvent.change(screen.getByRole("textbox", { name: "Team 2 Name" }), { target: { value: "" } });
+    expect(onSeriesSettingsChange).toHaveBeenLastCalledWith({ cobraTeamNameOverride: null });
   });
 
   it.each([
