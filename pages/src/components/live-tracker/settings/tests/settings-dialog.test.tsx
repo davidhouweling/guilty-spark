@@ -73,6 +73,7 @@ function StatefulLiveSettingsDialog(): ReactElement {
         Open overlay settings
       </button>
       <SeriesSettingsDialog
+        context="live"
         isOpen={isOpen}
         settings={settings}
         viewMode="wide"
@@ -95,6 +96,7 @@ describe("SeriesSettingsDialog", () => {
     const onSettingsChange = vi.fn();
     render(
       <SeriesSettingsDialog
+        context="live"
         isOpen
         settings={settings}
         viewMode="wide"
@@ -131,6 +133,7 @@ describe("SeriesSettingsDialog", () => {
     const onSettingsChange = vi.fn();
     render(
       <SeriesSettingsDialog
+        context="live"
         isOpen
         settings={DEFAULT_ALL_SETTINGS}
         viewMode="wide"
@@ -175,6 +178,7 @@ describe("SeriesSettingsDialog", () => {
     try {
       const onSettingsChange = vi.fn();
       const props = {
+        context: "live" as const,
         isOpen: true,
         viewMode: "wide" as const,
         availablePlayers: [{ id: "123", name: "Player" }],
@@ -249,6 +253,7 @@ describe("SeriesSettingsDialog", () => {
     const onViewModeChange = vi.fn();
     const onViewPreviewChange = vi.fn();
     const props = {
+      context: "live" as const,
       isOpen: true,
       settings: DEFAULT_ALL_SETTINGS,
       onClose: vi.fn(),

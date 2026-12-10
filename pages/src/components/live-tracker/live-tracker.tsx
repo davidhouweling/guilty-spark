@@ -242,6 +242,7 @@ export function LiveTrackerView({
 
   const settingsDialog = (
     <SeriesSettingsDialog
+      context="live"
       isOpen={isSettingsOpen}
       returnFocusRef={settingsTriggerRef}
       settings={settings}

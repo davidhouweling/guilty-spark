@@ -190,6 +190,36 @@ describe("LiveTracker", () => {
     expect(trigger).toHaveFocus();
   });
 
+  it("keeps live URL overrides when editing settings and copying the OBS link", async () => {
+    const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    try {
+      const connection = await renderLiveTrackerWith(
+        aStateMessage([]),
+        undefined,
+        "?server=1&queue=3&viewMode=wide&showTitle=false&eagleColor=jade&title=Original",
+      );
+      connection.step();
+      fireEvent.click(await screen.findByRole("button", { name: "Open overlay settings" }));
+      expect(screen.getByRole("checkbox", { name: "Show Title / Server Name" })).not.toBeChecked();
+      fireEvent.click(screen.getByRole("checkbox", { name: "Show Score" }));
+      fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Finals" } });
+      fireEvent.click(screen.getByRole("button", { name: "Copy URL for OBS" }));
+      await screen.findByRole("button", { name: "Copied!" });
+
+      const copied = new URL(Preconditions.checkExists(writeText.mock.calls[0]?.[0]));
+      expect(copied.searchParams.get("viewMode")).toBe("streamer");
+      expect(copied.searchParams.get("showTitle")).toBe("false");
+      expect(copied.searchParams.get("showScore")).toBe("false");
+      expect(copied.searchParams.get("eagleColor")).toBe("jade");
+      expect(copied.searchParams.get("title")).toBe("Finals");
+      expect(copied.searchParams.get("server")).toBe("1");
+      expect(copied.searchParams.get("queue")).toBe("3");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it.each([
     ["wide", "Streamer Overlay", true],
     ["streamer", "Wide View", false],
