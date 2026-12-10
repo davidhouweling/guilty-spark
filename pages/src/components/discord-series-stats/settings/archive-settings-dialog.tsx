@@ -3,10 +3,7 @@ import { Dialog } from "../../dialog/dialog";
 import { Heading } from "../../heading/heading";
 import { SeriesTitleSection } from "../../live-tracker/settings/series-title-section";
 import { SeriesTeamNameInputs } from "../../live-tracker/settings/series-team-name-inputs";
-import { ObserverColorSettings } from "../../live-tracker/settings/observer-color-settings";
-import { DisplaySettingsSection } from "../../live-tracker/settings/display-settings-section";
-import { TickerSettingsSection } from "../../live-tracker/settings/ticker-settings-section";
-import { FontSizeSliders } from "../../live-tracker/settings/font-size-sliders";
+import { GlobalSettingsSection } from "../../series-settings/global-settings-section";
 import { ViewAndShareSettings } from "../../series-settings/view-and-share-settings";
 import type {
   AllStreamerSettings,
@@ -57,65 +54,51 @@ export function ArchiveSettingsDialog({
   return (
     <Dialog open title="Series Settings" onClose={onClose}>
       <div className={styles.twoColumn}>
-        <section className={styles.section}>
-          <Heading tagName="h3" styleAs="h6" spacing={3}>
-            Display Options
-          </Heading>
-          <DisplaySettingsSection
-            settings={streamerSettings.global.display}
-            stableTeamSlotsAvailable={colorLabels != null}
-            showDiscordNamesToggle={false}
-            onChange={(updates): void => {
+        <div className={styles.leftColumn}>
+          <GlobalSettingsSection
+            context="archive"
+            settings={streamerSettings.global}
+            observerColors={observerColors}
+            colorLabels={colorLabels}
+            onObserverViewChange={onObserverColorsChange}
+            onDisplayChange={(updates): void => {
               onGlobalSettingsChange({ display: updates });
             }}
-          />
-          <Heading tagName="h3" styleAs="h6" spacing={3}>
-            Information Ticker
-          </Heading>
-          <TickerSettingsSection
-            settings={streamerSettings.global.ticker}
-            showPreSeriesInfoToggle={false}
-            showTabsVisibilityToggle
-            onChange={(updates): void => {
+            onTickerChange={(updates): void => {
               onGlobalSettingsChange({ ticker: updates });
             }}
-          />
-          <Heading tagName="h3" styleAs="h6" spacing={3}>
-            Font Sizes
-          </Heading>
-          <FontSizeSliders
-            settings={streamerSettings.global.fontSizes}
-            order={["queueInfo", "score", "teams", "ticker", "tabs"]}
-            onChange={(section, value): void => {
+            onFontSizeChange={(section, value): void => {
               onGlobalSettingsChange({ fontSizes: { [section]: value } });
             }}
           />
-          <Heading tagName="h3" styleAs="h6" spacing={3}>
-            Series title
-          </Heading>
-          <SeriesTitleSection
-            settings={seriesSettings}
-            defaultTitle={defaultTitle}
-            defaultSubtitle={defaultSubtitle}
-            onChange={onSeriesSettingsChange}
-          />
           <section className={styles.section}>
             <Heading tagName="h3" styleAs="h6" spacing={3}>
-              Team Names
+              Series title
             </Heading>
-            {colorLabels != null ? (
-              <div className={teamStyles.container}>
-                <SeriesTeamNameInputs
-                  settings={seriesSettings}
-                  onChange={onSeriesSettingsChange}
-                  description="These names apply to overview cards and match Timeline labels."
-                />
-              </div>
-            ) : (
-              <p>Team names cannot be customized because stable series teams are unavailable.</p>
-            )}
+            <SeriesTitleSection
+              settings={seriesSettings}
+              defaultTitle={defaultTitle}
+              defaultSubtitle={defaultSubtitle}
+              onChange={onSeriesSettingsChange}
+            />
+            <section className={styles.section}>
+              <Heading tagName="h3" styleAs="h6" spacing={3}>
+                Team Names
+              </Heading>
+              {colorLabels != null ? (
+                <div className={teamStyles.container}>
+                  <SeriesTeamNameInputs
+                    settings={seriesSettings}
+                    onChange={onSeriesSettingsChange}
+                    description="These names apply to overview cards and match Timeline labels."
+                  />
+                </div>
+              ) : (
+                <p>Team names cannot be customized because stable series teams are unavailable.</p>
+              )}
+            </section>
           </section>
-        </section>
+        </div>
         <div className={styles.rightColumn}>
           <ViewAndShareSettings
             context="archive"
@@ -125,24 +108,6 @@ export function ArchiveSettingsDialog({
             onViewModeChange={onViewModeSelect}
             onViewPreviewChange={onViewPreviewChange}
           />
-          <section className={styles.section}>
-            <Heading tagName="h3" styleAs="h6" spacing={3}>
-              Team Colors
-            </Heading>
-            {colorLabels != null ? (
-              <>
-                <p>Archived series use observer colors in stable series-team order.</p>
-                <ObserverColorSettings
-                  settings={observerColors}
-                  firstLabel={colorLabels.first}
-                  secondLabel={colorLabels.second}
-                  onChange={onObserverColorsChange}
-                />
-              </>
-            ) : (
-              <p>Team colors cannot be customized because stable series teams are unavailable.</p>
-            )}
-          </section>
         </div>
       </div>
     </Dialog>

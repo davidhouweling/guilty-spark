@@ -314,7 +314,7 @@ describe("DiscordSeriesDetailStats", () => {
   });
 
   it("edits supported archive overlay settings and hides unavailable team identity controls", () => {
-    expect.assertions(15);
+    expect.assertions(18);
     const DiscordSeriesStats = createDiscordSeriesDetailStats();
     const onGlobalSettingsChange = vi.fn();
     const fontSizes = { queueInfo: 60, score: 70, teams: 80, ticker: 90, tabs: 100 };
@@ -344,8 +344,8 @@ describe("DiscordSeriesDetailStats", () => {
       ["Queue Info", "queueInfo", 60],
       ["Score", "score", 70],
       ["Teams", "teams", 80],
-      ["Info Ticker", "ticker", 90],
       ["Tabs", "tabs", 100],
+      ["Info Ticker", "ticker", 90],
     ] as const;
     expect(screen.getAllByRole("slider").map((slider) => slider.getAttribute("aria-label"))).toEqual(
       sections.map(([label]) => `${label} font size`),
@@ -356,13 +356,24 @@ describe("DiscordSeriesDetailStats", () => {
       fireEvent.change(slider, { target: { value: "120" } });
       expect(onGlobalSettingsChange).toHaveBeenLastCalledWith({ fontSizes: { [key]: 120 } });
     }
-    expect(screen.queryByRole("checkbox", { name: "Show Team Details" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /Show Team Details/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("checkbox", { name: "Show Discord Names" })).not.toBeInTheDocument();
     expect(screen.queryByText(/pre-series/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByText("Team colors cannot be customized because stable series teams are unavailable."),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole("heading", { level: 4 }).map((heading) => heading.textContent)).toEqual([
+      "Team Colors",
+      "Display Options",
+      "Information Ticker",
+      "Font Sizes",
+    ]);
     fireEvent.click(screen.getByRole("checkbox", { name: "Show Score" }));
     expect(onGlobalSettingsChange).toHaveBeenCalledWith({
       display: { showScore: false },
     });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Show Match Tabs" }));
+    expect(onGlobalSettingsChange).toHaveBeenLastCalledWith({ ticker: { showTabs: false } });
   });
 
   it.each([
@@ -724,6 +735,7 @@ describe("DiscordSeriesDetailStats", () => {
       name: team.seriesTeamId === 0 ? "Alpha" : "Bravo",
     }));
     const onObserverColorsChange = vi.fn<(updates: Partial<typeof DEFAULT_COLOR_SETTINGS.observerView>) => void>();
+    const onGlobalSettingsChange = vi.fn();
     const scrollDescriptor = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
     Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
     try {
@@ -737,7 +749,7 @@ describe("DiscordSeriesDetailStats", () => {
           observerColors={DEFAULT_COLOR_SETTINGS.observerView}
           onObserverColorsChange={onObserverColorsChange}
           onSeriesSettingsChange={vi.fn()}
-          onGlobalSettingsChange={vi.fn()}
+          onGlobalSettingsChange={onGlobalSettingsChange}
           onViewPreviewChange={vi.fn()}
           onViewModeSelect={vi.fn()}
           onAnalyticsTabSelected={vi.fn()}
@@ -747,6 +759,11 @@ describe("DiscordSeriesDetailStats", () => {
       expect(screen.getByRole("heading", { name: "Alpha" })).toBeInTheDocument();
       expect(screen.getByRole("heading", { name: "Bravo" })).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "Open series settings" }));
+      expect(screen.queryByRole("button", { name: "Player View" })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("checkbox", { name: /Show Team Details/ }));
+      expect(onGlobalSettingsChange).toHaveBeenLastCalledWith({
+        display: { showTeamDetails: false, showXboxNames: false },
+      });
       fireEvent.click(screen.getByRole("button", { name: "Select Alpha team color" }));
       fireEvent.click(screen.getByRole("button", { name: "Jade" }));
       expect(onObserverColorsChange).toHaveBeenCalledWith({ eagleColor: "jade" });

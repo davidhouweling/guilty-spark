@@ -107,10 +107,7 @@ export function TickerSettingsSection({
 
       <div className={styles.section}>
         <Heading tagName="h5">Information ticker</Heading>
-        <p className={styles.sectionDescription}>
-          Customize stats and medals shown in the ticker. Toggle visibility available in the Series UI / Matchmaking UI
-          sections further down.
-        </p>
+        <p className={styles.sectionDescription}>Customize stats and medals shown in the ticker.</p>
 
         {showTickerVisibilityToggle ? (
           <Checkbox
