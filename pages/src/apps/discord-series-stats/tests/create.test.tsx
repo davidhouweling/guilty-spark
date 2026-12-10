@@ -58,6 +58,37 @@ afterEach(() => {
 });
 
 describe("DiscordSeriesStatsApp", () => {
+  it.each([false, true])("links and restores an unavailable match unless cancelled (cancel: %s)", async (cancel) => {
+    const data = aFakeSeriesDetailWithTeamSwap();
+    const first = Preconditions.checkExists(data.matches.results[0]);
+    mockInstallServices.mockResolvedValue(
+      aFakeDiscordSeriesStatsAppServicesWith({
+        ...aFakeResolvedDiscordSeriesStatsDetailResultWith(),
+        data: {
+          ...data,
+          matches: {
+            matchIds: [first.matchId, "missing"],
+            results: [first, { status: "unavailable", matchId: "missing", reason: "not-found" }],
+          },
+          aggregation: { status: "unavailable", reason: "incomplete-matches" },
+        },
+      }),
+    );
+    window.history.replaceState({}, "", "/stats/discord/123/5#missing");
+    render(<DiscordSeriesStatsApp apiHost="https://api.example.test" guildId="123" queueNumber="5" />);
+    if (cancel) {
+      fireEvent.scroll(window);
+    }
+    const warning = await screen.findByText("Failed to load detailed stats for match missing.");
+    const anchor = Preconditions.checkExists(document.getElementById("missing"));
+    expect(anchor).toContainElement(warning);
+    expect(document.querySelector('a[href="#missing"]')).toBeInTheDocument();
+    expect(scrollIntoView).toHaveBeenCalledTimes(cancel ? 0 : 1);
+    if (!cancel) {
+      expect(scrollIntoView.mock.instances[0]).toBe(anchor);
+    }
+  });
+
   it("waits for fonts used by archive details rather than only the loading screen", async () => {
     const originalFonts = Object.getOwnPropertyDescriptor(document, "fonts");
     let releaseFonts: (() => void) | undefined;

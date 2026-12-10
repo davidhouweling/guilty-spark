@@ -123,9 +123,7 @@ function DiscordSeriesStatsData({
     if (model.state !== "resolved" || hash === "" || window.location.hash !== hash || (!fontsReady && !timedOut)) {
       return;
     }
-    const match = model.data.matches.results.find(
-      (result) => result.status === "resolved" && hash === `#${encodeURIComponent(result.matchId)}`,
-    );
+    const match = model.data.matches.results.find((result) => hash === `#${encodeURIComponent(result.matchId)}`);
     const anchor = match == null ? null : document.getElementById(match.matchId);
     if (anchor != null) {
       pendingMatchAnchor.current.hash = "";

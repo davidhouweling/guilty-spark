@@ -12,7 +12,7 @@ import {
 import { aFakePlayerWith } from "@guilty-spark/shared/contracts/stats/fakes/detail-primitives.fake";
 import { StatsDetailController } from "../../../controllers/stats/stats-detail-controller";
 import { SeriesDetailStatsViewModelPresenter } from "../series-detail-stats-view-model-presenter";
-import { SeriesStatsView } from "../series-stats";
+import { MatchDetailSection, SeriesStatsView } from "../series-stats";
 
 afterEach(() => {
   cleanup();
@@ -31,6 +31,21 @@ vi.mock("../../icons/medal-icon", () => ({
 }));
 
 describe("SeriesStatsView analytics selection", () => {
+  it("does not duplicate the live wrapper anchor for an unavailable match", () => {
+    const response = aFakeSeriesDetailResponseWith({
+      matches: { matchIds: ["missing"], results: [{ status: "unavailable", matchId: "missing", reason: "not-found" }] },
+    });
+    const model = new SeriesDetailStatsViewModelPresenter(new StatsDetailController()).present(response);
+    const detail = Preconditions.checkExists(model.matchDetails[0]);
+    render(
+      <div id="missing">
+        <MatchDetailSection detail={detail} renderAnchor={false} />
+      </div>,
+    );
+    expect(screen.getByText("Failed to load detailed stats for match missing.")).toBeInTheDocument();
+    expect(document.querySelectorAll('[id="missing"]')).toHaveLength(1);
+  });
+
   it.each([
     ["non-archive", false, 1],
     ["missing identity", true, null],
