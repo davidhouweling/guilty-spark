@@ -1,8 +1,8 @@
 import type React from "react";
-import { Dialog } from "../../dialog/dialog";
-import { Heading } from "../../heading/heading";
-import type { ViewMode } from "../../view-mode/view-mode-selector";
-import { Checkbox } from "../../checkbox/checkbox";
+import { Dialog } from "../dialog/dialog";
+import { Heading } from "../heading/heading";
+import type { ViewMode } from "../view-mode/view-mode-selector";
+import { Checkbox } from "../checkbox/checkbox";
 import type {
   AllStreamerSettings,
   FontSizeSettings,
@@ -10,18 +10,18 @@ import type {
   DisplaySettings,
   TickerSettings,
   SeriesStreamerSettings,
-} from "./types";
-import { FontSizeSliders } from "./font-size-sliders";
-import { ColorSettingsSection } from "./color-settings-section";
-import { DisplaySettingsSection } from "./display-settings-section";
-import { TickerSettingsSection } from "./ticker-settings-section";
-import { SeriesTitleSection } from "./series-title-section";
-import { CopyUrlButton } from "./copy-url-button";
-import styles from "./settings-dialog.module.css";
-import { SeriesTeamSection } from "./series-team-section";
-import { ViewModeButtons } from "./view-mode-buttons";
+} from "../live-tracker/settings/types";
+import { FontSizeSliders } from "../live-tracker/settings/font-size-sliders";
+import { ColorSettingsSection } from "../live-tracker/settings/color-settings-section";
+import { DisplaySettingsSection } from "../live-tracker/settings/display-settings-section";
+import { TickerSettingsSection } from "../live-tracker/settings/ticker-settings-section";
+import { SeriesTitleSection } from "../live-tracker/settings/series-title-section";
+import { CopyUrlButton } from "../live-tracker/settings/copy-url-button";
+import { SeriesTeamSection } from "../live-tracker/settings/series-team-section";
+import { ViewModeButtons } from "../live-tracker/settings/view-mode-buttons";
+import styles from "./series-settings-dialog.module.css";
 
-interface SettingsDialogProps {
+interface SeriesSettingsDialogProps {
   readonly isOpen: boolean;
   readonly settings: AllStreamerSettings;
   readonly viewMode: ViewMode;
@@ -37,7 +37,7 @@ interface SettingsDialogProps {
   readonly returnFocusRef?: React.RefObject<HTMLButtonElement | null> | undefined;
 }
 
-export function SettingsDialog({
+export function SeriesSettingsDialog({
   isOpen,
   settings,
   viewMode,
@@ -51,7 +51,7 @@ export function SettingsDialog({
   onViewModeChange,
   onViewPreviewChange,
   returnFocusRef,
-}: SettingsDialogProps): React.ReactElement | null {
+}: SeriesSettingsDialogProps): React.ReactElement | null {
   const handleFontSizeChange = (section: keyof FontSizeSettings, value: number): void => {
     onSettingsChange({
       ...settings,

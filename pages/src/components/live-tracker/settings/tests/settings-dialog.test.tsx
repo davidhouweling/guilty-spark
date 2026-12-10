@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import type { ReactElement } from "react";
 import { Dialog } from "../../../dialog/dialog";
-import { SettingsDialog } from "../settings-dialog";
+import { SeriesSettingsDialog } from "../../../series-settings/series-settings-dialog";
 import { DEFAULT_ALL_SETTINGS } from "../types";
 
 afterEach(cleanup);
@@ -72,7 +72,7 @@ function StatefulLiveSettingsDialog(): ReactElement {
       >
         Open overlay settings
       </button>
-      <SettingsDialog
+      <SeriesSettingsDialog
         isOpen={isOpen}
         settings={settings}
         viewMode="wide"
@@ -87,14 +87,14 @@ function StatefulLiveSettingsDialog(): ReactElement {
   );
 }
 
-describe("SettingsDialog", () => {
+describe("SeriesSettingsDialog", () => {
   it("preserves font slider order, values and full settings updates", () => {
     expect.assertions(11);
     const fontSizes = { queueInfo: 60, score: 70, teams: 80, tabs: 90, ticker: 100 };
     const settings = { ...DEFAULT_ALL_SETTINGS, global: { ...DEFAULT_ALL_SETTINGS.global, fontSizes } };
     const onSettingsChange = vi.fn();
     render(
-      <SettingsDialog
+      <SeriesSettingsDialog
         isOpen
         settings={settings}
         viewMode="wide"
@@ -130,7 +130,7 @@ describe("SettingsDialog", () => {
     const onViewModeChange = vi.fn();
     const onSettingsChange = vi.fn();
     render(
-      <SettingsDialog
+      <SeriesSettingsDialog
         isOpen
         settings={DEFAULT_ALL_SETTINGS}
         viewMode="wide"
@@ -175,7 +175,7 @@ describe("SettingsDialog", () => {
       onViewModeChange,
       onViewPreviewChange,
     };
-    const { rerender } = render(<SettingsDialog {...props} viewMode="standard" />);
+    const { rerender } = render(<SeriesSettingsDialog {...props} viewMode="standard" />);
 
     expect(screen.getByRole("button", { name: "Narrow View" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: "Wide View" })).toHaveAttribute("aria-pressed", "false");
@@ -183,14 +183,14 @@ describe("SettingsDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Wide View" }));
     expect(onViewModeChange).toHaveBeenLastCalledWith("wide");
 
-    rerender(<SettingsDialog {...props} viewMode="wide" />);
+    rerender(<SeriesSettingsDialog {...props} viewMode="wide" />);
     expect(screen.getByRole("button", { name: "Wide View" })).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(screen.getByRole("button", { name: "Narrow View" }));
     expect(onViewModeChange).toHaveBeenLastCalledWith("standard");
     fireEvent.click(screen.getByRole("button", { name: "Streamer Overlay" }));
     expect(onViewModeChange).toHaveBeenLastCalledWith("streamer");
 
-    rerender(<SettingsDialog {...props} viewMode="streamer" />);
+    rerender(<SeriesSettingsDialog {...props} viewMode="streamer" />);
     expect(screen.getByRole("button", { name: "Streamer Overlay" })).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(screen.getByRole("checkbox", { name: "Preview Mode (press F11 to toggle full screen)" }));
     expect(onViewPreviewChange).toHaveBeenCalledWith(true);

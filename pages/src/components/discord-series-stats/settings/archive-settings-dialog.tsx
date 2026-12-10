@@ -17,7 +17,7 @@ import type {
 import type { ViewMode } from "../../view-mode/view-mode-selector";
 import type { ArchiveOverlayUrlViewModel, ArchiveGlobalSettingsUpdates } from "../types";
 import { ArchiveOverlayUrlButton } from "../archive-overlay-url-button";
-import styles from "../../live-tracker/settings/settings-dialog.module.css";
+import styles from "../../series-settings/series-settings-dialog.module.css";
 import teamStyles from "../../live-tracker/settings/series-team-section.module.css";
 
 interface ArchiveSettingsDialogProps {

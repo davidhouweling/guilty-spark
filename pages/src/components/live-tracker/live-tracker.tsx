@@ -15,8 +15,8 @@ import { gameModeIconSrc as gameModeIconFromVariantCategory } from "../individua
 import { SeriesOverview } from "../series-overview/series-overview";
 import type { SeriesOverviewMatch, SeriesOverviewTeam } from "../series-overview/types";
 import { SeriesStatsView } from "../series-stats/series-stats";
+import { SeriesSettingsDialog } from "../series-settings/series-settings-dialog";
 import { SettingsTrigger } from "./settings/settings-trigger";
-import { SettingsDialog } from "./settings/settings-dialog";
 import { DEFAULT_VIEW_MODE } from "./settings/types";
 import { StreamerOverlay } from "./streamer-overlay/streamer-overlay";
 import { LiveProgressiveMatches } from "./live-progressive-matches";
@@ -241,7 +241,7 @@ export function LiveTrackerView({
   );
 
   const settingsDialog = (
-    <SettingsDialog
+    <SeriesSettingsDialog
       isOpen={isSettingsOpen}
       returnFocusRef={settingsTriggerRef}
       settings={settings}

@@ -1,6 +1,6 @@
 import type { ReactElement } from "react";
 import classNames from "classnames";
-import styles from "./settings-dialog.module.css";
+import styles from "../../series-settings/series-settings-dialog.module.css";
 
 interface ViewModeButtonProps {
   readonly label: string;
