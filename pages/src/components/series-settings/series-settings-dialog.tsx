@@ -3,15 +3,12 @@ import { Dialog } from "../dialog/dialog";
 import { Heading } from "../heading/heading";
 import type { ViewMode } from "../view-mode/view-mode-selector";
 import type { AllStreamerSettings } from "../live-tracker/settings/types";
-import { FontSizeSliders } from "../live-tracker/settings/font-size-sliders";
-import { ColorSettingsSection } from "../live-tracker/settings/color-settings-section";
-import { DisplaySettingsSection } from "../live-tracker/settings/display-settings-section";
-import { TickerSettingsSection } from "../live-tracker/settings/ticker-settings-section";
 import { SeriesTitleSection } from "../live-tracker/settings/series-title-section";
 import { CopyUrlButton } from "../live-tracker/settings/copy-url-button";
 import { SeriesTeamSection } from "../live-tracker/settings/series-team-section";
 import { createLiveSettingsChanges } from "./live-settings-changes";
 import { ViewAndShareSettings } from "./view-and-share-settings";
+import { GlobalSettingsSection } from "./global-settings-section";
 import styles from "./series-settings-dialog.module.css";
 
 interface SeriesSettingsDialogProps {
@@ -52,61 +49,17 @@ export function SeriesSettingsDialog({
       <div className={styles.twoColumn}>
         {/* Left Column - Configuration Options */}
         <div className={styles.leftColumn}>
-          {/* Global Settings - Consolidated */}
-          <div className={styles.section}>
-            <Heading tagName="h3" styleAs="h6" spacing={3} className={styles.sectionHeader}>
-              Global Settings
-            </Heading>
-            <p className={styles.sectionDescription}>These settings apply across all series</p>
-
-            <hr className={styles.divider} />
-
-            {/* Color Settings */}
-            <Heading tagName="h4" styleAs="h6" spacing={2} className={styles.subsectionHeader}>
-              Team Colors
-            </Heading>
-            <p className={styles.subsectionDescription}>Customize team colors for player or observer view</p>
-            <ColorSettingsSection
-              mode={settings.global.colors.mode}
-              playerView={settings.global.colors.playerView}
-              observerView={settings.global.colors.observerView}
-              availablePlayers={availablePlayers}
-              onModeChange={changes.colorMode}
-              onPlayerViewChange={changes.playerView}
-              onObserverViewChange={changes.observerView}
-            />
-
-            <hr className={styles.divider} />
-
-            {/* Display Settings */}
-            <Heading tagName="h4" styleAs="h6" spacing={2} className={styles.subsectionHeader}>
-              Display Options
-            </Heading>
-            <p className={styles.subsectionDescription}>Control what information is shown</p>
-            <DisplaySettingsSection settings={settings.global.display} onChange={changes.display} />
-
-            <hr className={styles.divider} />
-
-            {/* Ticker Settings */}
-            <Heading tagName="h4" styleAs="h6" spacing={2} className={styles.subsectionHeader}>
-              Information Ticker
-            </Heading>
-            <p className={styles.subsectionDescription}>Customize stats and medals shown in ticker</p>
-            <TickerSettingsSection settings={settings.global.ticker} onChange={changes.ticker} />
-
-            <hr className={styles.divider} />
-
-            {/* Font Size Settings */}
-            <Heading tagName="h4" styleAs="h6" spacing={2} className={styles.subsectionHeader}>
-              Font Sizes
-            </Heading>
-            <p className={styles.subsectionDescription}>Adjust text size for each section (100% = default)</p>
-            <FontSizeSliders
-              settings={settings.global.fontSizes}
-              order={["queueInfo", "score", "teams", "tabs", "ticker"]}
-              onChange={changes.fontSize}
-            />
-          </div>
+          <GlobalSettingsSection
+            context="live"
+            settings={settings.global}
+            availablePlayers={availablePlayers}
+            onColorModeChange={changes.colorMode}
+            onPlayerViewChange={changes.playerView}
+            onObserverViewChange={changes.observerView}
+            onDisplayChange={changes.display}
+            onTickerChange={changes.ticker}
+            onFontSizeChange={changes.fontSize}
+          />
 
           {/* Series-Specific Settings */}
           <div className={styles.section}>
