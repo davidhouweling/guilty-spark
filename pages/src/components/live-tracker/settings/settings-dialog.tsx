@@ -19,7 +19,7 @@ import { SeriesTitleSection } from "./series-title-section";
 import { CopyUrlButton } from "./copy-url-button";
 import styles from "./settings-dialog.module.css";
 import { SeriesTeamSection } from "./series-team-section";
-import { ViewModeButton } from "./view-mode-button";
+import { ViewModeButtons } from "./view-mode-buttons";
 
 interface SettingsDialogProps {
   readonly isOpen: boolean;
@@ -270,30 +270,7 @@ export function SettingsDialog({
             <p className={styles.sectionDescription}>Select how to display the tracker</p>
 
             <div className={styles.viewModeButtonsContainer}>
-              <ViewModeButton
-                label="Narrow View"
-                description="Narrower container width"
-                isSelected={viewMode === "standard"}
-                onClick={(): void => {
-                  onViewModeChange("standard");
-                }}
-              />
-              <ViewModeButton
-                label="Wide View"
-                description="Full width container (default)"
-                isSelected={viewMode === "wide"}
-                onClick={(): void => {
-                  onViewModeChange("wide");
-                }}
-              />
-              <ViewModeButton
-                label="Streamer Overlay"
-                description="OBS transparent mode"
-                isSelected={viewMode === "streamer"}
-                onClick={(): void => {
-                  onViewModeChange("streamer");
-                }}
-              />
+              <ViewModeButtons viewMode={viewMode} onViewModeSelect={onViewModeChange} />
               {viewMode === "streamer" && (
                 <Checkbox
                   label="Preview Mode (press F11 to toggle full screen)"

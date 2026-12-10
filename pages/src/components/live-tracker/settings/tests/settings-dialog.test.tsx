@@ -127,6 +127,38 @@ describe("SettingsDialog", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it("selects view modes and only shows the live preview control in streamer mode", () => {
+    const onViewModeChange = vi.fn();
+    const onViewPreviewChange = vi.fn();
+    const props = {
+      isOpen: true,
+      settings: DEFAULT_ALL_SETTINGS,
+      onClose: vi.fn(),
+      onSettingsChange: vi.fn(),
+      onViewModeChange,
+      onViewPreviewChange,
+    };
+    const { rerender } = render(<SettingsDialog {...props} viewMode="standard" />);
+
+    expect(screen.getByRole("button", { name: "Narrow View" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Wide View" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByRole("checkbox", { name: /Preview Mode/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Wide View" }));
+    expect(onViewModeChange).toHaveBeenLastCalledWith("wide");
+
+    rerender(<SettingsDialog {...props} viewMode="wide" />);
+    expect(screen.getByRole("button", { name: "Wide View" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Narrow View" }));
+    expect(onViewModeChange).toHaveBeenLastCalledWith("standard");
+    fireEvent.click(screen.getByRole("button", { name: "Streamer Overlay" }));
+    expect(onViewModeChange).toHaveBeenLastCalledWith("streamer");
+
+    rerender(<SettingsDialog {...props} viewMode="streamer" />);
+    expect(screen.getByRole("button", { name: "Streamer Overlay" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Preview Mode (press F11 to toggle full screen)" }));
+    expect(onViewPreviewChange).toHaveBeenCalledWith(true);
+  });
+
   it("returns focus to the current settings trigger after the dialog remounts across display modes", () => {
     render(<RemountingSettingsDialog />);
     const trigger = screen.getByRole("button", { name: "Open overlay settings" });

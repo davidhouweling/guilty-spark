@@ -8,7 +8,7 @@ import { ObserverColorSettings } from "../../live-tracker/settings/observer-colo
 import { DisplaySettingsSection } from "../../live-tracker/settings/display-settings-section";
 import { TickerSettingsSection } from "../../live-tracker/settings/ticker-settings-section";
 import { FontSizeSlider } from "../../live-tracker/settings/font-size-slider";
-import { ViewModeButton } from "../../live-tracker/settings/view-mode-button";
+import { ViewModeButtons } from "../../live-tracker/settings/view-mode-buttons";
 import type {
   AllStreamerSettings,
   FontSizeSettings,
@@ -136,30 +136,7 @@ export function ArchiveSettingsDialog({
             View Mode
           </Heading>
           <div className={styles.viewModeButtonsContainer}>
-            <ViewModeButton
-              label="Narrow View"
-              description="Narrower container width"
-              isSelected={viewMode === "standard"}
-              onClick={(): void => {
-                onViewModeSelect("standard");
-              }}
-            />
-            <ViewModeButton
-              label="Wide View"
-              description="Full width container (default)"
-              isSelected={viewMode === "wide"}
-              onClick={(): void => {
-                onViewModeSelect("wide");
-              }}
-            />
-            <ViewModeButton
-              label="Streamer Overlay"
-              description="OBS transparent mode"
-              isSelected={viewMode === "streamer"}
-              onClick={(): void => {
-                onViewModeSelect("streamer");
-              }}
-            />
+            <ViewModeButtons viewMode={viewMode} onViewModeSelect={onViewModeSelect} />
             <Checkbox
               label="Preview overlay background"
               description="Show an in-game observer background in streamer view."
