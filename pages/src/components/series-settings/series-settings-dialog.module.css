@@ -1,13 +1,7 @@
 .twoColumn {
   display: grid;
   gap: var(--space-6);
-  grid-template-columns: 2fr 1fr;
-}
-
-@media (max-width: 900px) {
-  .twoColumn {
-    grid-template-columns: 1fr;
-  }
+  grid-template-columns: 1fr;
 }
 
 .leftColumn {
@@ -20,6 +14,26 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+}
+
+@media (min-width: 900.01px) {
+  .dialogBody {
+    display: flex;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .twoColumn {
+    flex: 1;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    min-height: 0;
+  }
+
+  .leftColumn,
+  .rightColumn {
+    min-height: 0;
+    overflow-y: auto;
+  }
 }
 
 .section {
