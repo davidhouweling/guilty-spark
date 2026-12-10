@@ -22,14 +22,18 @@ import * as servicesInstaller from "../../apps/live-tracker/services";
 
 describe("/tracker page wiring", () => {
   it.each([
-    ["legacy", false],
-    ["legacy", true],
-    ["canonical", false],
-    ["canonical", true],
-  ])("respects interaction during service startup on the %s route (scroll: %s)", async (route, scrolled) => {
+    ["legacy", false, "none"],
+    ["legacy", true, "none"],
+    ["canonical", false, "none"],
+    ["canonical", true, "none"],
+    ["legacy", false, "startup"],
+    ["canonical", false, "startup"],
+    ["legacy", false, "mounted"],
+  ])("respects startup on the %s route (scroll: %s, timeout: %s)", async (route, scrolled, timeout) => {
     const scrollDescriptor = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
     const scroll = vi.fn<Element["scrollIntoView"]>();
     Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: scroll });
+    const timers = vi.spyOn(window, "setTimeout");
     const originalUrl = window.location.href;
     const { matchId } = Preconditions.checkExists(sampleLiveTrackerStateMessage.data.matchSummaries[0]);
     const identity = route === "canonical" ? { type: "team" as const, guildId: "1", queueNumber: "3" } : undefined;
@@ -43,6 +47,9 @@ describe("/tracker page wiring", () => {
       seriesMatchesService: aFakeSeriesMatchesServiceWith(),
       livePreSeriesService: aFakeLivePreSeriesServiceWith(),
     };
+    if (timeout !== "none") {
+      vi.spyOn(services.seriesMatchesService, "getSeriesDetail").mockImplementation(async () => new Promise(vi.fn()));
+    }
     let releaseServices: ((services: Services) => void) | undefined;
     const install = vi.spyOn(servicesInstaller, "installServices").mockImplementation(
       async () =>
@@ -55,6 +62,18 @@ describe("/tracker page wiring", () => {
       await waitFor(() => {
         expect(install).toHaveBeenCalledOnce();
       });
+      const expire = (): void => {
+        const callback = timers.mock.calls.find(([, delay]) => delay === 10_000)?.[0];
+        if (typeof callback !== "function") {
+          throw new Error("Missing match anchor deadline");
+        }
+        act(() => {
+          callback();
+        });
+      };
+      if (timeout === "startup") {
+        expire();
+      }
       if (scrolled) {
         fireEvent.scroll(window);
       }
@@ -64,6 +83,10 @@ describe("/tracker page wiring", () => {
       await waitFor(() => {
         expect(document.getElementById(matchId)).toBeInTheDocument();
       });
+      if (timeout === "mounted") {
+        expect(scroll).not.toHaveBeenCalled();
+        expire();
+      }
       if (scrolled) {
         expect(scroll).not.toHaveBeenCalled();
         cleanup();
@@ -85,6 +108,7 @@ describe("/tracker page wiring", () => {
     } finally {
       cleanup();
       install.mockRestore();
+      timers.mockRestore();
       window.history.replaceState({}, "", originalUrl);
       if (scrollDescriptor == null) {
         Reflect.deleteProperty(Element.prototype, "scrollIntoView");

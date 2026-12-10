@@ -26,25 +26,48 @@ import { LiveTrackerView } from "./live-tracker";
 import { LiveTrackerProvider } from "./live-tracker-context";
 import { useStreamerSettings } from "./settings/use-streamer-settings";
 import { usePendingMatchAnchor } from "./use-pending-match-anchor";
-import type { LiveProgressiveMatch } from "./types";
+import type { LiveProgressiveMatch, LiveReconciledMatch, PendingMatchAnchor } from "./types";
+
+function precedingContentSettled(
+  matches: readonly LiveProgressiveMatch[],
+  reconciled: readonly LiveReconciledMatch[],
+  seriesStatus: ComponentLoaderStatus,
+  targetIndex: number,
+): boolean {
+  if (seriesStatus !== ComponentLoaderStatus.LOADED && seriesStatus !== ComponentLoaderStatus.ERROR) {
+    return false;
+  }
+  const byId = new Map(reconciled.map((match) => [match.matchId, match]));
+  return matches.slice(0, targetIndex).every(({ header }) => {
+    const match = byId.get(header.matchId);
+    return match != null && match.status !== "pending" && match.fullRequest.status !== "pending";
+  });
+}
 
 function useInitialMatchAnchor(
   matches: readonly LiveProgressiveMatch[],
+  reconciled: readonly LiveReconciledMatch[],
+  seriesStatus: ComponentLoaderStatus,
   loaded: boolean,
-  pendingHash: RefObject<string>,
+  pending: RefObject<PendingMatchAnchor>,
 ): void {
+  const { timedOut } = pending.current;
   useLayoutEffect(() => {
-    const hash = pendingHash.current;
+    const { hash } = pending.current;
     if (!loaded || hash === "" || window.location.hash !== hash) {
       return;
     }
-    const match = matches.find(({ header }) => hash === `#${encodeURIComponent(header.matchId)}`);
-    const anchor = match == null ? null : document.getElementById(match.header.matchId);
+    const targetIndex = matches.findIndex(({ header }) => hash === `#${encodeURIComponent(header.matchId)}`);
+    if (targetIndex === -1 || (!timedOut && !precedingContentSettled(matches, reconciled, seriesStatus, targetIndex))) {
+      return;
+    }
+    const match = matches[targetIndex];
+    const anchor = document.getElementById(match.header.matchId);
     if (anchor != null) {
-      pendingHash.current = "";
+      pending.current.hash = "";
       anchor.scrollIntoView({ block: "start", behavior: "instant" });
     }
-  }, [loaded, matches, pendingHash]);
+  }, [loaded, matches, pending, reconciled, seriesStatus, timedOut]);
 }
 
 export interface CreateLiveTrackerConfig {
@@ -54,7 +77,7 @@ export interface CreateLiveTrackerConfig {
   readonly livePreSeriesService: LivePreSeriesService;
   readonly identity?: LiveTrackerIdentity | undefined;
   readonly onUnavailable?: (() => void) | undefined;
-  readonly pendingMatchAnchor?: RefObject<string> | undefined;
+  readonly pendingMatchAnchor?: RefObject<PendingMatchAnchor> | undefined;
 }
 
 interface LiveTrackerInternalProps {
@@ -187,7 +210,13 @@ function LiveTrackerInternal({ config }: LiveTrackerInternalProps): React.ReactE
       model.seriesAnalyticsByMatchId,
     );
   }, [model, corePresenter, seriesDetailPresenter, progressivePresenter, teamColorsArray, teamNames]);
-  useInitialMatchAnchor(progressiveMatches, loaderStatus === ComponentLoaderStatus.LOADED, pendingMatchAnchor);
+  useInitialMatchAnchor(
+    progressiveMatches,
+    model.reconciledMatches,
+    model.seriesDetailStatus,
+    loaderStatus === ComponentLoaderStatus.LOADED,
+    pendingMatchAnchor,
+  );
   const onAnalyticsTabSelected = useCallback(
     (module: AnalyticsModule, matchId?: string): void => {
       presenter.loadAnalytics(module, matchId);
