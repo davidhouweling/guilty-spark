@@ -41,6 +41,8 @@ import type {
   LiveTrackerSubstitutionRenderModel,
   LiveTrackerStateRenderModel,
   LiveFullMatchState,
+  LiveProgressiveMatch,
+  LiveReconciledMatch,
 } from "./types";
 import { getMatchGameInfo, toLiveTrackerStateRenderModel } from "./state-render-model";
 import { reconcileRosterNotices } from "./reconcile-roster-notices";
@@ -300,6 +302,31 @@ export class LiveTrackerPresenter {
 
   public constructor(config: Config) {
     this.config = config;
+  }
+
+  public static presentInitialMatchAnchor(
+    matches: readonly LiveProgressiveMatch[],
+    reconciled: readonly LiveReconciledMatch[],
+    seriesStatus: ComponentLoaderStatus,
+    hash: string,
+    timedOut: boolean,
+  ): string | null {
+    const targetIndex = matches.findIndex(({ header }) => hash === `#${encodeURIComponent(header.matchId)}`);
+    if (targetIndex === -1) {
+      return null;
+    }
+    if (timedOut) {
+      return matches[targetIndex].header.matchId;
+    }
+    if (seriesStatus !== ComponentLoaderStatus.LOADED && seriesStatus !== ComponentLoaderStatus.ERROR) {
+      return null;
+    }
+    const byId = new Map(reconciled.map((match) => [match.matchId, match]));
+    const settled = matches.slice(0, targetIndex).every(({ header }) => {
+      const match = byId.get(header.matchId);
+      return match != null && match.status !== "pending" && match.fullRequest.status !== "pending";
+    });
+    return settled ? matches[targetIndex].header.matchId : null;
   }
 
   public static presentTeamColors(
