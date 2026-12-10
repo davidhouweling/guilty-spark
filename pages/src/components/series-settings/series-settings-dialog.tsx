@@ -102,6 +102,7 @@ export function SeriesSettingsDialog(props: SeriesSettingsDialogProps): React.Re
       title={props.context === "live" ? "Overlay Settings" : "Series Settings"}
       onClose={onClose}
       returnFocusRef={returnFocusRef}
+      bodyClassName={styles.dialogBody}
     >
       <div className={styles.twoColumn}>
         <div className={styles.leftColumn}>
