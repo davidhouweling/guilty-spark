@@ -126,9 +126,10 @@ async function renderLiveTrackerWith(
     readonly additionalMessages?: readonly LiveTrackerMessage[];
     readonly seriesMatchesService?: SeriesMatchesService;
     readonly livePreSeriesService?: LivePreSeriesService;
+    readonly pathname?: string;
   } = {},
 ): Promise<SteppableLiveTrackerConnection> {
-  window.history.pushState({}, "", `/tracker${search}`);
+  window.history.pushState({}, "", `${options.pathname ?? "/tracker"}${search}`);
 
   const scenario = aFakeLiveTrackerScenarioWith({
     intervalMs: 10,
@@ -142,6 +143,8 @@ async function renderLiveTrackerWith(
     matchAnalyticsService: analyticsService,
     seriesMatchesService: options.seriesMatchesService ?? aFakeSeriesMatchesServiceWith(),
     livePreSeriesService: options.livePreSeriesService ?? aFakeLivePreSeriesServiceWith(),
+    identity:
+      options.pathname?.startsWith("/stats/") === true ? { type: "team", guildId: "1", queueNumber: "3" } : undefined,
   });
 
   render(<LiveTracker />);
@@ -159,6 +162,124 @@ describe("LiveTracker", () => {
   afterEach(() => {
     cleanup();
     localStorage.clear();
+  });
+
+  it.each(["/tracker", "/stats/discord/1/3"])(
+    "restores an initial match anchor once in %s and retains it through progressive loading",
+    async (pathname) => {
+      const scrollDescriptor = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+      const scroll = vi.fn<Element["scrollIntoView"]>();
+      Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: scroll });
+      try {
+        const service = aFakeSeriesMatchesServiceWith();
+        vi.spyOn(service, "getMatchCore").mockImplementation(async () => new Promise(vi.fn()));
+        const response = aFakeSeriesDetailResponseWith({
+          matches: {
+            matchIds: ["m1", "m2"],
+            results: ["m1", "m2"].map((matchId) => ({
+              status: "resolved",
+              matchId,
+              detail: aFakeMatchDetailWith({ matchId }),
+            })),
+          },
+        });
+        let releaseDetails: ((value: typeof response) => void) | undefined;
+        vi.spyOn(service, "getSeriesDetail").mockImplementation(
+          async () =>
+            new Promise((resolve) => {
+              releaseDetails = resolve;
+            }),
+        );
+        const connection = await renderLiveTrackerWith(
+          aStateMessage(["m1", "m2"]),
+          undefined,
+          pathname === "/tracker" ? "?server=1&queue=3&viewMode=wide#m2" : "?viewMode=wide#m2",
+          { pathname, seriesMatchesService: service },
+        );
+        connection.step();
+        await screen.findByRole("heading", { name: "Match 2: Slayer: Aquarius" });
+        const anchor = Preconditions.checkExists(document.getElementById("m2"));
+        expect(scroll).toHaveBeenCalledOnce();
+        expect(scroll.mock.instances[0]).toBe(anchor);
+        expect(scroll).toHaveBeenCalledWith({ block: "start", behavior: "instant" });
+        expect(
+          within(screen.getByRole("list", { name: "Series score tiles" })).getAllByRole("link")[1],
+        ).toHaveAttribute("href", "#m2");
+
+        fireEvent.wheel(window);
+        act(() => {
+          Preconditions.checkExists(releaseDetails)(response);
+        });
+        await screen.findByRole("heading", { name: "Series Totals" });
+        await waitFor(() => {
+          expect(within(anchor).getByRole("table", { name: "Player statistics" })).toBeInTheDocument();
+        });
+        expect(document.getElementById("m2")).toBe(anchor);
+        expect(document.querySelectorAll('[id="m2"]')).toHaveLength(1);
+        expect(scroll).toHaveBeenCalledOnce();
+      } finally {
+        if (scrollDescriptor == null) {
+          Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+        } else {
+          Object.defineProperty(Element.prototype, "scrollIntoView", scrollDescriptor);
+        }
+      }
+    },
+  );
+
+  it.each(["scroll", "wheel", "touchmove", "pointerdown", "keydown", "hashchange"])(
+    "does not restore the initial anchor after %s before matches arrive",
+    async (event) => {
+      const scrollDescriptor = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+      const scroll = vi.fn<Element["scrollIntoView"]>();
+      Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: scroll });
+      try {
+        const connection = await renderLiveTrackerWith(
+          aStateMessage(["m1"]),
+          undefined,
+          "?server=1&queue=3&viewMode=wide#m1",
+        );
+        if (event === "keydown") {
+          fireEvent.keyDown(window, { key: "PageDown" });
+        } else if (event === "hashchange") {
+          window.history.replaceState({}, "", "?server=1&queue=3&viewMode=wide#m2");
+          fireEvent(window, new Event(event));
+        } else {
+          fireEvent(window, new Event(event));
+        }
+        connection.step();
+        await screen.findByRole("heading", { name: "Match 1: Slayer: Aquarius" });
+        expect(scroll).not.toHaveBeenCalled();
+      } finally {
+        if (scrollDescriptor == null) {
+          Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+        } else {
+          Object.defineProperty(Element.prototype, "scrollIntoView", scrollDescriptor);
+        }
+      }
+    },
+  );
+
+  it("does not scroll for a fragment that is not a live match", async () => {
+    const scrollDescriptor = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+    const scroll = vi.fn<Element["scrollIntoView"]>();
+    Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: scroll });
+    try {
+      const connection = await renderLiveTrackerWith(
+        aStateMessage(["m1"]),
+        undefined,
+        "?server=1&queue=3&viewMode=wide#other",
+      );
+      connection.step();
+      await screen.findByRole("heading", { name: "Match 1: Slayer: Aquarius" });
+      expect(scroll).not.toHaveBeenCalled();
+    } finally {
+      if (scrollDescriptor == null) {
+        Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+      } else {
+        Object.defineProperty(Element.prototype, "scrollIntoView", scrollDescriptor);
+      }
+    }
   });
 
   it("opens the normal settings cog with the keyboard and restores focus on close", async () => {

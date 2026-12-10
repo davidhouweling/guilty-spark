@@ -48,18 +48,19 @@ export function LiveProgressiveMatches({
               </Alert>
             </Container>
           ))}
-          {detail != null ? (
-            <>
-              {statusMessage != null && <p role="status">{statusMessage}</p>}
-              <MatchDetailSection
-                detail={detail}
-                noGutter={true}
-                wide={wide}
-                onAnalyticsTabSelected={onAnalyticsTabSelected}
-              />
-            </>
-          ) : (
-            <div id={header.matchId} className={styles.matchAnchor}>
+          <div id={header.matchId} className={styles.matchAnchor}>
+            {detail != null ? (
+              <>
+                {statusMessage != null && <p role="status">{statusMessage}</p>}
+                <MatchDetailSection
+                  detail={detail}
+                  noGutter={true}
+                  wide={wide}
+                  renderAnchor={false}
+                  onAnalyticsTabSelected={onAnalyticsTabSelected}
+                />
+              </>
+            ) : (
               <Container
                 mobileDown="0"
                 tabletUp="0"
@@ -79,8 +80,8 @@ export function LiveProgressiveMatches({
                   {statusMessage}
                 </p>
               </Container>
-            </div>
-          )}
+            )}
+          </div>
         </Fragment>
       ))}
       {afterMatchesContent}

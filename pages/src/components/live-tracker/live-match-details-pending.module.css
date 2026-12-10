@@ -9,6 +9,9 @@
 }
 
 .matchAnchor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
   scroll-margin-top: 90px;
 }
 

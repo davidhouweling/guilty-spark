@@ -71,6 +71,7 @@ interface MatchDetailSectionProps {
   readonly detail: SeriesMatchDetail;
   readonly noGutter?: boolean;
   readonly wide?: boolean;
+  readonly renderAnchor?: boolean;
   readonly onAnalyticsTabSelected?: ((module: AnalyticsModule, matchId?: string) => void) | undefined;
 }
 
@@ -78,6 +79,7 @@ export function MatchDetailSection({
   detail,
   noGutter,
   wide,
+  renderAnchor = true,
   onAnalyticsTabSelected,
 }: MatchDetailSectionProps): ReactElement {
   const statsGutter = noGutter === true || wide === true ? "0" : undefined;
@@ -94,7 +96,7 @@ export function MatchDetailSection({
       {detail.data != null ? (
         <MatchStatsView
           data={detail.data}
-          id={detail.matchId}
+          id={renderAnchor ? detail.matchId : undefined}
           backgroundImageUrl={detail.gameMapThumbnailUrl}
           gameModeIconUrl={detail.gameModeIconUrl}
           gameModeAlt={detail.gameModeAlt}
