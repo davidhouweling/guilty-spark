@@ -96,6 +96,7 @@ import type {
   SeriesTeam,
 } from "./types";
 import { accumulatePlayerStats, computeStatsHighlights, getActiveMatchIds } from "./stats-highlights";
+import { buildTrackerMatchSummary } from "./match-summary";
 
 // Unlike the live tracker (service account), this polls using the tracker owner's personal
 // token, so a much shorter interval is acceptable here.
@@ -2058,29 +2059,20 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
         continue;
       }
 
-      const outcome = getMatchOutcomeLabel(playerEntry.Outcome);
       const mapName = mapNameResult.value;
       const matchmakingPlaylist = matchmakingPlaylists[i] ?? null;
 
-      summaries.set(matchId, {
+      summaries.set(
         matchId,
-        startTime: matchStats.MatchInfo.StartTime,
-        endTime: matchStats.MatchInfo.EndTime,
-        mapAssetId: matchStats.MatchInfo.MapVariant.AssetId,
-        mapVersionId: matchStats.MatchInfo.MapVariant.VersionId,
-        mapName,
-        mapBackgroundUrl,
-        modeAssetId: matchStats.MatchInfo.UgcGameVariant.AssetId,
-        gameVariantCategory: matchStats.MatchInfo.GameVariantCategory,
-        outcome,
-        score: buildMatchScore(matchStats),
-        teamCount: matchStats.Teams.length,
-        ...computeTrackedPlayerSummaryStats(matchStats, getPlayerXuid(playerEntry)),
-        isMatchmaking: matchStats.MatchInfo.Playlist != null,
-        ...(matchmakingPlaylist != null ? { matchmakingPlaylist } : {}),
-        teamRosterSignature: buildTeamRosterSignature(matchStats),
-        teamOutcomes: matchStats.Teams.map((team) => team.Outcome),
-      });
+        buildTrackerMatchSummary({
+          matchId,
+          match: matchStats,
+          player: playerEntry,
+          mapName,
+          mapBackgroundUrl,
+          matchmakingPlaylist,
+        }),
+      );
     }
 
     if (failingIds.length > 0) {
