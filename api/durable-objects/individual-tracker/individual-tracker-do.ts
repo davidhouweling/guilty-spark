@@ -32,6 +32,10 @@ import type {
   IndividualTrackerSeriesSeed,
 } from "@guilty-spark/shared/contracts/durable-objects/individual-tracker/lifecycle";
 import {
+  followSeriesContract,
+  followSeriesRequestSchema,
+} from "@guilty-spark/shared/contracts/durable-objects/individual-tracker/follow-series";
+import {
   individualTrackerStatusContract,
   individualTrackerRefreshContract,
   individualTrackerViewStateContract,
@@ -598,6 +602,9 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
           case "start-series": {
             return await this.withStateLock(async () => this.handleStartSeries(request));
           }
+          case "follow-series": {
+            return await this.withStateLock(async () => this.handleFollowSeries(request));
+          }
           case "end-series": {
             return await this.withStateLock(async () => this.handleEndSeries());
           }
@@ -836,7 +843,11 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       if (durationSeconds >= MINIMUM_COMPLETE_MATCH_DURATION_SECONDS) {
         trackerState.selectedMatchIds.push(matchId);
       }
-      if (trackerState.activeSeries != null && !seriesClaimedMatchIds.has(matchId)) {
+      if (
+        trackerState.activeSeries != null &&
+        trackerState.activeSeries.followedSource == null &&
+        !seriesClaimedMatchIds.has(matchId)
+      ) {
         const isSeriesEligible = isEligibleForActiveSeries(summary, durationSeconds, trackerState.activeSeries);
         if (isSeriesEligible) {
           trackerState.activeSeries.matchIds.push(matchId);
@@ -928,7 +939,11 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       if (summary == null) {
         continue;
       }
-      if (trackerState.activeSeries != null && !seriesClaimedMatchIds.has(matchId)) {
+      if (
+        trackerState.activeSeries != null &&
+        trackerState.activeSeries.followedSource == null &&
+        !seriesClaimedMatchIds.has(matchId)
+      ) {
         const durationSeconds = differenceInSeconds(new Date(summary.endTime), new Date(summary.startTime));
         // NaN/negative durations (e.g. missing or malformed timestamps) must not silently bypass
         // isEligibleForActiveSeries's minimum-duration guard (`NaN < minimum` is false).
@@ -2368,6 +2383,52 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return startSeriesContract.toResponse({ success: true });
   }
 
+  private async handleFollowSeries(request: Request): Promise<Response> {
+    const state = await this.getState();
+    if (state == null) {
+      return new Response("Not Found", { status: 404 });
+    }
+    const parsed = await parseJsonBody(request, followSeriesRequestSchema, "Invalid follow-series request");
+    if (!parsed.success) {
+      return parsed.response;
+    }
+    const { guildId, queueNumber, title, subtitle, guildIconUrl } = parsed.data;
+    const queue = { guildId, queueNumber };
+    if (state.activeSeries?.followedSource != null && state.activeSeries.queue != null) {
+      if (isSameQueue(state.activeSeries.queue, queue)) {
+        return followSeriesContract.toResponse({ success: true });
+      }
+    }
+    const source = await this.services.liveTrackerService.getObserverSnapshot(guildId, queueNumber);
+    if (source == null) {
+      return new Response("Live tracker not found", { status: 404 });
+    }
+    if (source.guildId !== guildId || source.queueNumber !== queueNumber) {
+      throw new Error("Live tracker snapshot does not match the requested queue");
+    }
+    this.retireActiveSeries(state);
+    state.activeSeries = {
+      queue,
+      followedSource: { matchIds: [...source.matchIds] },
+      title,
+      subtitle,
+      guildIconUrl,
+      teams: source.teams.map((team) => ({
+        ...team,
+        players: team.players.map((player) => ({ ...player, discordId: null, discordName: null })),
+      })),
+      matchIds: [],
+      startedAt: source.startedAt,
+      isActive: true,
+      plannedMaps: source.plannedMaps,
+    };
+    state.lastUpdateTime = new Date().toISOString();
+    await this.setState(state);
+    this.notifyUserTracker(state);
+    await this.broadcastViewState(state);
+    return followSeriesContract.toResponse({ success: true });
+  }
+
   private async handleEndSeries(): Promise<Response> {
     const trackerState = await this.getState();
     if (trackerState == null) {
@@ -2473,6 +2534,24 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       return parsed.response;
     }
     const payload = parsed.data;
+
+    const { activeSeries } = trackerState;
+    if (activeSeries?.followedSource != null) {
+      if (
+        payload.type !== "ended" ||
+        payload.queue == null ||
+        activeSeries.queue == null ||
+        isSameQueue(activeSeries.queue, payload.queue)
+      ) {
+        return individualTrackerNudgeContract.toResponse({ success: true });
+      }
+      const endedSeries = (trackerState.completedSeries ?? []).findLast(
+        (series) => series.queue != null && payload.queue != null && isSameQueue(series.queue, payload.queue),
+      );
+      if (endedSeries == null || endedSeries.followedSource != null) {
+        return individualTrackerNudgeContract.toResponse({ success: true });
+      }
+    }
 
     this.logService.debug(
       "IndividualTracker: nudge received",
