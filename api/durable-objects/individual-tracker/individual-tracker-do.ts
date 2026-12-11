@@ -2535,8 +2535,22 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
     const payload = parsed.data;
 
-    if (trackerState.activeSeries?.followedSource != null) {
-      return individualTrackerNudgeContract.toResponse({ success: true });
+    const {activeSeries} = trackerState;
+    if (activeSeries?.followedSource != null) {
+      if (
+        payload.type !== "ended" ||
+        payload.queue == null ||
+        activeSeries.queue == null ||
+        isSameQueue(activeSeries.queue, payload.queue)
+      ) {
+        return individualTrackerNudgeContract.toResponse({ success: true });
+      }
+      const endedSeries = (trackerState.completedSeries ?? []).findLast(
+        (series) => series.queue != null && payload.queue != null && isSameQueue(series.queue, payload.queue),
+      );
+      if (endedSeries == null || endedSeries.followedSource != null) {
+        return individualTrackerNudgeContract.toResponse({ success: true });
+      }
     }
 
     this.logService.debug(

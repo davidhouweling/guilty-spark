@@ -4870,6 +4870,81 @@ describe("IndividualTrackerDO", () => {
       ]);
     });
 
+    it("reconciles an earlier personal series while following a different queue", async () => {
+      const previousQueue = { guildId: "guild-1", queueNumber: 1 };
+      const followedQueue = { guildId: "guild-1", queueNumber: 2 };
+      const followedSeries = anActiveSeries({
+        queue: followedQueue,
+        followedSource: { matchIds: ["source-match"] },
+        matchIds: [],
+      });
+      storageGetSpy.mockResolvedValue(
+        aFakeIndividualTrackerInternalStateWith({
+          completedSeries: [anActiveSeries({ queue: previousQueue, matchIds: ["match-1"], isActive: false })],
+          activeSeries: followedSeries,
+        }),
+      );
+
+      const response = await individualTrackerDO.fetch(
+        new Request("http://do/nudge", {
+          method: "POST",
+          body: JSON.stringify({ type: "ended", queue: previousQueue, matchIds: ["match-1", "match-2"] }),
+        }),
+      );
+
+      expect(response.status).toBe(200);
+      const persisted = lastPersistedState(storagePutSpy);
+      expect(persisted.activeSeries).toEqual(followedSeries);
+      expect(persisted.completedSeries?.[0]?.matchIds).toEqual(["match-1", "match-2"]);
+    });
+
+    it("does not apply personal ended nudges to an earlier followed series", async () => {
+      const previousQueue = { guildId: "guild-1", queueNumber: 1 };
+      const followedQueue = { guildId: "guild-1", queueNumber: 2 };
+      storageGetSpy.mockResolvedValue(
+        aFakeIndividualTrackerInternalStateWith({
+          completedSeries: [
+            anActiveSeries({
+              queue: previousQueue,
+              followedSource: { matchIds: ["old-source-match"] },
+              matchIds: ["old-source-match"],
+              isActive: false,
+            }),
+          ],
+          activeSeries: anActiveSeries({ queue: followedQueue, followedSource: { matchIds: [] } }),
+        }),
+      );
+
+      const response = await individualTrackerDO.fetch(
+        new Request("http://do/nudge", {
+          method: "POST",
+          body: JSON.stringify({ type: "ended", queue: previousQueue, matchIds: ["personal-match"] }),
+        }),
+      );
+
+      expect(response.status).toBe(200);
+      expect(storagePutSpy).not.toHaveBeenCalled();
+    });
+
+    it("ignores an unqualified ended nudge while following a series", async () => {
+      storageGetSpy.mockResolvedValue(
+        aFakeIndividualTrackerInternalStateWith({
+          activeSeries: anActiveSeries({
+            queue: { guildId: "guild-1", queueNumber: 2 },
+            followedSource: { matchIds: [] },
+          }),
+        }),
+      );
+      const response = await individualTrackerDO.fetch(
+        new Request("http://do/nudge", {
+          method: "POST",
+          body: JSON.stringify({ type: "ended", matchIds: ["personal-match"] }),
+        }),
+      );
+      expect(response.status).toBe(200);
+      expect(storagePutSpy).not.toHaveBeenCalled();
+    });
+
     it("retires the active series when the ended event is for its queue", async () => {
       const queue = { guildId: "guild-1", queueNumber: 2 };
       storageGetSpy.mockResolvedValue(
