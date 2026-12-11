@@ -15,7 +15,6 @@ import type { IndividualTrackerViewService } from "../../services/individual-tra
 import type { IndividualTrackerService } from "../../services/individual-tracker/types";
 import type { OverlayPreviewService } from "../../services/individual-tracker/overlay-preview-types";
 import { aFakeIndividualTrackerSettingsServiceWith } from "../../services/individual-tracker/fakes/settings.fake";
-import { HaloMedalMetadataResolver } from "../../services/halo/medal-metadata-resolver";
 import { installMatchAnalyticsService } from "../../services/stats/install";
 import { installSeriesMatchesService } from "../../services/series-matches/install";
 import type { MatchAnalyticsService } from "../../services/stats/match-analytics-types";
@@ -32,7 +31,6 @@ export interface Services {
   readonly individualTrackerViewService: IndividualTrackerViewService;
   readonly matchAnalyticsService: MatchAnalyticsService;
   readonly seriesMatchesService: SeriesMatchesService;
-  readonly medalMetadataResolver: HaloMedalMetadataResolver;
 }
 
 export async function installServices(apiHost: string): Promise<Services> {
@@ -61,7 +59,6 @@ export async function installServices(apiHost: string): Promise<Services> {
       individualTrackerViewService: aFakeIndividualTrackerViewServiceWith(),
       matchAnalyticsService: aFakeMatchAnalyticsServiceWith({ analytics: aFakeCtfMatchAnalyticsWith() }),
       seriesMatchesService: aFakeSeriesMatchesServiceWith(),
-      medalMetadataResolver: new HaloMedalMetadataResolver(haloClient),
     };
   }
 
@@ -96,6 +93,5 @@ export async function installServices(apiHost: string): Promise<Services> {
     individualTrackerViewService,
     matchAnalyticsService,
     seriesMatchesService,
-    medalMetadataResolver: new HaloMedalMetadataResolver(haloClient),
   };
 }

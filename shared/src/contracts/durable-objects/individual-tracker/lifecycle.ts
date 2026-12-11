@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { defineContract } from "../../base";
-import { trackerStateSchema } from "../../individual-tracker/tracker";
+import {
+  selectMatchesRequestSchema,
+  trackerImportResultSchema,
+  trackerStateSchema,
+} from "../../individual-tracker/tracker";
 import { trackerSeriesTeamSchema } from "../../individual-tracker/view";
 import { liveTrackerMapSchema } from "../live-tracker/maps";
 import { seriesQueueIdentitySchema } from "./nudge";
@@ -32,11 +36,16 @@ export const individualTrackerStartRequestSchema = z.object({
   gamertag: z.string(),
   searchStartTime: z.string(),
   seriesSeed: individualTrackerSeriesSeedSchema.optional(),
+  selection: selectMatchesRequestSchema.optional(),
 });
 export type IndividualTrackerStartRequest = z.infer<typeof individualTrackerStartRequestSchema>;
 
 export const individualTrackerStartContract = defineContract(
-  z.object({ success: z.literal(true), state: individualTrackerStateSchema }),
+  z.object({
+    success: z.literal(true),
+    state: individualTrackerStateSchema,
+    importResult: trackerImportResultSchema.optional(),
+  }),
 );
 export type IndividualTrackerStartResponse = z.infer<typeof individualTrackerStartContract.schema>;
 

@@ -2,7 +2,7 @@ import type { MatchStats } from "halo-infinite-api";
 import type { MatchDetail } from "@guilty-spark/shared/contracts/stats/detail";
 import type { LiveTrackerConfiguredScores } from "@guilty-spark/shared/live-tracker/configured-scores";
 import { unwrapXuid } from "@guilty-spark/shared/halo/match-stats";
-import { resolveConfiguredSeriesTeamNames } from "../../services/halo/configured-series-team-mapping";
+import { resolveConfiguredSeriesTeamIds } from "../../services/halo/configured-series-team-mapping";
 import { resolveMatchDerivedSeriesTeams } from "../../services/halo/match-derived-series-team-mapping";
 import { resolveMatchDerivedSeriesScore } from "../../services/halo/match-derived-series-score";
 import { mapMatchScore } from "../../services/halo/match-detail";
@@ -33,7 +33,6 @@ export function getConfiguredScores(
     summaryIds.length !== matchIds.length ||
     matchIds.some((id) => rawMatches[id]?.MatchId !== id || !summaryIds.includes(id)) ||
     state.teams.length !== 2 ||
-    state.teams[0]?.name === state.teams[1]?.name ||
     state.teams.some(
       (team) =>
         !team.playerIds.some((playerId) => {
@@ -56,19 +55,21 @@ export function getConfiguredScores(
       mappings.set(result.matchId, result.matchTeamIdToSeriesTeamId);
     }
   }
-  const names = resolveConfiguredSeriesTeamNames(
+  const configuredIds = resolveConfiguredSeriesTeamIds(
     matches,
     { playerToSeriesTeamId: new Map(), matchTeamIdToSeriesTeamId: mappings },
     state,
   );
-  const configuredIds = state.teams.map((team) =>
-    score.teams.find((side) => names?.get(side.seriesTeamId) === team.name),
-  );
-  const [first, second] = configuredIds;
-  if (first == null || second == null || first.seriesTeamId === second.seriesTeamId) {
+  if (configuredIds == null) {
     return null;
   }
-  const ids: readonly [number, number] = [first.seriesTeamId, second.seriesTeamId];
+  const [firstId, secondId] = configuredIds;
+  const first = score.teams.find((side) => side.seriesTeamId === firstId);
+  const second = score.teams.find((side) => side.seriesTeamId === secondId);
+  if (first == null || second == null) {
+    return null;
+  }
+  const ids: readonly [number, number] = [firstId, secondId];
   const projectedMatches: LiveTrackerConfiguredScores["matches"] = {};
   for (const match of matches) {
     const mapped = mapMatchScore(match, mappings.get(match.MatchId));

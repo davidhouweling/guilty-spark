@@ -12,6 +12,7 @@ import {
   startSeriesContract,
   startSeriesRequestSchema,
   startTrackerRequestSchema,
+  startTrackerContract,
   stopTrackerContract,
   trackerContract,
   trackerParamsSchema,
@@ -42,6 +43,7 @@ import {
   generateMapsRequestSchema,
 } from "@guilty-spark/shared/contracts/individual-tracker/map-generation";
 import { z } from "zod";
+import type { IRequest } from "itty-router";
 import { MAP_COUNTS } from "@guilty-spark/shared/halo/hcs";
 import type { IndividualTrackersRow } from "../../services/database/types/individual_trackers";
 import { MapsFormatType, MapsPlaylistType } from "../../services/database/types/guild_config";
@@ -56,7 +58,7 @@ import type { LogService } from "../../services/log/types";
 import type { CreateTrackerOptions } from "../../services/individual-tracker/types";
 import { toTracker } from "../../individual-tracker/mapper";
 import { resolveSeriesSeed } from "../../individual-tracker/series-seed";
-import { assertDoOk, startTrackerDo, trackerDoStub } from "../../individual-tracker/start-tracker-do";
+import { assertDoOk, startTrackerDoWithImport, trackerDoStub } from "../../individual-tracker/start-tracker-do";
 import type { RoutesRegisterHandler } from "../base/types";
 import { requireSession } from "../base/require-session";
 
@@ -251,7 +253,7 @@ async function refreshTrackerDo(env: Env, userId: string, trackerId: string): Pr
 }
 
 export const trackerManageRoutesRegisterHandler: RoutesRegisterHandler = (router, installServices) => {
-  router.post("/api/individual-tracker/manage/start", async (request, env: Env) => {
+  async function startTracker(request: IRequest, env: Env): Promise<Response> {
     const services = installServices({ env });
     const { authService, individualTrackerService, liveTrackerService, logService, neatQueueService } = services;
 
@@ -300,9 +302,10 @@ export const trackerManageRoutesRegisterHandler: RoutesRegisterHandler = (router
         gamertag: tracker.Gamertag,
         searchStartTime: parsed.data.searchStartTime ?? new Date().toISOString(),
         ...(seriesSeed != null ? { seriesSeed } : {}),
+        ...(parsed.data.selection != null ? { selection: parsed.data.selection } : {}),
       };
 
-      const state = await startTrackerDo(env, startRequest);
+      const result = await startTrackerDoWithImport(env, startRequest);
 
       logService.info(
         "Individual tracker started",
@@ -313,11 +316,23 @@ export const trackerManageRoutesRegisterHandler: RoutesRegisterHandler = (router
         ]),
       );
 
-      return trackerContract.toResponse({ tracker: toTracker(tracker, state) }, { noStore: true });
+      return startTrackerContract.toResponse(
+        {
+          tracker: toTracker(tracker, result.state),
+          ...(result.importResult != null ? { importResult: result.importResult } : {}),
+        },
+        { noStore: true },
+      );
     } catch (error) {
       logService.error(error, new Map([["context", "Individual tracker start error"]]));
       return errorContract.toResponse({ error: "Failed to start tracker" }, { status: 500, noStore: true });
     }
+  }
+
+  router.post("/api/individual-tracker/manage/start", async (request, env: Env, ctx?: ExecutionContext) => {
+    const operation = startTracker(request, env);
+    ctx?.waitUntil(operation);
+    return await operation;
   });
 
   router.post("/api/individual-tracker/:trackerId/stop", async (request, env: Env) => {
@@ -593,6 +608,7 @@ export const trackerManageRoutesRegisterHandler: RoutesRegisterHandler = (router
             titleOverride: group.titleOverride,
             subtitleOverride: group.subtitleOverride,
           })),
+          ...(parsed.data.mergeExisting != null ? { mergeExisting: parsed.data.mergeExisting } : {}),
         });
       } catch (error) {
         if (error instanceof TrackerNotFoundError) {

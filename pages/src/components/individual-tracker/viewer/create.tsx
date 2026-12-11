@@ -6,7 +6,6 @@ import type { StreamerViewSettings } from "@guilty-spark/shared/individual-track
 import { ComponentLoader } from "../../component-loader/component-loader";
 import { ErrorState } from "../../error-state/error-state";
 import { LoadingState } from "../../loading-state/loading-state";
-import type { HaloMedalMetadataResolver } from "../../../services/halo/medal-metadata-resolver";
 import type { IndividualTrackerService } from "../../../services/individual-tracker/types";
 import type {
   IndividualTrackerViewService,
@@ -21,7 +20,6 @@ export interface CreateIndividualTrackerViewerPageConfig {
   readonly individualTrackerViewService: IndividualTrackerViewService;
   readonly matchAnalyticsService: MatchAnalyticsService;
   readonly seriesMatchesService: SeriesMatchesService;
-  readonly medalMetadataResolver: HaloMedalMetadataResolver;
   readonly individualTrackerService?: IndividualTrackerService;
 }
 
@@ -49,13 +47,8 @@ function IndividualTrackerViewerPageInternal({
   jumpToLatestPortalTarget,
   pageTitleVariant,
 }: IndividualTrackerViewerPageInternalProps): React.ReactElement {
-  const {
-    individualTrackerService,
-    individualTrackerViewService,
-    matchAnalyticsService,
-    seriesMatchesService,
-    medalMetadataResolver,
-  } = config;
+  const { individualTrackerService, individualTrackerViewService, matchAnalyticsService, seriesMatchesService } =
+    config;
   const canManage = individualTrackerService != null;
 
   const { snapshot, model, onToggleEntry, onLoadAnalytics, onRefresh, onRetry } = useIndividualTrackerViewer({
@@ -63,7 +56,6 @@ function IndividualTrackerViewerPageInternal({
     individualTrackerViewService,
     matchAnalyticsService,
     seriesMatchesService,
-    medalMetadataResolver,
     trackerId,
     streamerSettings,
     externalView,

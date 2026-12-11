@@ -43,9 +43,8 @@ function setup(): {
 }
 
 describe("SeriesDetailController", () => {
-  it("deduplicates pending and loaded identities without raw requests or eager analytics", async () => {
+  it("deduplicates pending and loaded identities without eager analytics", async () => {
     const { controller, detail, analytics, onChange, seriesMatchesService } = setup();
-    const raw = vi.spyOn(seriesMatchesService, "getSeriesMatches");
     const matchDetails = vi.spyOn(seriesMatchesService, "getMatchDetails");
     controller.load(request);
     controller.load({ ...request, matchIds: [...request.matchIds] });
@@ -60,7 +59,6 @@ describe("SeriesDetailController", () => {
     controller.load(request);
     expect(detail).toHaveBeenCalledTimes(1);
     expect(detail).toHaveBeenCalledWith("series", ["m-1", "m-2"], "tracker", "substitution-aware");
-    expect(raw).not.toHaveBeenCalled();
     expect(matchDetails).not.toHaveBeenCalled();
     expect(analytics).not.toHaveBeenCalled();
     controller.loadAnalytics("series", "scoreProgression", "m-2");

@@ -138,6 +138,65 @@ describe("Dialog", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("blocks all dismissal paths while disabled and restores them when enabled", () => {
+    const onClose = vi.fn<() => void>();
+    const { rerender } = render(
+      <Dialog open title="Add tracker" onClose={onClose} closeDisabled={true}>
+        <button type="button">Action</button>
+      </Dialog>,
+    );
+    const close = screen.getByRole("button", { name: "Close Add tracker" });
+    const overlay = screen.getByRole("dialog").parentElement;
+    if (overlay == null) {
+      throw new Error("Missing dialog overlay");
+    }
+
+    expect(close).toBeDisabled();
+    fireEvent.click(close);
+    fireEvent.mouseDown(overlay);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+
+    rerender(
+      <Dialog open title="Add tracker" onClose={onClose} closeDisabled={false}>
+        <button type="button">Action</button>
+      </Dialog>,
+    );
+    expect(close).toBeEnabled();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("keeps focus inside when closing and all other controls become disabled", () => {
+    const onClose = vi.fn<() => void>();
+    const { rerender } = render(
+      <Dialog open title="Add tracker" onClose={onClose} footer={<button type="button">Start</button>}>
+        <p>Body content</p>
+      </Dialog>,
+    );
+    screen.getByRole("button", { name: "Close Add tracker" }).focus();
+    rerender(
+      <Dialog
+        open
+        title="Add tracker"
+        onClose={onClose}
+        closeDisabled={true}
+        footer={
+          <button type="button" disabled>
+            Start
+          </button>
+        }
+      >
+        <p>Body content</p>
+      </Dialog>,
+    );
+
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(screen.getByRole("dialog")).toHaveFocus();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it("keeps keyboard focus within the dialog", () => {
     render(
       <Dialog open title="Add tracker" onClose={() => undefined}>
@@ -163,6 +222,62 @@ describe("Dialog", () => {
     await user.click(screen.getByRole("button", { name: "Close Head to head" }));
 
     expect(opener).toHaveFocus();
+  });
+
+  it("falls back to the previously focused element when the explicit target is disconnected", () => {
+    const returnFocusRef = { current: document.createElement("button") };
+    const { rerender } = render(
+      <>
+        <button type="button">Opener</button>
+        <Dialog open={false} title="Settings" onClose={() => undefined} returnFocusRef={returnFocusRef}>
+          <p>Settings content</p>
+        </Dialog>
+      </>,
+    );
+    const opener = screen.getByRole("button", { name: "Opener" });
+    opener.focus();
+    rerender(
+      <>
+        <button type="button">Opener</button>
+        <Dialog open title="Settings" onClose={() => undefined} returnFocusRef={returnFocusRef}>
+          <p>Settings content</p>
+        </Dialog>
+      </>,
+    );
+    rerender(
+      <>
+        <button type="button">Opener</button>
+        <Dialog open={false} title="Settings" onClose={() => undefined} returnFocusRef={returnFocusRef}>
+          <p>Settings content</p>
+        </Dialog>
+      </>,
+    );
+    expect(opener).toHaveFocus();
+  });
+
+  it("falls back to a dialog trigger when neither focus target is usable", () => {
+    const returnFocusRef = { current: document.createElement("button") };
+    const { rerender } = render(
+      <>
+        <button type="button" aria-haspopup="dialog">
+          Settings
+        </button>
+        <Dialog open title="Settings" onClose={() => undefined} returnFocusRef={returnFocusRef}>
+          <p>Settings content</p>
+        </Dialog>
+      </>,
+    );
+    rerender(
+      <>
+        <button type="button" aria-haspopup="dialog">
+          Settings
+        </button>
+        <Dialog open={false} title="Settings" onClose={() => undefined} returnFocusRef={returnFocusRef}>
+          <p>Settings content</p>
+        </Dialog>
+      </>,
+    );
+    expect(screen.getByRole("button", { name: "Settings" })).toHaveFocus();
   });
 
   it("keeps focus in the title input while typing", async () => {

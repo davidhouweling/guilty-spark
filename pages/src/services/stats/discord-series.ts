@@ -4,7 +4,6 @@ import { createApiUrl } from "../api-url";
 import type {
   DiscordSeriesStatsDetailResult,
   DiscordSeriesStatsLookupResult,
-  DiscordSeriesStatsResult,
   DiscordSeriesStatsService,
 } from "./discord-series-types";
 
@@ -28,16 +27,6 @@ function parseRetryAfterHeader(value: string | null): number | null {
   }
 
   return parsed;
-}
-
-async function parseDiscordSeriesStatsResponse(response: Response): Promise<DiscordSeriesStatsResult> {
-  const data = await discordSeriesStatsContract.fromResponse(response);
-
-  return {
-    status: response.status,
-    data,
-    retryAfterSeconds: parseRetryAfterHeader(response.headers.get("Retry-After")),
-  };
 }
 
 async function parseDiscordSeriesStatsDetailResponse(response: Response): Promise<DiscordSeriesStatsDetailResult> {
@@ -75,12 +64,6 @@ export class RealDiscordSeriesStatsService implements DiscordSeriesStatsService 
 
   constructor({ apiHost }: RealDiscordSeriesStatsServiceOptions) {
     this.apiHost = apiHost;
-  }
-
-  async getStats(guildId: string, queueNumber: string): Promise<DiscordSeriesStatsResult> {
-    const response = await fetch(createApiUrl(this.apiHost, `/api/stats/discord/${guildId}/${queueNumber}`).toString());
-
-    return parseDiscordSeriesStatsResponse(response);
   }
 
   async getDetail(guildId: string, queueNumber: string): Promise<DiscordSeriesStatsDetailResult> {

@@ -4,6 +4,7 @@ import type {
 } from "@guilty-spark/shared/contracts/individual-tracker/profile";
 import type {
   StartTrackerRequest,
+  StartTrackerResponse,
   TrackerResponse,
   TrackerState,
   TrackerStatus,
@@ -13,7 +14,7 @@ import type { TrackerLiveView } from "@guilty-spark/shared/contracts/individual-
 import type { LiveTrackerMap } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/maps";
 import type { GenerateMapsRequest as GenerateMapsOptions } from "@guilty-spark/shared/contracts/individual-tracker/map-generation";
 import type { SearchEsra } from "@guilty-spark/shared/contracts/individual-tracker/search-esra";
-import type { MatchStats, PlaylistCsrContainer } from "halo-infinite-api";
+import type { PlaylistCsrContainer } from "halo-infinite-api";
 import type { CondensedMatchHistoryEntry } from "@guilty-spark/shared/contracts/individual-tracker/match-history";
 
 export interface PreparedMatchHistoryEntry extends CondensedMatchHistoryEntry {
@@ -35,6 +36,7 @@ export interface CondensedMatchHistoryRequest {
   readonly count: number;
   readonly category?: "all" | "custom" | undefined;
   readonly gamertag?: string | undefined;
+  readonly includeUnavailableDetails?: boolean | undefined;
 }
 
 export interface TrackerSearchResult {
@@ -83,7 +85,6 @@ export interface TrackerMatchHistoryEntry {
   readonly matchmakingPlaylist?: string | undefined;
   readonly category: "matchmaking" | "custom" | "local" | "unknown";
   readonly teams: readonly (readonly string[])[];
-  readonly rawMatchStats?: MatchStats | null | undefined;
   readonly playerXuidToGametag?: Readonly<Record<string, string>> | undefined;
   readonly mapThumbnailUrl: string;
 }
@@ -108,11 +109,6 @@ export type MatchHistoryDisplayEntry = Pick<
   | "mapThumbnailUrl"
 > & { readonly matchmakingPlaylist?: string | null | undefined };
 
-export interface TrackerMatchHistoryResponse {
-  readonly matches: readonly TrackerMatchHistoryEntry[];
-  readonly suggestedGroupings: readonly (readonly string[])[];
-}
-
 export interface TrackerSyncSeriesGroup {
   readonly matchIds: readonly string[];
   readonly titleOverride: string | null;
@@ -123,6 +119,7 @@ export interface TrackerSyncMatchesRequest {
   readonly trackerId: string;
   readonly selectedMatchIds: readonly string[];
   readonly seriesGroups?: readonly TrackerSyncSeriesGroup[];
+  readonly mergeExisting?: boolean;
   readonly matchGroupings?: readonly (readonly string[])[];
   readonly matches?: readonly MatchHistoryDisplayEntry[];
 }
@@ -189,7 +186,7 @@ export interface IndividualTrackerService {
   getProfile(): Promise<TrackerProfileResponse>;
   updateProfile(req: UpdateTrackerProfileRequest): Promise<TrackerProfileResponse>;
   listTrackers(): Promise<TrackersResponse>;
-  startTracker(req: StartTrackerRequest): Promise<TrackerResponse>;
+  startTracker(req: StartTrackerRequest): Promise<StartTrackerResponse>;
   stopTracker(trackerId: string): Promise<void>;
   pauseTracker(trackerId: string): Promise<TrackerResponse>;
   resumeTracker(trackerId: string): Promise<TrackerResponse>;
@@ -197,12 +194,6 @@ export interface IndividualTrackerService {
   getTrackerStatus(trackerId: string): Promise<TrackerResponse>;
   searchGamertag(query: string): Promise<TrackerSearchResult | null>;
   getSearchEsra(xuid: string): Promise<SearchEsra>;
-  getMatchHistory(
-    xuid: string,
-    start: number,
-    count: number,
-    category?: "custom" | "all",
-  ): Promise<TrackerMatchHistoryResponse>;
   getCondensedMatchHistory(request: CondensedMatchHistoryRequest): Promise<PreparedMatchHistoryPage>;
   syncMatchesToTracker(request: TrackerSyncMatchesRequest): Promise<void>;
   generateMaps(request: GenerateMapsRequest): Promise<readonly LiveTrackerMap[]>;

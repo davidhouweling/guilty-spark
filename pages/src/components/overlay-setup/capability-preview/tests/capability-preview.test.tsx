@@ -14,7 +14,6 @@ import type { IndividualTrackerService } from "../../../../services/individual-t
 import { aFakeSeriesMatchesServiceWith } from "../../../../services/series-matches/fakes/series-matches.fake";
 import { aFakeMatchAnalyticsServiceWith } from "../../../../services/stats/fakes/match-analytics.fake";
 import { aFakeHaloClientWith } from "../../../../services/fakes/halo-client.fake";
-import { HaloMedalMetadataResolver } from "../../../../services/halo/medal-metadata-resolver";
 import type { OverlayPreviewService } from "../../../../services/individual-tracker/overlay-preview-types";
 import type { MatchAnalyticsService } from "../../../../services/stats/match-analytics-types";
 import type { SeriesMatchesService } from "../../../../services/series-matches/types";
@@ -36,20 +35,15 @@ function createPageComponents(directory = aDirectoryWith()): {
   readonly OverlayPage: ReturnType<typeof createIndividualTrackerOverlayPage>;
   readonly LiveOverlayPage: ReturnType<typeof createFollowLiveOverlay>;
   readonly ViewerPage: ReturnType<typeof createIndividualTrackerViewerPage>;
-  readonly getSeriesMatches: MockInstance<SeriesMatchesService["getSeriesMatches"]>;
   readonly getMatchDetails: MockInstance<SeriesMatchesService["getMatchDetails"]>;
   readonly getDirectory: MockInstance<ReturnType<typeof aFakeFollowLiveServiceWith>["getDirectory"]>;
   readonly followLiveService: ReturnType<typeof aFakeFollowLiveServiceWith>;
 } {
   const haloClient = aFakeHaloClientWith();
-  const medalMetadataResolver = new HaloMedalMetadataResolver(haloClient);
   const baseSeriesMatchesService = aFakeSeriesMatchesServiceWith();
   const getMatchDetails = vi.spyOn(baseSeriesMatchesService, "getMatchDetails");
-  const getSeriesMatches = vi.spyOn(baseSeriesMatchesService, "getSeriesMatches");
   const seriesMatchesService: SeriesMatchesService = {
-    getSeriesMatches: async (...[matchIds, , anchorMatchId]: Parameters<SeriesMatchesService["getSeriesMatches"]>) => {
-      return getSeriesMatches(matchIds, undefined, anchorMatchId);
-    },
+    getMatchCore: async (matchId) => baseSeriesMatchesService.getMatchCore(matchId),
     getMatchDetails: async (matchIds) => baseSeriesMatchesService.getMatchDetails(matchIds),
     getSeriesDetail: async (seriesId, matchIds, _trackerId, teamMappingMode) =>
       baseSeriesMatchesService.getSeriesDetail(seriesId, matchIds, undefined, teamMappingMode),
@@ -70,7 +64,6 @@ function createPageComponents(directory = aDirectoryWith()): {
       matchAnalyticsService,
       seriesMatchesService,
       haloClient,
-      medalMetadataResolver,
     }),
     LiveOverlayPage: createFollowLiveOverlay({
       followLiveService,
@@ -78,15 +71,12 @@ function createPageComponents(directory = aDirectoryWith()): {
       matchAnalyticsService,
       seriesMatchesService,
       haloClient,
-      medalMetadataResolver,
     }),
     ViewerPage: createIndividualTrackerViewerPage({
       individualTrackerViewService,
       matchAnalyticsService,
       seriesMatchesService,
-      medalMetadataResolver,
     }),
-    getSeriesMatches,
     getMatchDetails,
     getDirectory,
     followLiveService,

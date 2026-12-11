@@ -1,6 +1,9 @@
 import { AssetKind, MatchType } from "halo-infinite-api";
 import type { HaloInfiniteClient, MatchStats, PlayerMatchHistory } from "halo-infinite-api";
-import type { CondensedMatchHistoryPage } from "@guilty-spark/shared/contracts/individual-tracker/match-history";
+import type {
+  CondensedMatchHistoryDetailStatus,
+  CondensedMatchHistoryPage,
+} from "@guilty-spark/shared/contracts/individual-tracker/match-history";
 import { getPlayerXuid } from "@guilty-spark/shared/halo/match-stats";
 import type { LogService } from "../log/types";
 import type { HaloService } from "./halo";
@@ -11,22 +14,40 @@ interface HistoryQuery {
   readonly start: number;
   readonly count: number;
   readonly category: "all" | "custom";
+  readonly includeUnavailableDetails?: boolean | undefined;
+}
+
+interface LoadedMatchDetails {
+  readonly details: Map<string, MatchStats>;
+  readonly statuses: Map<string, CondensedMatchHistoryDetailStatus>;
 }
 
 async function loadDetails(
   client: HaloInfiniteClient,
   matches: readonly PlayerMatchHistory[],
   logService: LogService,
-): Promise<Map<string, MatchStats>> {
+): Promise<LoadedMatchDetails> {
   const details = new Map<string, MatchStats>();
+  const statuses = new Map<string, CondensedMatchHistoryDetailStatus>();
   for (const match of matches) {
     try {
       const detail = await client.getMatchStats(match.MatchId);
       if (detail.MatchId !== match.MatchId) {
-        throw new Error("Unexpected match identity");
+        statuses.set(match.MatchId, "mismatched");
+        logService.warn(
+          new Error("Unexpected match identity"),
+          new Map([
+            ["context", "Match history detail identity mismatch"],
+            ["matchId", match.MatchId],
+            ["detailMatchId", detail.MatchId],
+          ]),
+        );
+        continue;
       }
       details.set(match.MatchId, detail);
+      statuses.set(match.MatchId, "available");
     } catch (error) {
+      statuses.set(match.MatchId, "unavailable");
       logService.warn(
         error,
         new Map([
@@ -36,10 +57,7 @@ async function loadDetails(
       );
     }
   }
-  if (matches.length > 0 && details.size === 0) {
-    throw new Error("All match history details unavailable");
-  }
-  return details;
+  return { details, statuses };
 }
 
 async function loadGamertags(
@@ -140,12 +158,22 @@ export async function prepareMatchHistoryPage(
       query.start,
     )
   ).slice(0, query.count);
-  const details = await loadDetails(client, matches, logService);
+  const { details, statuses } = await loadDetails(client, matches, logService);
+  if (matches.length > 0 && details.size === 0 && query.includeUnavailableDetails !== true) {
+    throw new Error("All match history details unavailable");
+  }
   const gamertags = await loadGamertags(haloService, details, logService);
   const loadMetadata = createMetadataLoader(client, logService);
   const inputs: MatchHistoryMappingInput[] = [];
   for (const match of matches) {
-    inputs.push(await loadMetadata(match, details.get(match.MatchId) ?? null));
+    const detailStatus = statuses.get(match.MatchId);
+    if (detailStatus == null) {
+      throw new Error("Missing match detail status");
+    }
+    inputs.push({
+      ...(await loadMetadata(match, details.get(match.MatchId) ?? null)),
+      detailStatus,
+    });
   }
   return mapCondensedMatchHistoryPage(inputs, xuid, gamertags);
 }

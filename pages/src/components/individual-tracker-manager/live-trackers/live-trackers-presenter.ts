@@ -126,7 +126,15 @@ export class LiveTrackersPresenter {
   }
 
   public openAddDialog(): void {
-    this.updateSnapshot((s) => ({ ...s, isAddDialogOpen: true }));
+    this.updateSnapshot((s) => ({ ...s, isAddDialogOpen: true, startWarning: null }));
+  }
+
+  public handleUnconfirmedStartClosed(): void {
+    this.updateSnapshot((s) => ({
+      ...s,
+      startWarning: "The tracker may have started. Inspect existing trackers before trying again.",
+    }));
+    void this.refresh();
   }
 
   public closeAddDialog(): void {

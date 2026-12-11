@@ -1,7 +1,7 @@
 import type { HaloInfiniteClient, UserInfo } from "halo-infinite-api";
 import { aFakeMatchStatsWith } from "../../controllers/stats/fakes/data";
 
-type FakeHaloClientMethods = Pick<HaloInfiniteClient, "getMatchStats" | "getUsers" | "getMedalsMetadataFile">;
+type FakeHaloClientMethods = Pick<HaloInfiniteClient, "getMatchStats" | "getUsers">;
 
 class FakeHaloClient implements FakeHaloClientMethods {
   public async getMatchStats(matchId: string): ReturnType<HaloInfiniteClient["getMatchStats"]> {
@@ -16,11 +16,6 @@ class FakeHaloClient implements FakeHaloClientMethods {
       gamertag: `Spartan ${xuid}`,
       gamerpic: { small: "", medium: "", large: "", xlarge: "" },
     }));
-  }
-
-  public async getMedalsMetadataFile(): ReturnType<HaloInfiniteClient["getMedalsMetadataFile"]> {
-    await Promise.resolve();
-    return { difficulties: [], types: [], sprites: {}, medals: [] };
   }
 }
 

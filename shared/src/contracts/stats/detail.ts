@@ -78,6 +78,41 @@ export const matchDetailResultSchema = z
   });
 export type MatchDetailResult = z.infer<typeof matchDetailResultSchema>;
 
+export const coreMatchDetailQuerySchema = z.object({ matchId: matchIdSchema });
+
+// One standalone match; consumers request matches sequentially. Every seriesTeamId
+// is null, not a configured side: only the full series result supplies orientation
+// and totals. Match-local team IDs and player/stat rows remain usable immediately.
+// "pending" means not attempted, not background work or a successful empty result:
+// render name placeholders and do not treat null asset/medal metadata as final.
+// Medal arrays contain source counts (including genuinely empty arrays), but their
+// metadata is pending. Fetch enriched/series detail separately; its errors remain
+// errors, not empty enrichment. Unavailable describes match-fetch failures; an
+// unexpected preparation failure is an HTTP error rather than a resolved detail.
+export const coreMatchDetailSchema = z
+  .discriminatedUnion("status", [
+    z.object({
+      status: z.literal("resolved"),
+      matchId: matchIdSchema,
+      detail: matchDetailSchema,
+      enrichment: z.object({
+        playerNames: z.literal("pending"),
+        medalMetadata: z.literal("pending"),
+        assets: z.literal("pending"),
+      }),
+    }),
+    z.object({
+      status: z.literal("unavailable"),
+      matchId: matchIdSchema,
+      reason: z.enum(["not-found", "forbidden", "fetch-failed"]),
+    }),
+  ])
+  .refine((result) => result.status !== "resolved" || result.matchId === result.detail.matchId, {
+    error: "Resolved match identity does not match requested identity",
+  });
+export const coreMatchDetailContract = defineContract(coreMatchDetailSchema);
+export type CoreMatchDetail = z.infer<typeof coreMatchDetailSchema>;
+
 export const matchDetailQuerySchema = z.object({
   matchIds: z
     .string()
@@ -192,12 +227,49 @@ export const seriesAggregationSchema = z.discriminatedUnion("status", [
 ]);
 export type SeriesAggregation = z.infer<typeof seriesAggregationSchema>;
 
+const rosterChangeIntervalSchema = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("unavailable"),
+    beforeMatchId: matchIdSchema,
+    afterMatchId: matchIdSchema,
+  }),
+  z.object({
+    status: z.literal("available"),
+    beforeMatchId: matchIdSchema,
+    afterMatchId: matchIdSchema,
+    afterEndTime: z.iso.datetime({ offset: true }),
+    beforeStartTime: z.iso.datetime({ offset: true }),
+    changes: z.array(
+      z.object({
+        seriesTeamId: z.number().int(),
+        addedXuids: z.array(z.string().regex(/^\d+$/)),
+        removedXuids: z.array(z.string().regex(/^\d+$/)),
+        confidence: z.enum(["strong", "inferred"]),
+      }),
+    ),
+  }),
+]);
+
+// Observations between requested matches, not a complete event history: unlisted
+// games cannot be detected, and empty changes do not prove no event occurred.
+// Time fields bound the interval, not an event timestamp. Strong is best-effort.
+// seriesTeamId uses the match-derived anchor identity, not configured team order;
+// it matches aggregation IDs when aggregation is available. If aggregation is
+// unavailable, per-game details may not carry mapped team IDs.
+// Absence means an older producer did not supply evidence, not an empty result.
+export const rosterChangeEvidenceSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("unavailable") }),
+  z.object({ status: z.literal("available"), intervals: z.array(rosterChangeIntervalSchema) }),
+]);
+export type RosterChangeEvidence = z.infer<typeof rosterChangeEvidenceSchema>;
+
 // Match-derived orientation supplies numeric IDs and aggregation. Configured labels attach only after a unique
 // alignment; unresolved labels remain null without making otherwise-resolved totals unavailable.
 export const seriesDetailSchema = z.object({
   seriesId: z.string().min(1),
   matches: seriesMatchDetailBatchSchema,
   aggregation: seriesAggregationSchema,
+  rosterChanges: rosterChangeEvidenceSchema.optional(),
   context: z
     .object({
       title: z.string(),

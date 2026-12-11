@@ -147,6 +147,10 @@ describe("/api/stats/series-details/:seriesId", () => {
         { seriesTeamId: 7, name: "Configured B", gamesWon: 2, outcome: "Win" },
       ],
     });
+    expect(series.rosterChanges).toMatchObject({
+      status: "available",
+      intervals: [{ status: "available", changes: [{ seriesTeamId: 7, confidence: "strong" }] }],
+    });
     if (series.aggregation.status !== "resolved") {
       throw new Error("Expected resolved aggregate");
     }
@@ -456,6 +460,7 @@ describe("/api/stats/series-details/:seriesId", () => {
     expect(series.matches.results[31]).toEqual(series.matches.results[0]);
     expect(series.matches.results[32]).toEqual(series.matches.results[30]);
     expect(series.aggregation).toEqual({ status: "unavailable", reason: "incomplete-matches" });
+    expect(series.rosterChanges).toEqual({ status: "unavailable" });
     expect(getMatchDetailsSpy).toHaveBeenCalledTimes(31);
   });
 
@@ -683,6 +688,10 @@ describe("/api/stats/series-details/:seriesId", () => {
     const postDefault = await seriesDetailContract.fromResponse(await post(JSON.stringify({ matchIds })));
     expect(getDefault).toEqual(postDefault);
     expect(getDefault.aggregation).toMatchObject({ status: "resolved", gamesPlayed: 2 });
+    expect(getDefault.rosterChanges).toMatchObject({
+      status: "available",
+      intervals: [{ status: "available", changes: [{ seriesTeamId: 7 }] }],
+    });
     const getExact = await seriesDetailContract.fromResponse(
       await request("?matchIds=match-1,match-0,match-1&teamMappingMode=exact-roster"),
     );

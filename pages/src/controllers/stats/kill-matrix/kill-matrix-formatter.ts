@@ -25,16 +25,17 @@ interface KillMatrixFormatterPlayerLookup {
 export interface KillMatrixFormatterOptions {
   readonly analytics: MatchAnalytics;
   readonly playersByXuid: ReadonlyMap<string, KillMatrixFormatterPlayerLookup>;
+  readonly fallbackGamertag?: string | undefined;
 }
 
 export class KillMatrixFormatter {
-  public present({ analytics, playersByXuid }: KillMatrixFormatterOptions): KillMatrixViewRow[] {
+  public present({ analytics, playersByXuid, fallbackGamertag }: KillMatrixFormatterOptions): KillMatrixViewRow[] {
     const rows: KillMatrixViewRow[] = [];
 
     for (const [key, value] of Object.entries(analytics.killMatrix)) {
       const { killerXuid, victimXuid } = this.parsePairKey(key);
-      const killer = this.toPlayer(killerXuid, playersByXuid);
-      const victim = this.toPlayer(victimXuid, playersByXuid);
+      const killer = this.toPlayer(killerXuid, playersByXuid, fallbackGamertag);
+      const victim = this.toPlayer(victimXuid, playersByXuid, fallbackGamertag);
 
       rows.push({
         key,
@@ -55,10 +56,10 @@ export class KillMatrixFormatter {
     });
   }
 
-  private createFallbackPlayer(xuid: string): KillMatrixPlayer {
+  private createFallbackPlayer(xuid: string, fallbackGamertag?: string): KillMatrixPlayer {
     return {
       xuid,
-      gamertag: xuid,
+      gamertag: fallbackGamertag ?? xuid,
       teamId: null,
     };
   }
@@ -66,10 +67,11 @@ export class KillMatrixFormatter {
   private toPlayer(
     xuid: string,
     playersByXuid: ReadonlyMap<string, KillMatrixFormatterPlayerLookup>,
+    fallbackGamertag?: string,
   ): KillMatrixPlayer {
     const entry = playersByXuid.get(xuid);
     if (entry == null) {
-      return this.createFallbackPlayer(xuid);
+      return this.createFallbackPlayer(xuid, fallbackGamertag);
     }
 
     return {

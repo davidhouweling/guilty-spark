@@ -880,9 +880,49 @@ describe("SetupCommand", () => {
 
         expect(response.type).toBe(InteractionResponseType.UpdateMessage);
         if (response.type === InteractionResponseType.UpdateMessage && "data" in response) {
-          expect(response.data.embeds?.[0]?.description).toContain("What is the webhook secret?");
+          expect(response.data.embeds?.[0]?.description).toContain(
+            "What is the webhook secret?: `test-webhook-secret`",
+          );
           expect(response.data.embeds?.[0]?.fields?.[0]?.value).toBe("What channel is the queue in?");
         }
+      });
+
+      it("accepts a legacy action row webhook secret submission", () => {
+        const interaction = aWizardModalSubmitWith({
+          customId: "wizard_next",
+          inputCustomId: "webhook_secret",
+          inputValue: "test-webhook-secret",
+        });
+        interaction.data.components = [
+          {
+            type: ComponentType.ActionRow,
+            components: [{ type: ComponentType.TextInput, custom_id: "webhook_secret", value: "test-webhook-secret" }],
+          },
+        ];
+
+        const { response } = setupCommand.execute(interaction);
+
+        expect(response.type).toBe(InteractionResponseType.UpdateMessage);
+        if (response.type === InteractionResponseType.UpdateMessage && "data" in response) {
+          expect(response.data.embeds?.[0]?.fields?.[0]?.value).toBe("What channel is the queue in?");
+        }
+      });
+
+      it("rejects a submission without the webhook secret input", () => {
+        errorSpy.mockImplementation(() => void 0);
+        const interaction = aWizardModalSubmitWith({
+          customId: "wizard_next",
+          inputCustomId: "other_input",
+          inputValue: "test-webhook-secret",
+        });
+
+        const { response } = setupCommand.execute(interaction);
+
+        expect(errorSpy).toHaveBeenCalledWith(new Error("Webhook secret expected in modal submission"));
+        expect(response).toEqual({
+          type: InteractionResponseType.ChannelMessageWithSource,
+          data: { content: "Error: Webhook secret expected in modal submission", flags: MessageFlags.Ephemeral },
+        });
       });
 
       it("progresses to step 3 after queue channel selection", () => {
@@ -1166,6 +1206,28 @@ describe("SetupCommand", () => {
             WebhookSecret: "new-hashed-secret",
           }),
         );
+      });
+
+      it("reports an edit submission without the webhook secret input", async () => {
+        const updateErrorSpy = vi
+          .spyOn(services.discordService, "updateDeferredReplyWithError")
+          .mockResolvedValue(undefined);
+        const upsertConfigSpy = vi.spyOn(services.databaseService, "upsertNeatQueueConfig");
+        const interaction = aWizardModalSubmitWith({
+          customId: "edit_webhook_secret_modal",
+          inputCustomId: "other_input",
+          inputValue: "new-webhook-secret",
+          embedTitle: "Edit NeatQueue Integration for <#123456789>",
+        });
+
+        const { jobToComplete } = setupCommand.execute(interaction);
+        await Preconditions.checkExists(jobToComplete)();
+
+        expect(updateErrorSpy).toHaveBeenCalledWith(
+          "fake-token",
+          new Error("Webhook secret expected in modal submission"),
+        );
+        expect(upsertConfigSpy).not.toHaveBeenCalled();
       });
 
       it("shows delete confirmation when delete option selected", () => {

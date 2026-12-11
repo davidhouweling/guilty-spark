@@ -329,7 +329,12 @@ export function useSeriesDetailState(
   teamColors?: readonly TeamColor[],
 ): Pick<
   LiveTrackerViewModel,
-  "seriesDetail" | "seriesDetailStatus" | "seriesDetailError" | "detailViewModel" | "seriesAnalyticsByMatchId"
+  | "seriesDetail"
+  | "seriesDetailStatus"
+  | "seriesDetailError"
+  | "detailViewModel"
+  | "seriesAnalyticsByMatchId"
+  | "pendingMatchHeaders"
 > {
   const { model } = useLiveTrackerContext();
   const presenter = useMemo(() => new SeriesDetailStatsViewModelPresenter(new StatsDetailController()), []);
@@ -357,5 +362,6 @@ export function useSeriesDetailState(
     seriesDetailError: model.seriesDetailError,
     detailViewModel,
     seriesAnalyticsByMatchId: model.seriesAnalyticsByMatchId,
+    pendingMatchHeaders: model.pendingMatchHeaders,
   };
 }

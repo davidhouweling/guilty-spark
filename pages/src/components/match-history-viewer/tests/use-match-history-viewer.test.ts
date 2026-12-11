@@ -13,8 +13,6 @@ import {
   aFakeMatchAnalyticsServiceWith,
 } from "../../../services/stats/fakes/match-analytics.fake";
 import { aFakeSeriesMatchesServiceWith } from "../../../services/series-matches/fakes/series-matches.fake";
-import { aFakeHaloClientWith } from "../../../services/fakes/halo-client.fake";
-import { HaloMedalMetadataResolver } from "../../../services/halo/medal-metadata-resolver";
 import { useMatchHistoryViewer } from "../use-match-history-viewer";
 
 describe("useMatchHistoryViewer", () => {
@@ -38,7 +36,6 @@ describe("useMatchHistoryViewer", () => {
       }),
       matchAnalyticsService,
       seriesMatchesService,
-      medalMetadataResolver: new HaloMedalMetadataResolver(aFakeHaloClientWith()),
       gamertag: "Fake Spartan",
     };
     const individualTrackerSettingsService = aFakeIndividualTrackerSettingsServiceWith();
@@ -105,7 +102,6 @@ describe("useMatchHistoryViewer", () => {
       individualTrackerService: aFakeIndividualTrackerServiceWith(),
       matchAnalyticsService: aFakeMatchAnalyticsServiceWith(),
       seriesMatchesService,
-      medalMetadataResolver: new HaloMedalMetadataResolver(aFakeHaloClientWith()),
       gamertag: "Fake Spartan",
     };
     const mounted = renderHook(

@@ -1,7 +1,7 @@
 import type { GameVariantCategory, MatchStats } from "halo-infinite-api";
 import type { MedalEntry } from "@guilty-spark/shared/halo/medals";
 import type { MatchAnalytics } from "@guilty-spark/shared/contracts/stats/match-analytics";
-import type { SeriesAggregation } from "@guilty-spark/shared/contracts/stats/detail";
+import type { CoreMatchDetail, SeriesAggregation } from "@guilty-spark/shared/contracts/stats/detail";
 import type { TeamColor } from "../../components/team-colors/team-colors";
 import type { ScoreProgressionViewData } from "../../components/stats/score-progression/types";
 import type { KillMatrixCrossTeamData, KillMatrixPivotData } from "./kill-matrix/types";
@@ -12,6 +12,7 @@ export interface MatchDetailAnalyticsInput {
   readonly teamColors: readonly TeamColor[];
   readonly teamSize: number | null;
   readonly teamNameByTeamId?: ReadonlyMap<number, string> | undefined;
+  readonly pendingCore?: boolean | undefined;
 }
 
 export interface MatchDetailAnalyticsData {
@@ -31,6 +32,37 @@ export interface MatchStatsData {
   players: MatchStatsPlayerData[];
   teamMedals: MedalEntry[];
 }
+
+export interface PendingCoreMedals {
+  readonly status: "pending";
+  readonly counts: readonly { readonly id: number; readonly count: number }[];
+}
+
+export interface CoreMatchStatsPlayer {
+  readonly playerId: string;
+  readonly name:
+    { readonly status: "pending"; readonly label: string } | { readonly status: "resolved"; readonly label: string };
+  readonly values: MatchStatsValues[];
+  readonly medals: PendingCoreMedals;
+}
+
+export interface CoreMatchStatsTeam {
+  readonly teamId: number;
+  readonly teamStats: MatchStatsValues[];
+  readonly players: CoreMatchStatsPlayer[];
+  readonly teamMedals: PendingCoreMedals;
+}
+
+// These rows use match-local team IDs, not configured series sides.
+// Pending fields require explicit table rendering; they are not enriched MatchStatsData.
+export type CoreMatchStats =
+  | {
+      readonly status: "resolved";
+      readonly matchId: string;
+      readonly data: CoreMatchStatsTeam[];
+      readonly assets: { readonly status: "pending" };
+    }
+  | Extract<CoreMatchDetail, { status: "unavailable" }>;
 
 export interface PlayerMedalProjection {
   readonly playerId: string;

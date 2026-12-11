@@ -10,7 +10,6 @@ import type { OverlayPreviewService } from "../../services/individual-tracker/ov
 import type { IndividualTrackerViewService } from "../../services/individual-tracker/view-types";
 import type { SeriesMatchesService } from "../../services/series-matches/types";
 import type { MatchAnalyticsService } from "../../services/stats/match-analytics-types";
-import type { HaloMedalMetadataResolver } from "../../services/halo/medal-metadata-resolver";
 import { createOverlayUrlsSection } from "../overlay-urls/create";
 import { createStatsHighlightsSection } from "../stats-highlights/create";
 import { snapshotToSettings, StreamerSettingsPresenter } from "../streamer-settings/streamer-settings-presenter";
@@ -38,7 +37,6 @@ export interface CreateOverlaySetupPageConfig {
   readonly individualTrackerViewService: IndividualTrackerViewService;
   readonly seriesMatchesService: SeriesMatchesService;
   readonly matchAnalyticsService: MatchAnalyticsService;
-  readonly medalMetadataResolver: HaloMedalMetadataResolver;
   readonly apiHost: string;
 }
 
@@ -305,12 +303,8 @@ export function createOverlaySetupPage(config: CreateOverlaySetupPageConfig): ()
     const presenter = useMemo(() => new OverlaySetupPresenter({ authService: config.authService, store }), [store]);
     const previewSeriesMatchesService = useMemo<SeriesMatchesService>(
       () => ({
-        getSeriesMatches: async (
-          matchIds,
-          _trackerId,
-          anchorMatchId,
-        ): ReturnType<SeriesMatchesService["getSeriesMatches"]> =>
-          config.seriesMatchesService.getSeriesMatches(matchIds, undefined, anchorMatchId),
+        getMatchCore: async (matchId): ReturnType<SeriesMatchesService["getMatchCore"]> =>
+          config.seriesMatchesService.getMatchCore(matchId),
         getMatchDetails: async (matchIds): ReturnType<SeriesMatchesService["getMatchDetails"]> =>
           config.seriesMatchesService.getMatchDetails(matchIds),
         getSeriesDetail: async (
@@ -340,14 +334,12 @@ export function createOverlaySetupPage(config: CreateOverlaySetupPageConfig): ()
           matchAnalyticsService: previewMatchAnalyticsService,
           seriesMatchesService: previewSeriesMatchesService,
           haloClient: config.haloClient,
-          medalMetadataResolver: config.medalMetadataResolver,
         }),
       [
         config.individualTrackerViewService,
         previewMatchAnalyticsService,
         previewSeriesMatchesService,
         config.haloClient,
-        config.medalMetadataResolver,
       ],
     );
     const ViewerPage = useMemo(
@@ -356,14 +348,8 @@ export function createOverlaySetupPage(config: CreateOverlaySetupPageConfig): ()
           individualTrackerViewService: config.individualTrackerViewService,
           matchAnalyticsService: previewMatchAnalyticsService,
           seriesMatchesService: previewSeriesMatchesService,
-          medalMetadataResolver: config.medalMetadataResolver,
         }),
-      [
-        config.individualTrackerViewService,
-        previewMatchAnalyticsService,
-        previewSeriesMatchesService,
-        config.medalMetadataResolver,
-      ],
+      [config.individualTrackerViewService, previewMatchAnalyticsService, previewSeriesMatchesService],
     );
     const LiveOverlayPage = useMemo(
       () =>
@@ -373,14 +359,12 @@ export function createOverlaySetupPage(config: CreateOverlaySetupPageConfig): ()
           matchAnalyticsService: config.matchAnalyticsService,
           seriesMatchesService: config.seriesMatchesService,
           haloClient: config.haloClient,
-          medalMetadataResolver: config.medalMetadataResolver,
         }),
       [
         config.followLiveService,
         config.haloClient,
         config.individualTrackerViewService,
         config.matchAnalyticsService,
-        config.medalMetadataResolver,
         config.seriesMatchesService,
       ],
     );

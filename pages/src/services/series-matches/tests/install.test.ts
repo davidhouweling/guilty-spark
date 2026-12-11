@@ -5,12 +5,8 @@ import { installSeriesMatchesService } from "../install";
 import { aFakeSeriesMatchesServiceWith } from "../fakes/series-matches.fake";
 
 describe("installSeriesMatchesService", () => {
-  it("preserves legacy fake overrides alongside complete prepared selections", async () => {
-    const service = aFakeSeriesMatchesServiceWith({ playerXuidToGametag: { player: "Name" } });
-    await expect(service.getSeriesMatches(["missing"])).resolves.toEqual({
-      playerXuidToGametag: { player: "Name" },
-      matches: [],
-    });
+  it("preserves complete prepared selections in the fake", async () => {
+    const service = aFakeSeriesMatchesServiceWith();
     const response = await service.getSeriesDetail("series", ["second", "first", "second"]);
     expect(response.matches.matchIds).toEqual(["second", "first", "second"]);
     expect(response.matches.results.map((result) => result.matchId)).toEqual(["second", "first", "second"]);
@@ -33,6 +29,17 @@ describe("installSeriesMatchesService", () => {
       status: "resolved",
       matchId: "match-1",
       detail: { matchId: "match-1" },
+    });
+    const core = await service.getMatchCore(" match-1 ");
+    expect(core).toMatchObject({
+      status: "resolved",
+      matchId: "match-1",
+      enrichment: { playerNames: "pending", medalMetadata: "pending", assets: "pending" },
+      detail: {
+        matchId: "match-1",
+        map: { name: null, thumbnailUrl: null },
+        teams: [{ seriesTeamId: null }, { seriesTeamId: null }],
+      },
     });
     const matchIds = Array.from({ length: 31 }, (_, index) => `match-${index.toString()}`);
     const series = await service.getSeriesDetail("series", matchIds);

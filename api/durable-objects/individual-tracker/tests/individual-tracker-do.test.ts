@@ -15,6 +15,7 @@ import type { HaloInfiniteClient, PlayerMatchHistory } from "halo-infinite-api";
 import type { MockProxy } from "vitest-mock-extended";
 import { mock } from "vitest-mock-extended";
 import type { IndividualTrackerStartRequest } from "@guilty-spark/shared/contracts/durable-objects/individual-tracker/lifecycle";
+import { individualTrackerStartContract } from "@guilty-spark/shared/contracts/durable-objects/individual-tracker/lifecycle";
 import type {
   SeriesStartedPayload,
   SeriesSubstitutedPayload,
@@ -185,6 +186,120 @@ describe("IndividualTrackerDO", () => {
   });
 
   describe("handleStart()", () => {
+    it("registers start lifetime before persisting and skips import when selection is omitted", async () => {
+      const waitUntilSpy = vi.spyOn(mockState, "waitUntil");
+      const response = await individualTrackerDO.fetch(
+        new Request("http://do/start", {
+          method: "POST",
+          body: JSON.stringify(createMockStartRequest()),
+        }),
+      );
+      const result = await individualTrackerStartContract.fromResponse(response);
+      expect(result.importResult).toBeUndefined();
+      expect(storageGetSpy).not.toHaveBeenCalled();
+      expect(getClientForUser).not.toHaveBeenCalled();
+      expect(waitUntilSpy).toHaveBeenCalledOnce();
+      expect(waitUntilSpy.mock.invocationCallOrder[0]).toBeLessThan(
+        Preconditions.checkExists(storagePutSpy.mock.invocationCallOrder[0]),
+      );
+      await expect(waitUntilSpy.mock.calls[0]?.[0]).resolves.toBeInstanceOf(Response);
+    });
+
+    it("retains started state after hydration failure and retries import without resetting", async () => {
+      storageGetSpy.mockImplementation(async () => Promise.resolve(lastPersistedState(storagePutSpy)));
+      ownerClient.getMatchStats.mockRejectedValue(new Error("upstream secret details"));
+      const selection = { matchIds: ["m1"], seriesGroups: [] };
+      const response = await individualTrackerDO.fetch(
+        new Request("http://do/start", {
+          method: "POST",
+          body: JSON.stringify(createMockStartRequest({ selection })),
+        }),
+      );
+      const result = await individualTrackerStartContract.fromResponse(response);
+      expect(response.status).toBe(200);
+      expect(result.state.trackerId).toBe("test-tracker-id");
+      expect(result.importResult).toEqual({ success: false, error: "Failed to hydrate matches: m1" });
+      expect(storagePutSpy).toHaveBeenCalledOnce();
+      const started = lastPersistedState(storagePutSpy);
+      expect(started.status).toBe("active");
+      expect(started.selectedMatchIds).toEqual([]);
+      ownerClient.getPlayerMatches.mockResolvedValueOnce([aFakePlayerMatch("new-game", "2024-11-26T12:01:00.000Z")]);
+      await individualTrackerDO.alarm();
+      expect(lastPersistedState(storagePutSpy).selectedMatchIds).toEqual(["new-game"]);
+      ownerClient.getMatchStats.mockResolvedValue(
+        aFakeMatchStatsWith({
+          MatchId: "m1",
+          Players: [aFakePlayerWith({ PlayerId: "test-xuid", Outcome: MatchOutcome.Win })],
+        }),
+      );
+      const retry = await individualTrackerDO.fetch(
+        new Request("http://do/select-matches", {
+          method: "PUT",
+          body: JSON.stringify({ ...selection, mergeExisting: true }),
+        }),
+      );
+      expect(retry.status).toBe(200);
+      expect(lastPersistedState(storagePutSpy)).toMatchObject({
+        trackerId: started.trackerId,
+        startTime: started.startTime,
+        selectedMatchIds: ["m1", "new-game"],
+      });
+      expect(storagePutSpy).toHaveBeenCalledTimes(3);
+    });
+
+    it("reports unexpected import errors without exposing internals or removing started state", async () => {
+      storageGetSpy.mockRejectedValue(new Error("private storage detail"));
+      const logSpy = vi.spyOn(services.logService, "error");
+      const response = await individualTrackerDO.fetch(
+        new Request("http://do/start", {
+          method: "POST",
+          body: JSON.stringify(createMockStartRequest({ selection: { matchIds: ["m1"], seriesGroups: [] } })),
+        }),
+      );
+      expect(await individualTrackerStartContract.fromResponse(response)).toMatchObject({
+        state: { trackerId: "test-tracker-id", status: "active" },
+        importResult: { success: false, error: "Failed to import selected matches" },
+      });
+      expect(logSpy).toHaveBeenCalledWith(new Error("private storage detail"), expect.any(Map));
+      expect(storageDeleteSpy).not.toHaveBeenCalled();
+      expect(storagePutSpy).toHaveBeenCalledOnce();
+    });
+
+    it("imports selected IDs and groups under the start lock before another write", async () => {
+      expect.assertions(5);
+      storageGetSpy.mockImplementation(async () => Promise.resolve(structuredClone(lastPersistedState(storagePutSpy))));
+      ownerClient.getMatchStats.mockImplementation(async (matchId) =>
+        Promise.resolve(
+          aFakeMatchStatsWith({
+            MatchId: matchId,
+            Players: [aFakePlayerWith({ PlayerId: "test-xuid", Outcome: MatchOutcome.Win })],
+          }),
+        ),
+      );
+      const selection = {
+        matchIds: ["m1", "m2"],
+        seriesGroups: [{ matchIds: ["m1", "m2"], titleOverride: "Finals", subtitleOverride: null }],
+      };
+      const start = individualTrackerDO.fetch(
+        new Request("http://do/start", {
+          method: "POST",
+          body: JSON.stringify(createMockStartRequest({ selection })),
+        }),
+      );
+      const pause = individualTrackerDO.fetch(new Request("http://do/pause", { method: "POST" }));
+      expect(await individualTrackerStartContract.fromResponse(await start)).toMatchObject({
+        importResult: { success: true },
+      });
+      expect((await pause).status).toBe(200);
+      expect(lastPersistedState(storagePutSpy)).toMatchObject({
+        status: "paused",
+        selectedMatchIds: ["m1", "m2"],
+        seriesGroupOverrides: selection.seriesGroups,
+      });
+      expect(storagePutSpy.mock.calls.map(([, state]) => state.status)).toEqual(["active", "active", "paused"]);
+      expect(ownerClient.getMatchStats).toHaveBeenCalledTimes(2);
+    });
+
     it("initializes state to active and returns sanitized state", async () => {
       const request = new Request("http://do/start", {
         method: "POST",
@@ -1009,11 +1124,11 @@ describe("IndividualTrackerDO", () => {
   });
 
   describe("handleSelectMatches()", () => {
-    const selectRequest = (matchIds: string[], seriesGroups: unknown[] = []): Request =>
+    const selectRequest = (matchIds: string[], seriesGroups: unknown[] = [], mergeExisting = false): Request =>
       new Request("http://do/select-matches", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ matchIds, seriesGroups }),
+        body: JSON.stringify({ matchIds, seriesGroups, mergeExisting }),
       });
 
     it("returns 404 when no state exists", async () => {
@@ -1022,6 +1137,50 @@ describe("IndividualTrackerDO", () => {
       const response = await individualTrackerDO.fetch(selectRequest(["match-1"]));
 
       expect(response.status).toBe(404);
+    });
+
+    it("merges selections and group overrides without trimming active series on import retry", async () => {
+      storageGetSpy.mockResolvedValue(
+        aFakeIndividualTrackerInternalStateWith({
+          matchIds: ["old-1", "old-2", "new-1", "new-2", "short"],
+          selectedMatchIds: ["new-1", "new-2"],
+          discoveredMatches: Object.fromEntries(
+            ["old-1", "old-2", "new-1", "new-2", "short"].map((matchId) => [
+              matchId,
+              aFakeIndividualTrackerMatchSummaryWith({ matchId }),
+            ]),
+          ),
+          seriesGroupOverrides: [
+            { matchIds: ["new-1", "new-2"], titleOverride: "New", subtitleOverride: null },
+            { matchIds: ["old-2", "old-1"], titleOverride: "Stale", subtitleOverride: null },
+          ],
+          activeSeries: {
+            title: "Active",
+            subtitle: null,
+            guildIconUrl: null,
+            teams: [],
+            matchIds: ["new-1", "short"],
+            startedAt: new Date().toISOString(),
+            isActive: true,
+          },
+        }),
+      );
+      const groups = [{ matchIds: ["old-1", "old-2"], titleOverride: "Chosen", subtitleOverride: null }];
+      const response = await individualTrackerDO.fetch(selectRequest(["old-1", "old-2"], groups, true));
+
+      expect(response.status).toBe(200);
+      const updated = lastPersistedState(storagePutSpy);
+      expect(updated.selectedMatchIds).toEqual(["new-1", "new-2", "old-1", "old-2"]);
+      expect(updated.activeSeries?.matchIds).toEqual(["new-1", "short"]);
+      expect(updated.seriesGroupOverrides).toEqual([
+        { matchIds: ["new-1", "new-2"], titleOverride: "New", subtitleOverride: null },
+        ...groups,
+      ]);
+
+      storageGetSpy.mockResolvedValue(updated);
+      storagePutSpy.mockClear();
+      expect((await individualTrackerDO.fetch(selectRequest(["old-1", "old-2"], groups, true))).status).toBe(200);
+      expect(storagePutSpy).not.toHaveBeenCalled();
     });
 
     it("sets selectedMatchIds from the request body and returns success", async () => {
@@ -2099,13 +2258,16 @@ describe("IndividualTrackerDO", () => {
       expect(persisted.discoveredMatches["match-matchmaking"]?.isMatchmaking).toBe(true);
     });
 
-    it("retires the active series to history when a newer matchmaking match appears in the same batch", async () => {
+    it("retires the active series with healed identities when a newer matchmaking match appears in the same batch", async () => {
       ownerClient.getPlayerMatches
         .mockResolvedValueOnce([
           aFakePlayerMatch("match-matchmaking", "2024-11-26T11:32:00.000Z", 2, "PT5M", true),
           aFakePlayerMatch("match-custom-older", "2024-11-26T11:25:00.000Z", 2, "PT5M", false),
         ])
         .mockResolvedValueOnce([]);
+      ownerClient.getUsers.mockResolvedValue([
+        { xuid: "1111111111", gamertag: "Alpha", gamerpic: { small: "", medium: "", large: "", xlarge: "" } },
+      ]);
       storageGetSpy.mockResolvedValue(
         aFakeIndividualTrackerInternalStateWith({
           startTime: now.toISOString(),
@@ -2121,7 +2283,24 @@ describe("IndividualTrackerDO", () => {
             title: "Active Series",
             subtitle: "Customs",
             guildIconUrl: null,
-            teams: [],
+            teams: [
+              {
+                id: 0,
+                name: "Eagle",
+                players: [
+                  { discordId: null, discordName: null, gamertag: "Alpha", xboxId: null, currentRank: 1200 },
+                  { discordId: null, discordName: null, gamertag: "Bravo", xboxId: "2222222222" },
+                ],
+              },
+              {
+                id: 1,
+                name: "Cobra",
+                players: [
+                  { discordId: null, discordName: null, gamertag: "Charlie", xboxId: "3333333333" },
+                  { discordId: null, discordName: null, gamertag: "Delta", xboxId: "4444444444" },
+                ],
+              },
+            ],
             matchIds: ["series-custom-existing"],
             startedAt: "2024-11-26T11:00:00.000Z",
             isActive: true,
@@ -2143,6 +2322,11 @@ describe("IndividualTrackerDO", () => {
       expect(persisted.matchIds).toEqual(["series-custom-existing", "match-custom-older", "match-matchmaking"]);
       expect(persisted.discoveredMatches["match-matchmaking"]?.isMatchmaking).toBe(true);
       expect(persisted.discoveredMatches["match-custom-older"]?.isMatchmaking).toBe(false);
+      expect(persisted.completedSeries?.[0]?.teams[0]?.players[0]).toMatchObject({
+        xboxId: "1111111111",
+        gamertag: "Alpha",
+        currentRank: 1200,
+      });
     });
 
     it("retires the active series to history when an older matchmaking match is the boundary", async () => {
@@ -2976,6 +3160,130 @@ describe("IndividualTrackerDO", () => {
         "0:1111111111,2222222222|1:3333333333,4444444444",
       );
       expect(afterSecond.activeSeries?.matchIds).toEqual(["match-new"]);
+    });
+
+    it("heals named identities after match enrichment without replacing captured metadata", async () => {
+      ownerClient.getPlayerMatches
+        .mockResolvedValueOnce([aFakePlayerMatch("match-new", "2024-11-26T11:30:00.000Z")])
+        .mockResolvedValue([]);
+      ownerClient.getMatchStats.mockRejectedValueOnce(new Error("stats not ready"));
+      ownerClient.getUsers.mockResolvedValue([
+        { xuid: "1111111111", gamertag: "ALPHA", gamerpic: { small: "", medium: "", large: "", xlarge: "" } },
+        { xuid: "3333333333", gamertag: "Charlie", gamerpic: { small: "", medium: "", large: "", xlarge: "" } },
+      ]);
+      const state = aFakeIndividualTrackerInternalStateWith({
+        searchStartTime: "2024-11-26T11:00:00.000Z",
+        matchIds: [],
+        discoveredMatches: {},
+        activeSeries: {
+          title: "Series",
+          subtitle: null,
+          guildIconUrl: null,
+          startedAt: "2024-11-26T11:00:00.000Z",
+          isActive: true,
+          matchIds: [],
+          teams: [
+            {
+              id: 0,
+              name: "A",
+              players: [
+                { discordId: "d1", discordName: "D1", gamertag: "Alpha", xboxId: null, currentRank: 1200 },
+                { discordId: null, discordName: null, gamertag: "Bravo", xboxId: "2222222222" },
+              ],
+            },
+            {
+              id: 1,
+              name: "B",
+              players: [
+                { discordId: null, discordName: null, gamertag: null, xboxId: "3333333333" },
+                { discordId: null, discordName: null, gamertag: "Delta", xboxId: "4444444444" },
+              ],
+            },
+          ],
+        },
+      });
+      storageGetSpy.mockResolvedValue(state);
+
+      await individualTrackerDO.alarm();
+      expect(lastPersistedState(storagePutSpy).activeSeries?.teams[0]?.players[0]?.xboxId).toBeNull();
+      await individualTrackerDO.alarm();
+
+      const persisted = lastPersistedState(storagePutSpy);
+      expect(persisted.activeSeries?.matchIds).toEqual(["match-new"]);
+      expect(persisted.activeSeries?.teams[0]?.players[0]).toMatchObject({
+        gamertag: "Alpha",
+        xboxId: "1111111111",
+        discordId: "d1",
+        currentRank: 1200,
+      });
+      expect(persisted.activeSeries?.teams[1]?.players[0]?.gamertag).toBe("Charlie");
+    });
+
+    it("leaves ambiguous roster identities unresolved", async () => {
+      ownerClient.getPlayerMatches.mockResolvedValue([]);
+      ownerClient.getUsers.mockResolvedValue([
+        { xuid: "1111111111", gamertag: "Alpha", gamerpic: { small: "", medium: "", large: "", xlarge: "" } },
+        { xuid: "2222222222", gamertag: "alpha", gamerpic: { small: "", medium: "", large: "", xlarge: "" } },
+      ]);
+      storageGetSpy.mockResolvedValue(
+        aFakeIndividualTrackerInternalStateWith({
+          matchIds: ["match-old"],
+          discoveredMatches: {
+            "match-old": aFakeIndividualTrackerMatchSummaryWith({
+              matchId: "match-old",
+              isMatchmaking: false,
+              teamRosterSignature: "0:1111111111,2222222222|1:3333333333,4444444444",
+            }),
+          },
+          activeSeries: {
+            title: "Series",
+            subtitle: null,
+            guildIconUrl: null,
+            startedAt: "2024-11-26T11:00:00.000Z",
+            isActive: true,
+            matchIds: ["match-old"],
+            teams: [
+              { id: 0, name: "A", players: [{ discordId: null, discordName: null, gamertag: "Alpha", xboxId: null }] },
+            ],
+          },
+        }),
+      );
+
+      await individualTrackerDO.alarm();
+      expect(lastPersistedState(storagePutSpy).activeSeries?.teams[0]?.players[0]?.xboxId).toBeNull();
+    });
+
+    it("resolves identities when discovered custom matches contain more than 100 candidates", async () => {
+      const xuids = Array.from({ length: 101 }, (_, index) => String(index + 1));
+      const userService = services.haloService.withUserClient(ownerClient);
+      vi.spyOn(services.haloService, "withUserClient").mockReturnValue(userService);
+      const lookup = vi.spyOn(userService, "getUsersByXuids").mockResolvedValue([{ xuid: "101", gamertag: "Alpha" }]);
+      storageGetSpy.mockResolvedValue(
+        aFakeIndividualTrackerInternalStateWith({
+          matchIds: ["match-old"],
+          discoveredMatches: {
+            "match-old": aFakeIndividualTrackerMatchSummaryWith({
+              teamRosterSignature: `0:${xuids.join(",")}|1:102`,
+              teamOutcomes: [],
+            }),
+          },
+          activeSeries: {
+            title: "Series",
+            subtitle: null,
+            guildIconUrl: null,
+            startedAt: "2024-11-26T11:00:00.000Z",
+            isActive: true,
+            matchIds: ["match-old"],
+            teams: [
+              { id: 0, name: "A", players: [{ discordId: null, discordName: null, gamertag: "Alpha", xboxId: null }] },
+            ],
+          },
+        }),
+      );
+
+      await individualTrackerDO.alarm();
+      expect(lookup).toHaveBeenCalledWith([...xuids, "102"], { propagateFailures: true });
+      expect(lastPersistedState(storagePutSpy).activeSeries?.teams[0]?.players[0]?.xboxId).toBe("101");
     });
 
     it("does not retroactively attach a backfilled match with an invalid (NaN) duration to the active series", async () => {
@@ -5373,6 +5681,55 @@ describe("IndividualTrackerDO", () => {
         },
       ]);
     });
+
+    it.each([
+      { oldIds: ["111"], members: ["Alpha"], preserve: true },
+      { oldIds: ["111"], members: ["Beta"], preserve: true },
+      { oldIds: [null], members: ["Alpha"], preserve: false },
+      { oldIds: ["222"], members: ["Alpha"], preserve: false },
+      { oldIds: ["111", "111"], members: ["Beta"], preserve: false },
+      { oldIds: ["111"], members: ["Alpha", "Beta"], preserve: false },
+    ])(
+      "preserves captures only for unique XUIDs with previous IDs $oldIds and members $members",
+      async ({ oldIds, members, preserve }) => {
+        expect.assertions(3);
+        const userService = services.haloService.withUserClient(ownerClient);
+        vi.spyOn(services.haloService, "withUserClient").mockReturnValue(userService);
+        vi.spyOn(userService, "getUserByGamertag").mockImplementation(async (gamertag) =>
+          Promise.resolve({ xuid: "111", gamertag }),
+        );
+        vi.spyOn(userService, "getRankedArenaCsrs").mockResolvedValue(new Map());
+        vi.spyOn(userService, "getPlayersEsras").mockResolvedValue(
+          new Map([["111", { esra: 1700, lastRankedGamePlayed: "2024-11-26T12:00:00.000Z" }]]),
+        );
+        const previous = oldIds.map((xboxId) => ({
+          discordId: "discord",
+          discordName: "Name",
+          gamertag: "Alpha",
+          xboxId,
+          currentRank: 1234,
+          currentRankSubTier: null,
+          esra: null,
+        }));
+        storageGetSpy.mockResolvedValue(
+          aFakeIndividualTrackerInternalStateWith({
+            activeSeries: { ...anActiveSeries(), teams: [{ id: 0, name: "A", players: previous }] },
+          }),
+        );
+
+        await individualTrackerDO.fetch(editSeriesRequest({ teams: [{ name: "A", members }] }));
+        const player = lastPersistedState(storagePutSpy).activeSeries?.teams[0]?.players[0];
+        if (preserve) {
+          expect(player).toEqual(Preconditions.checkExists(previous[0]));
+          expect(player).not.toHaveProperty("lastRankedGamePlayed");
+          expect(player).not.toHaveProperty("currentRankTier");
+        } else {
+          expect(player).toMatchObject({ xboxId: "111", currentRank: null, esra: 1700 });
+          expect(player?.lastRankedGamePlayed).toBe("2024-11-26T12:00:00.000Z");
+          expect(player?.gamertag).toBe(members[0]);
+        }
+      },
+    );
 
     it("broadcasts view state after edit", async () => {
       const webSocketAdapter = aFakeWebSocketHibernationAdapter();

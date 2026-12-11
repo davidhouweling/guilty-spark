@@ -1,5 +1,5 @@
 import type React from "react";
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type { IndividualTrackerService } from "../../../services/individual-tracker/types";
 import { AddTrackerDialogPresenter } from "./add-tracker-dialog-presenter";
 import { AddTrackerDialogStore } from "./add-tracker-dialog-store";
@@ -13,6 +13,8 @@ export interface AddTrackerDialogSectionProps {
   readonly isOpen: boolean;
   readonly onClose: () => void;
   readonly onTrackerStarted: () => void;
+  readonly onStartUnconfirmedClosed?: (() => void) | undefined;
+  readonly onImportPendingClosed: () => void;
 }
 
 interface AddTrackerDialogSectionInternalProps extends AddTrackerDialogSectionProps {
@@ -24,9 +26,16 @@ function AddTrackerDialogSectionInternal({
   isOpen,
   onClose,
   onTrackerStarted,
+  onStartUnconfirmedClosed,
+  onImportPendingClosed,
 }: AddTrackerDialogSectionInternalProps): React.ReactElement {
   const onTrackerStartedRef = useRef(onTrackerStarted);
   onTrackerStartedRef.current = onTrackerStarted;
+  const onStartUnconfirmedClosedRef = useRef(onStartUnconfirmedClosed);
+  onStartUnconfirmedClosedRef.current = onStartUnconfirmedClosed;
+  const onImportPendingClosedRef = useRef(onImportPendingClosed);
+  onImportPendingClosedRef.current = onImportPendingClosed;
+  const notifiedImportClose = useRef(false);
 
   const { individualTrackerService } = config;
   const store = useMemo(() => new AddTrackerDialogStore(), []);
@@ -38,14 +47,15 @@ function AddTrackerDialogSectionInternal({
         onTrackerStarted: (): void => {
           onTrackerStartedRef.current();
         },
+        onStartUnconfirmedClosed: (): void => {
+          onStartUnconfirmedClosedRef.current?.();
+        },
       }),
     [store, individualTrackerService],
   );
 
-  useEffect(() => {
-    if (!isOpen) {
-      presenter.reset();
-    }
+  useLayoutEffect(() => {
+    presenter.setOpen(isOpen);
   }, [presenter, isOpen]);
 
   useEffect(() => {
@@ -60,6 +70,15 @@ function AddTrackerDialogSectionInternal({
     () => store.getSnapshot(),
   );
 
+  useLayoutEffect(() => {
+    if (isOpen) {
+      notifiedImportClose.current = false;
+    } else if (snapshot.importError != null && !notifiedImportClose.current) {
+      notifiedImportClose.current = true;
+      onImportPendingClosedRef.current();
+    }
+  }, [isOpen, snapshot.importError]);
+
   const model = useMemo(() => AddTrackerDialogPresenter.present(snapshot), [snapshot]);
 
   const handleLoadMore = useCallback(async (): Promise<void> => {
@@ -70,11 +89,15 @@ function AddTrackerDialogSectionInternal({
     <AddTrackerDialog
       open={isOpen}
       busy={model.busy}
+      importing={model.importing}
+      importError={model.importError}
+      completion={model.completion}
       query={model.query}
       searching={model.searching}
       searchError={model.searchError}
       result={model.result}
       visibleMatches={model.visibleMatches}
+      hasUnavailableMatchDetails={model.hasUnavailableMatchDetails}
       activeGroupings={model.activeGroupings}
       loadingMatches={model.loadingMatches}
       hasMore={model.hasMore}
@@ -82,7 +105,11 @@ function AddTrackerDialogSectionInternal({
       seriesGroups={model.seriesGroups}
       hideShortGames={model.hideShortGames}
       canStart={model.canStart}
-      onClose={onClose}
+      onClose={(): void => {
+        if (!store.getSnapshot().busy) {
+          onClose();
+        }
+      }}
       onQueryChange={(value): void => {
         presenter.setQuery(value);
       }}

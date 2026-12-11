@@ -26,8 +26,6 @@ import {
   aFakeTrackerSeriesGroupWith,
   aFakeTrackerViewStateWith,
 } from "../../../../services/individual-tracker/fakes/view.fake";
-import { ComponentLoaderStatus } from "../../../component-loader/component-loader";
-import { aFakeMatchStatsWith } from "../../../../controllers/stats/fakes/data";
 import { StatsDetailController } from "../../../../controllers/stats/stats-detail-controller";
 import { buildViewerRenderModel } from "../../viewer/viewer-render-model";
 import { IndividualTrackerOverlayPresenter } from "../individual-tracker-overlay-presenter";
@@ -36,11 +34,12 @@ import { IndividualTrackerOverlay } from "../individual-tracker-overlay";
 import { OverlayPagePresenter } from "../overlay-page-presenter";
 import { OverlayPageStore } from "../overlay-page-store";
 import { projectStandaloneMatchStats } from "../standalone-match-stats";
-import { aFakeHaloClientWith } from "../../../../services/fakes/halo-client.fake";
-import { HaloMedalMetadataResolver } from "../../../../services/halo/medal-metadata-resolver";
+import { aFakeCondensedMatchStatsWith } from "../fakes/overlay-match-stats.fake";
 import { aFakeMatchAnalyticsServiceWith } from "../../../../services/stats/fakes/match-analytics.fake";
 import { aFakeSeriesMatchesServiceWith } from "../../../../services/series-matches/fakes/series-matches.fake";
 import containerStyles from "../../../container/container.module.css";
+import { aFakeSeriesDetailWithRosterChanges } from "../../../series-stats/fakes/series-detail-team-swap.fake";
+import { SeriesDetailStatsViewModelPresenter } from "../../../series-stats/series-detail-stats-view-model-presenter";
 
 function aRenderModel(
   overrides?: Parameters<typeof aFakeTrackerViewStateWith>[0],
@@ -173,12 +172,86 @@ function installTeamDetailsSwapSpy(): {
 }
 
 describe("IndividualTrackerOverlay", () => {
+  it("shows shared inferred changes on a selected series match", async () => {
+    const data = aFakeSeriesDetailWithRosterChanges();
+    const store = new OverlayPageStore();
+    const seriesMatchesService = aFakeSeriesMatchesServiceWith();
+    vi.spyOn(seriesMatchesService, "getSeriesDetail").mockResolvedValue(data);
+    const presenter = new OverlayPagePresenter({
+      store,
+      matchAnalyticsService: aFakeMatchAnalyticsServiceWith(),
+      seriesMatchesService,
+    });
+    const renderModel = aRenderModel({
+      matches: data.matches.matchIds.map((matchId) => aFakeTrackerMatchSummaryWith({ matchId })),
+      series: [aFakeTrackerSeriesGroupWith({ id: data.seriesId, matchIds: data.matches.matchIds })],
+    });
+    const expected = new SeriesDetailStatsViewModelPresenter(new StatsDetailController())
+      .present(data)
+      .matchDetails.find((detail) => detail.matchId === "match-two")?.rosterNotices;
+    expect(expected).toHaveLength(2);
+    presenter.preloadTimelineMatchStats(renderModel.timeline);
+    await waitFor(() => {
+      expect(store.getSnapshot().seriesDetailsById.get(data.seriesId)?.status).toBe("loaded");
+    });
+    presenter.selectMatch("match-two", renderModel.timeline);
+    await waitFor(() => {
+      expect(presenter.present(store.getSnapshot()).matchStatsPanelState?.status).toBe("loaded");
+    });
+    const model = presenter.present(store.getSnapshot());
+    expect(model.matchStatsPanelState).toMatchObject({ status: "loaded", rosterNotices: expected });
+    const { rerender } = render(
+      <IndividualTrackerOverlay
+        {...aPropsWith({
+          renderModel,
+          selectedMatchId: "match-two",
+          matchStatsState: model.matchStatsState ?? undefined,
+          matchStatsPanelState: model.matchStatsPanelState,
+        })}
+      />,
+    );
+    expect(screen.getAllByText(/^Inferred roster change/).map((notice) => notice.textContent)).toEqual(expected);
+    store.setSeriesDetailsState(data.seriesId, { status: "loading" });
+    const refreshing = presenter.present(store.getSnapshot());
+    rerender(
+      <IndividualTrackerOverlay
+        {...aPropsWith({
+          renderModel,
+          selectedMatchId: "match-two",
+          matchStatsState: refreshing.matchStatsState ?? undefined,
+          matchStatsPanelState: refreshing.matchStatsPanelState,
+        })}
+      />,
+    );
+    expect(screen.queryByText(/roster change between matches/)).not.toBeInTheDocument();
+    store.setSeriesDetailsState(data.seriesId, {
+      status: "loaded",
+      seriesId: data.seriesId,
+      data,
+      analyticsByMatchId: new Map(),
+    });
+    presenter.selectMatch("match-one", renderModel.timeline);
+    const earlier = presenter.present(store.getSnapshot());
+    rerender(
+      <IndividualTrackerOverlay
+        {...aPropsWith({
+          renderModel,
+          selectedMatchId: "match-one",
+          matchStatsState: earlier.matchStatsState ?? undefined,
+          matchStatsPanelState: earlier.matchStatsPanelState,
+        })}
+      />,
+    );
+    expect(screen.queryByText(/roster change between matches/)).not.toBeInTheDocument();
+    presenter.dispose();
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
     cleanup();
   });
 
-  it("shows projected standalone medals without warning on the overlay or fetching raw stats", async () => {
+  it("shows projected standalone medals without warning on the overlay", async () => {
     const first = aFakePlayerWith({
       playerId: "first",
       gamertag: "Same",
@@ -211,8 +284,6 @@ describe("IndividualTrackerOverlay", () => {
       players: [second, first],
     });
     const store = new OverlayPageStore();
-    const haloClient = aFakeHaloClientWith();
-    const rawFetch = vi.spyOn(haloClient, "getMatchStats");
     const matchAnalyticsService = aFakeMatchAnalyticsServiceWith();
     const analytics = vi.spyOn(matchAnalyticsService, "getBatchMatchAnalytics");
     const seriesMatchesService = aFakeSeriesMatchesServiceWith();
@@ -222,8 +293,6 @@ describe("IndividualTrackerOverlay", () => {
     });
     const presenter = new OverlayPagePresenter({
       store,
-      haloClient,
-      medalMetadataResolver: new HaloMedalMetadataResolver(haloClient),
       matchAnalyticsService,
       seriesMatchesService,
     });
@@ -323,7 +392,6 @@ describe("IndividualTrackerOverlay", () => {
     rerender(<IndividualTrackerOverlay {...props} viewModel={filtered} />);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(details).toHaveBeenCalledOnce();
-    expect(rawFetch).not.toHaveBeenCalled();
   });
 
   it("renders without crashing when the timeline is empty", () => {
@@ -362,19 +430,7 @@ describe("IndividualTrackerOverlay", () => {
       <IndividualTrackerOverlay
         {...aPropsWith({
           renderModel: aRenderModel({ matches: [aFakeTrackerMatchSummaryWith({ matchId: "m-1" })] }),
-          matchStatsState: {
-            status: "loaded",
-            stats: aFakeMatchStatsWith(),
-            playerMap: new Map([
-              ["1111111111", "Alpha"],
-              ["2222222222", "Bravo"],
-              ["3333333333", "Charlie"],
-              ["4444444444", "Delta"],
-            ]),
-            medalMetadata: {},
-            analytics: null,
-            analyticsStatus: ComponentLoaderStatus.LOADED,
-          },
+          matchStatsState: aFakeCondensedMatchStatsWith("m-1"),
           selectedMatchId: "m-1",
         })}
       />,
@@ -474,19 +530,7 @@ describe("IndividualTrackerOverlay", () => {
       <IndividualTrackerOverlay
         {...aPropsWith({
           renderModel: aRenderModel({ matches: [aFakeTrackerMatchSummaryWith({ matchId: "m-1" })] }),
-          matchStatsState: {
-            status: "loaded",
-            stats: aFakeMatchStatsWith(),
-            playerMap: new Map([
-              ["1111111111", "Alpha"],
-              ["2222222222", "Bravo"],
-              ["3333333333", "Charlie"],
-              ["4444444444", "Delta"],
-            ]),
-            medalMetadata: {},
-            analytics: null,
-            analyticsStatus: ComponentLoaderStatus.LOADED,
-          },
+          matchStatsState: aFakeCondensedMatchStatsWith("m-1"),
           selectedMatchId: "m-1",
           onDeselect,
         })}

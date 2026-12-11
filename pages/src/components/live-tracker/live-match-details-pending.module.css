@@ -1,0 +1,32 @@
+.pendingMatches {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.matchesHeading {
+  margin: 0;
+}
+
+.matchAnchor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  scroll-margin-top: 90px;
+}
+
+.pendingMatch {
+  background: var(--halo-bg-secondary, #0a0e14);
+  border: 1px solid color-mix(in srgb, var(--halo-teal-primary) 25%, transparent);
+  border-left: none;
+  border-right: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.pendingStatus {
+  color: var(--halo-gray, #9ca3af);
+  margin: 0;
+  padding: 0 var(--space-4) var(--space-4);
+}

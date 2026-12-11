@@ -5,7 +5,7 @@ import { Container } from "../container/container";
 import { SeriesStatsView as SharedSeriesStatsView } from "../series-stats/series-stats";
 import type { SeriesStatsViewModel as DiscordSeriesStatsViewModel } from "../series-stats/types";
 import type { ViewMode } from "../view-mode/view-mode-selector";
-import { ArchiveSettingsTrigger } from "./settings/archive-settings-trigger";
+import { SettingsCog } from "../settings-cog/settings-cog";
 import styles from "./discord-series-stats.module.css";
 
 interface DiscordSeriesStatsViewProps extends DiscordSeriesStatsViewModel {
@@ -13,15 +13,6 @@ interface DiscordSeriesStatsViewProps extends DiscordSeriesStatsViewModel {
   readonly stableTeamSlotsAvailable: boolean;
   readonly onOpenSettings: () => void;
   readonly onAnalyticsTabSelected?: ((module: AnalyticsModule, matchId?: string) => void) | undefined;
-}
-
-function emojifySeriesScore(seriesScore: string): string {
-  const teamScores = seriesScore.split(":").map((score) => score.trim());
-  if (teamScores.length !== 2) {
-    return seriesScore;
-  }
-
-  return `🦅${teamScores[0]}:${teamScores[1]}🐍`;
 }
 
 function getQueueTitle(title: string): string {
@@ -38,7 +29,7 @@ export function DiscordSeriesStatsView({
   onAnalyticsTabSelected,
   ...stats
 }: DiscordSeriesStatsViewProps): ReactElement {
-  const documentTitle = `${getQueueTitle(title)} (${emojifySeriesScore(stats.seriesScore)}) | ${subtitle} Stats - Guilty Spark`;
+  const documentTitle = `${getQueueTitle(title)} (${stats.seriesScore}) | ${subtitle} Stats - Guilty Spark`;
 
   return (
     <>
@@ -51,7 +42,7 @@ export function DiscordSeriesStatsView({
             </Heading>
             <div className={styles.headerSubtitle}>{subtitle}</div>
           </div>
-          <ArchiveSettingsTrigger onClick={onOpenSettings} />
+          <SettingsCog ariaLabel="Open series settings" onClick={onOpenSettings} />
         </div>
       </Container>
       <div className={styles.content}>

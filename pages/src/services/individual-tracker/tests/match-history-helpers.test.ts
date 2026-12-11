@@ -1,13 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { MapAsset, MatchStats, PlaylistCsrContainer } from "halo-infinite-api";
-import { buildMatchResultString, buildTeams } from "@guilty-spark/shared/halo/match-history";
-import {
-  formatDisplayDateTime,
-  getCsrLabel,
-  getMapThumbnailUrl,
-  getRankAndCsrLabels,
-  getRankLabel,
-} from "../match-history-helpers";
+import type { MatchStats, PlaylistCsrContainer } from "halo-infinite-api";
+import { buildTeams } from "@guilty-spark/shared/halo/match-history";
+import { formatDisplayDateTime, getCsrLabel, getRankAndCsrLabels, getRankLabel } from "../match-history-helpers";
 
 describe("formatDisplayDateTime", () => {
   it("formats a valid ISO date string into a human-readable date-time", () => {
@@ -21,49 +15,6 @@ describe("formatDisplayDateTime", () => {
     const result = formatDisplayDateTime("not-a-date");
 
     expect(result).toBe("Unknown time");
-  });
-});
-
-describe("getMapThumbnailUrl", () => {
-  function aMapAsset(filePaths: string[], prefix = "https://cdn.example.com/"): MapAsset {
-    return {
-      Files: {
-        Prefix: prefix,
-        FileRelativePaths: filePaths,
-      },
-    } as unknown as MapAsset;
-  }
-
-  it("returns the thumbnail URL when a thumbnail file path exists", () => {
-    const asset = aMapAsset(["images/thumbnail.png", "images/hero.png"]);
-
-    expect(getMapThumbnailUrl(asset)).toBe("https://cdn.example.com/images/thumbnail.png");
-  });
-
-  it("falls back to the hero file when no thumbnail exists", () => {
-    const asset = aMapAsset(["images/hero.png"]);
-
-    expect(getMapThumbnailUrl(asset)).toBe("https://cdn.example.com/images/hero.png");
-  });
-
-  it("returns data:, when neither thumbnail nor hero file exists", () => {
-    const asset = aMapAsset(["images/other.png"]);
-
-    expect(getMapThumbnailUrl(asset)).toBe("data:,");
-  });
-});
-
-describe("buildMatchResultString", () => {
-  it("returns the outcome string when matchStats is null", () => {
-    expect(buildMatchResultString("Win", null)).toBe("Win");
-  });
-
-  it("formats the score from team stats", () => {
-    const matchStats = {
-      Teams: [{ Stats: { CoreStats: { Score: 50 } } }, { Stats: { CoreStats: { Score: 40 } } }],
-    } as unknown as MatchStats;
-
-    expect(buildMatchResultString("Win", matchStats)).toBe("Win - 50:40");
   });
 });
 

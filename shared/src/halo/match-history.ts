@@ -10,10 +10,6 @@ export function formatMatchResultString(outcome: string, scores: readonly number
   return `${outcome} - ${scoreString}`;
 }
 
-export function buildMatchResultString(outcome: string, matchStats: MatchStats | null): string {
-  return formatMatchResultString(outcome, matchStats?.Teams.map((team) => team.Stats.CoreStats.Score) ?? null);
-}
-
 export function buildTeams(
   matchStats: MatchStats | null,
   xuidToGamertag: ReadonlyMap<string, string>,

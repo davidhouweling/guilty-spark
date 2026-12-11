@@ -83,12 +83,12 @@ function hasUniqueOrientation(expected: readonly SeriesTeamRoster[], actual: rea
   return same !== swapped;
 }
 
-/** Aligns optional configured labels once, from the latest match with a usable numeric mapping. */
-export function resolveConfiguredSeriesTeamNames(
+/** Aligns configured roster order with numeric series IDs using the latest mapped match. */
+export function resolveConfiguredSeriesTeamIds(
   matches: readonly MatchStats[],
   mappings: ManualSeriesTeamMappings,
   context: ConfiguredTeamContext,
-): ReadonlyMap<number, string> | null {
+): readonly [number, number] | null {
   const expectedRosters = getConfiguredRosters(context);
   if (expectedRosters == null || context.substitutions.some((event) => event.teamIndex >= context.teams.length)) {
     return null;
@@ -110,14 +110,35 @@ export function resolveConfiguredSeriesTeamNames(
   if (orientation == null) {
     return null;
   }
-  const namesBySeriesTeamId = new Map<number, string>();
+  const seriesTeamIds: number[] = [];
   for (const entry of orientation) {
     const seriesTeamId = matchMapping.get(entry.matchTeamId);
-    const name = context.teams[entry.seriesTeamId]?.name;
-    if (seriesTeamId == null || name == null || name.trim().length === 0) {
+    if (seriesTeamId == null || seriesTeamIds[entry.seriesTeamId] != null) {
       return null;
     }
-    namesBySeriesTeamId.set(seriesTeamId, name);
+    seriesTeamIds[entry.seriesTeamId] = seriesTeamId;
+  }
+  const [first, second] = seriesTeamIds;
+  return first == null || second == null || first === second ? null : [first, second];
+}
+
+/** Aligns optional configured labels once, from the latest match with a usable numeric mapping. */
+export function resolveConfiguredSeriesTeamNames(
+  matches: readonly MatchStats[],
+  mappings: ManualSeriesTeamMappings,
+  context: ConfiguredTeamContext,
+): ReadonlyMap<number, string> | null {
+  const seriesTeamIds = resolveConfiguredSeriesTeamIds(matches, mappings, context);
+  if (seriesTeamIds == null) {
+    return null;
+  }
+  const namesBySeriesTeamId = new Map<number, string>();
+  for (const [teamIndex, team] of context.teams.entries()) {
+    const seriesTeamId = seriesTeamIds[teamIndex];
+    if (seriesTeamId == null || team.name.trim().length === 0) {
+      return null;
+    }
+    namesBySeriesTeamId.set(seriesTeamId, team.name);
   }
   return namesBySeriesTeamId.size === 2 ? namesBySeriesTeamId : null;
 }

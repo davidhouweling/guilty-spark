@@ -808,14 +808,12 @@ export function aWizardModalSubmitWith(opts: {
     data: {
       components: [
         {
-          components: [
-            {
-              custom_id: opts.inputCustomId,
-              type: ComponentType.TextInput,
-              value: opts.inputValue,
-            },
-          ],
-          type: ComponentType.ActionRow,
+          type: ComponentType.Label,
+          component: {
+            custom_id: opts.inputCustomId,
+            type: ComponentType.TextInput,
+            value: opts.inputValue,
+          },
         },
       ],
       custom_id: opts.customId,

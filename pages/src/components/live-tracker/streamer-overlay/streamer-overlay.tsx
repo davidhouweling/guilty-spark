@@ -22,6 +22,7 @@ import {
   useSeriesDetailActions,
   useLivePreSeriesState,
   useLivePreSeriesActions,
+  useMatchSubstitutions,
 } from "../live-tracker-context";
 import type { LiveTrackerNeatQueueStateRenderModel } from "../types";
 import { TopSection } from "../../streamer-overlay/top-section";
@@ -31,6 +32,7 @@ import type { OverlayTab } from "../../streamer-overlay/types";
 import { timeAgo } from "../../../services/time-ago";
 import { ComponentLoaderStatus } from "../../component-loader/component-loader";
 import { StatsPanelContent } from "./stats-panel";
+import { RosterNotices } from "./roster-notices";
 import styles from "./streamer-overlay.module.css";
 
 const DIFFICULTY_RANGE = new Map([
@@ -97,6 +99,7 @@ function NeatQueueStreamerOverlay({
   const seriesKillMatrix = useSeriesKillMatrix();
   const analyticsStatus = useAnalyticsStatus();
   const { detailViewModel, seriesDetailStatus, seriesDetailError, seriesDetail } = useSeriesDetailState(teamColors);
+  const matchSubstitutions = useMatchSubstitutions();
   const { onAnalyticsTabSelected, onRetrySeriesDetails } = useSeriesDetailActions();
   const livePreSeriesState = useLivePreSeriesState();
   const { onRetryLivePreSeries } = useLivePreSeriesActions();
@@ -429,6 +432,13 @@ function NeatQueueStreamerOverlay({
       }
       if (tabIndex === -1) {
         if (
+          matchSubstitutions.trailing.length > 0 ||
+          [...matchSubstitutions.byMatchId.values()].some((notices) => notices.length > 0) ||
+          detailViewModel?.matchDetails.some((detail) => (detail.rosterNotices?.length ?? 0) > 0) === true
+        ) {
+          return true;
+        }
+        if (
           isPreSeriesMode &&
           (neatQueueState.seriesStartedAt == null
             ? neatQueueState.playersAssociationData != null
@@ -448,6 +458,8 @@ function NeatQueueStreamerOverlay({
       seriesDetailStatus,
       seriesMatchCount,
       seriesStats,
+      matchSubstitutions,
+      detailViewModel,
     ],
   );
 
@@ -457,7 +469,15 @@ function NeatQueueStreamerOverlay({
       const selectedMatch = tabIndex >= 0 ? (neatQueueState.matches[tabIndex] ?? null) : null;
       const matchKillMatrix = tabIndex >= 0 ? (allMatchKillMatrix[tabIndex] ?? null) : null;
       const selectedMatchDetail = tabIndex >= 0 ? (detailViewModel?.matchDetails[tabIndex] ?? null) : null;
-      return (
+      const recorded =
+        tabIndex < 0
+          ? [...matchSubstitutions.byMatchId.values()].flat().concat(matchSubstitutions.trailing)
+          : (matchSubstitutions.byMatchId.get(selectedMatch?.matchId ?? "") ?? []);
+      const derived =
+        tabIndex < 0
+          ? (detailViewModel?.matchDetails.flatMap((detail) => detail.rosterNotices ?? []) ?? [])
+          : (selectedMatchDetail?.rosterNotices ?? []);
+      const panel = (
         <StatsPanelContent
           selectedTab={tabIndex}
           teams={neatQueueState.teams}
@@ -484,6 +504,12 @@ function NeatQueueStreamerOverlay({
           onAnalyticsTabSelected={onAnalyticsTabSelected}
         />
       );
+      return (
+        <>
+          <RosterNotices recorded={recorded} derived={derived} />
+          {panel}
+        </>
+      );
     },
     [
       allMatchStats,
@@ -504,6 +530,7 @@ function NeatQueueStreamerOverlay({
       preSeriesPlayersAssociationData,
       livePreSeriesState.livePreSeriesError,
       livePreSeriesState.livePreSeriesStatus,
+      matchSubstitutions,
     ],
   );
 

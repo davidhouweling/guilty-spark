@@ -1,16 +1,48 @@
+import type { CSSProperties } from "react";
 import type {
   LiveTrackerMatchSummary,
   LiveTrackerStatus,
   PlayerAssociationData,
 } from "@guilty-spark/shared/live-tracker/types";
 import type { MedalMetadata } from "@guilty-spark/shared/halo/medals";
-import type { SeriesDetailResponse } from "@guilty-spark/shared/contracts/stats/detail";
+import type {
+  CoreMatchDetail,
+  MatchDetail,
+  MatchDetailResult,
+  SeriesDetailResponse,
+} from "@guilty-spark/shared/contracts/stats/detail";
 import type { MatchStatsData } from "../../controllers/stats/types";
 import type { SeriesMetadata } from "../../controllers/stats/series-metadata";
 import type { ComponentLoaderStatus } from "../component-loader/component-loader";
 import type { KillMatrixCrossTeamData, KillMatrixPivotData } from "../../controllers/stats/kill-matrix/types";
-import type { SeriesMatchAnalyticsById, SeriesStatsViewModel } from "../series-stats/types";
-import type { LiveTrackerParams } from "./live-tracker-store";
+import type { SeriesMatchAnalyticsById, SeriesMatchDetail, SeriesStatsViewModel } from "../series-stats/types";
+import type { TeamColor } from "../team-colors/team-colors";
+import type { AllStreamerSettings } from "./settings/types";
+import type { LiveMatchCoreState, LiveTrackerParams } from "./live-tracker-store";
+
+type FullMatchRequestStatus =
+  | { readonly status: "pending" }
+  | { readonly status: "resolved" }
+  | { readonly status: "unavailable"; readonly reason: Extract<MatchDetailResult, { status: "unavailable" }>["reason"] }
+  | { readonly status: "error"; readonly message: string };
+
+export interface LiveFullMatchState {
+  // Retained detail may outlive a failed or pending refresh; request describes the latest attempt.
+  readonly detail: MatchDetail | null;
+  readonly request: FullMatchRequestStatus;
+}
+
+export type LiveReconciledMatch = {
+  readonly matchId: string;
+  // A usable retained full or core match can coexist with a failed full request.
+  readonly fullRequest: FullMatchRequestStatus;
+} & (
+  | { readonly status: "full"; readonly detail: MatchDetail }
+  | { readonly status: "core"; readonly core: Extract<CoreMatchDetail, { status: "resolved" }> }
+  | { readonly status: "pending" }
+  | { readonly status: "unavailable"; readonly reason: Extract<CoreMatchDetail, { status: "unavailable" }>["reason"] }
+  | { readonly status: "error"; readonly message: string }
+);
 
 export interface LiveTrackerPlayerRenderModel {
   readonly id: string;
@@ -34,6 +66,43 @@ export interface LiveTrackerMatchRenderModel {
   readonly startTime: string;
   readonly endTime: string;
   readonly gameInfo?: LiveTrackerMatchSummary["gameInfo"];
+}
+
+export type LiveTrackerMatchHeaderStyle = CSSProperties & { readonly "--match-bg": string };
+
+export interface LiveTrackerMatchHeaderMetadata {
+  readonly label: string;
+  readonly value: string;
+}
+
+export interface LiveTrackerPendingMatchHeaderViewModel {
+  readonly matchId: string;
+  readonly title: string;
+  readonly metadata: readonly LiveTrackerMatchHeaderMetadata[];
+  readonly backgroundStyle: LiveTrackerMatchHeaderStyle;
+  readonly gameModeIconUrl?: string;
+  readonly gameModeAlt: string;
+}
+
+export interface LiveProgressiveMatch {
+  readonly header: LiveTrackerPendingMatchHeaderViewModel;
+  readonly detail: SeriesMatchDetail | null;
+  readonly statusMessage: string | null;
+}
+
+export interface PendingMatchAnchor {
+  hash: string;
+  timedOut: boolean;
+}
+
+export interface LiveTrackerViewProps {
+  readonly progressiveMatches: readonly LiveProgressiveMatch[];
+  readonly teamColorsArray: TeamColor[];
+  readonly team1Color: string;
+  readonly team2Color: string;
+  readonly settings: AllStreamerSettings;
+  readonly setSettings: (settings: AllStreamerSettings) => void;
+  readonly onCoreRequestsEnabled: (enabled: boolean) => void;
 }
 
 export interface LiveTrackerSubstitutionRenderModel {
@@ -124,6 +193,7 @@ export interface LiveTrackerViewModel {
   readonly statusText: string;
   readonly statusClassName: string;
   readonly state: LiveTrackerStateRenderModel | null;
+  readonly pendingMatchHeaders: readonly LiveTrackerPendingMatchHeaderViewModel[];
   readonly sortedSubstitutions: readonly LiveTrackerSubstitutionRenderModel[];
   readonly matchSubstitutions: LiveTrackerMatchSubstitutions;
   readonly availablePlayers: readonly LiveTrackerAvailablePlayer[];
@@ -131,6 +201,8 @@ export interface LiveTrackerViewModel {
   readonly seriesDetail: SeriesDetailResponse | null;
   readonly seriesDetailStatus: ComponentLoaderStatus;
   readonly seriesDetailError: string | null;
+  readonly matchCoreById: ReadonlyMap<string, LiveMatchCoreState>;
+  readonly reconciledMatches: readonly LiveReconciledMatch[];
   readonly seriesAnalyticsByMatchId: SeriesMatchAnalyticsById;
   readonly detailViewModel: SeriesStatsViewModel | null;
   readonly allMatchStats: readonly { matchId: string; data: MatchStatsData[] | null }[];

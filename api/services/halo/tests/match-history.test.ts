@@ -30,6 +30,7 @@ function anInput(detail: MatchStats | null, matchId = detail?.MatchId ?? "missin
       Outcome: MatchOutcome.Win,
     }),
     detail,
+    detailStatus: detail == null ? "unavailable" : detail.MatchId === matchId ? "available" : "mismatched",
     mapName: "Aquarius",
     modeName: "Oddball",
     mapThumbnailUrl: "data:,",
@@ -101,6 +102,7 @@ describe("mapCondensedMatchHistoryPage", () => {
         modeName: "Oddball",
         mapThumbnailUrl: "data:,",
         outcome: "Win",
+        detailStatus: "available",
         isMatchmaking: false,
         matchmakingPlaylist: null,
         category: "custom",
@@ -145,6 +147,7 @@ describe("mapCondensedMatchHistoryPage", () => {
       score: null,
       trackedPlayerSummary: null,
       highlightContribution: null,
+      detailStatus: "unavailable",
     });
     expect(page.matches[1]).toMatchObject({
       teams: [["*Unknown*"]],
@@ -152,7 +155,12 @@ describe("mapCondensedMatchHistoryPage", () => {
       trackedPlayerSummary: null,
       highlightContribution: null,
     });
-    expect(page.matches[2]).toMatchObject({ matchId: "wrong-id", teamCount: null, score: null });
+    expect(page.matches[2]).toMatchObject({
+      matchId: "wrong-id",
+      teamCount: null,
+      score: null,
+      detailStatus: "mismatched",
+    });
   });
 
   it("preserves roster side swaps, page boundaries and unavailable barriers", () => {

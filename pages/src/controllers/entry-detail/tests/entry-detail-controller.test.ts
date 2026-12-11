@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from "vitest";
-import type { MockInstance } from "vitest";
 import type { MatchDetailResponse } from "@guilty-spark/shared/contracts/stats/detail";
 import type { AnalyticsModule, MatchAnalytics } from "@guilty-spark/shared/contracts/stats/match-analytics";
 import {
@@ -23,7 +22,6 @@ import {
   aFakeMatchAnalyticsServiceWith,
 } from "../../../services/stats/fakes/match-analytics.fake";
 import { aFakeSeriesMatchesServiceWith } from "../../../services/series-matches/fakes/series-matches.fake";
-import type { SeriesMatchesService } from "../../../services/series-matches/types";
 import type { MatchAnalyticsService } from "../../../services/stats/match-analytics-types";
 import { aFakeMatchAnalyticsWith } from "../../stats/kill-matrix/fakes/match-analytics.fake";
 import { StatsDetailController } from "../../stats/stats-detail-controller";
@@ -77,7 +75,6 @@ function setupSeries(
   controller: EntryDetailController;
   seriesMatchesService: ReturnType<typeof aFakeSeriesMatchesServiceWith>;
   matchAnalyticsService: MatchAnalyticsService;
-  legacySpy: MockInstance<SeriesMatchesService["getSeriesMatches"]>;
 } {
   const store = new IndividualTrackerViewerStore();
   store.setLoaded(
@@ -93,7 +90,6 @@ function setupSeries(
   const seriesMatchesService = aFakeSeriesMatchesServiceWith();
   vi.spyOn(seriesMatchesService, "getSeriesDetail").mockResolvedValue(response);
   const matchAnalyticsService: MatchAnalyticsService = aFakeMatchAnalyticsServiceWith();
-  const legacySpy = vi.spyOn(seriesMatchesService, "getSeriesMatches");
   const controller = new EntryDetailController({
     store,
     matchAnalyticsService,
@@ -103,7 +99,7 @@ function setupSeries(
     createSeriesAnalyticsController: (onChange): SeriesAnalyticsController =>
       new SeriesAnalyticsController({ matchAnalyticsService, trackerId: "tracker-one", onChange }),
   });
-  return { store, item, controller, seriesMatchesService, matchAnalyticsService, legacySpy };
+  return { store, item, controller, seriesMatchesService, matchAnalyticsService };
 }
 
 function getLoadedSeriesState(store: IndividualTrackerViewerStore, key = "series:series-1"): SeriesEntryLoadedState {
@@ -212,12 +208,12 @@ describe("EntryDetailController condensed series loading", () => {
     expect(getLoadedSeriesState(store)).toBe(firstState);
   });
 
-  it("preserves partial unavailable results and never calls the raw source", async () => {
+  it("preserves partial unavailable results", async () => {
     const data = aFakeViewerSeriesDetailWith(["missing", "m-1", "m-1"], {
       aggregation: { status: "unavailable", reason: "incomplete-matches" },
     });
     data.matches.results[0] = { status: "unavailable", matchId: "missing", reason: "not-found" };
-    const { store, item, controller, seriesMatchesService, matchAnalyticsService, legacySpy } = setupSeries(
+    const { store, item, controller, seriesMatchesService, matchAnalyticsService } = setupSeries(
       ["missing", "m-1", "m-1"],
       data,
     );
@@ -232,7 +228,6 @@ describe("EntryDetailController condensed series loading", () => {
       data,
       hasUnavailableTickerMedals: false,
     });
-    expect(legacySpy).not.toHaveBeenCalled();
     expect(analyticsSpy).not.toHaveBeenCalled();
     controller.loadAnalytics(item, "killMatrix");
     await vi.waitFor(() => {

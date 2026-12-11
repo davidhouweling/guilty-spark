@@ -8,7 +8,6 @@ import { LoadingState } from "../../loading-state/loading-state";
 import { createIndividualTrackerOverlayPage } from "../../individual-tracker/overlay/create";
 import guiltySparkIcon from "../../../assets/guilty-spark-icon.png";
 import guiltySparkRampantIcon from "../../../assets/guilty-spark-rampant-icon.png";
-import type { HaloMedalMetadataResolver } from "../../../services/halo/medal-metadata-resolver";
 import type { IndividualTrackerViewService } from "../../../services/individual-tracker/view-types";
 import type { MatchAnalyticsService } from "../../../services/stats/match-analytics-types";
 import type { SeriesMatchesService } from "../../../services/series-matches/types";
@@ -23,7 +22,6 @@ export interface FollowLiveOverlayProps {
   readonly matchAnalyticsService: MatchAnalyticsService;
   readonly seriesMatchesService: SeriesMatchesService;
   readonly haloClient: HaloInfiniteClient;
-  readonly medalMetadataResolver: HaloMedalMetadataResolver;
   readonly showPreview?: boolean;
   readonly previewMode?: "player" | "observer";
 }
@@ -37,7 +35,6 @@ export function FollowLiveOverlay({
   matchAnalyticsService,
   seriesMatchesService,
   haloClient,
-  medalMetadataResolver,
   showPreview = false,
   previewMode = "observer",
 }: FollowLiveOverlayProps): React.ReactElement {
@@ -48,9 +45,8 @@ export function FollowLiveOverlay({
         matchAnalyticsService,
         seriesMatchesService,
         haloClient,
-        medalMetadataResolver,
       }),
-    [haloClient, individualTrackerViewService, matchAnalyticsService, medalMetadataResolver, seriesMatchesService],
+    [haloClient, individualTrackerViewService, matchAnalyticsService, seriesMatchesService],
   );
 
   const loadedState =

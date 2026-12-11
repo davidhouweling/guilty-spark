@@ -21,7 +21,7 @@ import { aFakeEnvWith } from "../../../base/fakes/env.fake";
 import type { Services } from "../../../services/install";
 import { DiscordError } from "../../../services/discord/discord-error";
 import { aGuildMemberWith, apiMessage, guild } from "../../../services/discord/fakes/data";
-import { aFakeGuildConfigRow } from "../../../services/database/fakes/database.fake";
+import { aFakeDiscordAssociationsRow, aFakeGuildConfigRow } from "../../../services/database/fakes/database.fake";
 import { MapsPostType } from "../../../services/database/types/guild_config";
 import { getMatchStats } from "../../../services/halo/fakes/data";
 import {
@@ -1013,6 +1013,10 @@ describe("LiveTrackerDO", () => {
 
     it("creates new tracker state and sets alarm", async () => {
       const startData = createMockStartData();
+      startData.teams = [
+        { name: " \t ", playerIds: ["player1"] },
+        { name: "Configured Cobra", playerIds: ["player2"] },
+      ];
       const request = new Request("http://do/start", {
         method: "POST",
         body: JSON.stringify(startData),
@@ -1028,10 +1032,14 @@ describe("LiveTrackerDO", () => {
       const response = await liveTrackerDO.fetch(request);
 
       expect(response.status).toBe(200);
-      const data: { success: boolean; state: unknown } = await response.json();
+      const data: { success: boolean; state: LiveTrackerState } = await response.json();
       expect(data.success).toBe(true);
-      expect(data.state).toBeDefined();
+      expect(data.state.teams.map((team) => team.name)).toEqual(["Eagle", "Configured Cobra"]);
       expect(storagePutSpy).toHaveBeenCalled();
+      expect(storagePutSpy.mock.calls.at(-1)?.[1]?.teams.map((team) => team.name)).toEqual([
+        "Eagle",
+        "Configured Cobra",
+      ]);
       expect(storageSetAlarmSpy).toHaveBeenCalled();
     });
 
@@ -1852,11 +1860,17 @@ describe("LiveTrackerDO", () => {
       const updateDiscordAssociationsSpy = vi
         .spyOn(services.haloService, "updateDiscordAssociations")
         .mockResolvedValue();
+      vi.spyOn(services.databaseService, "getDiscordAssociations")
+        .mockResolvedValueOnce([])
+        .mockResolvedValue([aFakeDiscordAssociationsRow({ DiscordId: "user1", XboxId: "111" })]);
 
       const response = await liveTrackerDO.fetch(new Request("http://do/refresh", { method: "POST" }));
 
       expect(response.status).toBe(200);
       expect(updateDiscordAssociationsSpy).toHaveBeenCalledOnce();
+      expect(storagePutSpy.mock.lastCall?.[1]).toMatchObject({
+        playersAssociationData: { user1: { xboxId: "111", currentRank: null, esra: null } },
+      });
     });
 
     it("does not persist Discord associations when no new match is discovered during refresh", async () => {
@@ -4706,6 +4720,26 @@ describe("LiveTrackerDO", () => {
       }
 
       const trackerState = createMockTrackerState();
+      trackerState.teams = [
+        { name: " \t ", playerIds: ["player1"] },
+        { name: "Configured Cobra", playerIds: ["player2"] },
+      ];
+      trackerState.substitutions = [
+        {
+          playerOutId: "player2",
+          playerInId: "player3",
+          teamIndex: 0,
+          teamName: "",
+          timestamp: "2024-01-01T00:30:00Z",
+        },
+        {
+          playerOutId: "player1",
+          playerInId: "player4",
+          teamIndex: 1,
+          teamName: "Original team name",
+          timestamp: "2024-01-01T00:45:00Z",
+        },
+      ];
       trackerState.matchIds = ["9535b946-f30c-4a43-b852-000000slayer"];
       trackerState.discoveredMatches = {
         "9535b946-f30c-4a43-b852-000000slayer": aMatchSummaryWith({ matchId: "9535b946-f30c-4a43-b852-000000slayer" }),
@@ -4724,12 +4758,19 @@ describe("LiveTrackerDO", () => {
 
       const data = await response.json<{
         rawMatches: (typeof mockMatch)[];
+        teams: { name: string; playerIds: string[] }[];
+        substitutions: { teamName: string; teamIndex: number }[];
       }>();
       expect(data).toHaveProperty("rawMatches");
       expect(data.rawMatches).toHaveLength(1);
       expect(data.rawMatches).toContainEqual(
         expect.objectContaining({ MatchId: "9535b946-f30c-4a43-b852-000000slayer" }),
       );
+      expect(data.teams.map((team) => team.name)).toEqual(["Eagle", "Configured Cobra"]);
+      expect(data.substitutions).toMatchObject([
+        { teamIndex: 0, teamName: "Eagle" },
+        { teamIndex: 1, teamName: "Original team name" },
+      ]);
     });
 
     it("continues operation when KV put fails", async () => {
@@ -4923,79 +4964,108 @@ describe("LiveTrackerDO", () => {
       expect(legacyBytes - condensedBytes).toBeGreaterThan(100);
     });
 
-    it.each(["resolved", "missing match", "unlinked team", "ambiguous continuity"])(
-      "projects configured numeric scores in compact snapshots (%s)",
-      async (scenario) => {
-        const first = aFakeSeriesDetailMatchWith(0);
-        const second = aFakeSeriesDetailMatchWith(1, true, true);
-        second.MatchInfo.GameVariantCategory = GameVariantCategory.MultiplayerOddball;
-        for (const team of second.Teams) {
-          team.Stats.CoreStats.RoundsWon = team.TeamId === 7 ? 2 : 1;
+    it.each([
+      "resolved",
+      "blank team names",
+      "equal team names",
+      "missing match",
+      "unlinked team",
+      "misaligned configured rosters",
+      "ambiguous continuity",
+    ])("projects configured numeric scores in compact snapshots (%s)", async (scenario) => {
+      const first = aFakeSeriesDetailMatchWith(0);
+      const second = aFakeSeriesDetailMatchWith(1, true, true);
+      second.MatchInfo.GameVariantCategory = GameVariantCategory.MultiplayerOddball;
+      for (const team of second.Teams) {
+        team.Stats.CoreStats.RoundsWon = team.TeamId === 7 ? 2 : 1;
+      }
+      if (scenario === "ambiguous continuity") {
+        for (const player of second.Players) {
+          player.PlayerId = player.LastTeamId === 7 ? "xuid(40)" : "xuid(41)";
         }
-        if (scenario === "ambiguous continuity") {
-          for (const player of second.Players) {
-            player.PlayerId = player.LastTeamId === 7 ? "xuid(40)" : "xuid(41)";
-          }
+      }
+      const context = aFakeConfiguredTeamContextWith();
+      if (scenario === "blank team names") {
+        for (const [teamIndex, team] of context.teams.entries()) {
+          team.name = teamIndex === 0 ? "" : " \t ";
         }
-        const context = aFakeConfiguredTeamContextWith();
-        const associations = Object.fromEntries(
-          Object.entries(context.playersAssociationData).map(([id, value]) => [
-            id,
-            aFakePlayerAssociationDataWith({ discordId: id, xboxId: value.xboxId }),
-          ]),
-        );
-        if (scenario === "unlinked team") {
-          for (const id of Preconditions.checkExists(context.teams[0]).playerIds) {
-            associations[id] = aFakePlayerAssociationDataWith({ discordId: id, xboxId: null });
-          }
+      } else if (scenario === "equal team names") {
+        for (const team of context.teams) {
+          team.name = "Same team";
         }
-        const matches = [first, second];
-        const trackerState = aFakeStateWith({
-          teams: context.teams,
-          substitutions: context.substitutions.map((sub) => ({
-            ...sub,
-            timestamp: sub.timestamp ?? "2024-01-01T00:30:00Z",
-            teamName: Preconditions.checkExists(context.teams[sub.teamIndex]).name,
-          })),
-          playersAssociationData: associations,
-          matchIds: matches.map((match) => match.MatchId),
-          discoveredMatches: Object.fromEntries(
-            matches.map((match) => [match.MatchId, aMatchSummaryWith({ matchId: match.MatchId })]),
+      } else if (scenario === "misaligned configured rosters") {
+        context.teams = [
+          { name: "", playerIds: ["d4", "d1"] },
+          { name: "", playerIds: ["d8", "d9"] },
+        ];
+      }
+      const associations = Object.fromEntries(
+        Object.entries(context.playersAssociationData).map(([id, value]) => [
+          id,
+          aFakePlayerAssociationDataWith({ discordId: id, xboxId: value.xboxId }),
+        ]),
+      );
+      if (scenario === "unlinked team") {
+        for (const id of Preconditions.checkExists(context.teams[0]).playerIds) {
+          associations[id] = aFakePlayerAssociationDataWith({ discordId: id, xboxId: null });
+        }
+      }
+      const matches = [first, second];
+      const trackerState = aFakeStateWith({
+        teams: context.teams,
+        substitutions: context.substitutions.map((sub) => ({
+          ...sub,
+          timestamp: sub.timestamp ?? "2024-01-01T00:30:00Z",
+          teamName: Preconditions.checkExists(context.teams[sub.teamIndex]).name,
+        })),
+        playersAssociationData: associations,
+        matchIds: matches.map((match) => match.MatchId),
+        discoveredMatches: Object.fromEntries(
+          matches.map((match) => [match.MatchId, aMatchSummaryWith({ matchId: match.MatchId })]),
+        ),
+      });
+      storageGetSpy.mockImplementation(
+        async (key) => await Promise.resolve(key === "trackerState" ? trackerState : null),
+      );
+      vi.spyOn(services.discordService, "getGuild").mockResolvedValue(guild);
+      const kvGetSpy: MockInstance = vi.spyOn(env.APP_DATA, "get");
+      kvGetSpy.mockImplementation(
+        async (key: string) =>
+          await Promise.resolve(
+            scenario === "missing match" && key.endsWith(second.MatchId)
+              ? null
+              : (matches.find((match) => key.endsWith(match.MatchId)) ?? null),
           ),
-        });
-        storageGetSpy.mockImplementation(
-          async (key) => await Promise.resolve(key === "trackerState" ? trackerState : null),
-        );
-        vi.spyOn(services.discordService, "getGuild").mockResolvedValue(guild);
-        const kvGetSpy: MockInstance = vi.spyOn(env.APP_DATA, "get");
-        kvGetSpy.mockImplementation(
-          async (key: string) =>
-            await Promise.resolve(
-              scenario === "missing match" && key.endsWith(second.MatchId)
-                ? null
-                : (matches.find((match) => key.endsWith(match.MatchId)) ?? null),
-            ),
-        );
-        await liveTrackerDO.fetch(
-          new Request("http://do/websocket?format=condensed", { headers: { Upgrade: "websocket" } }),
-        );
-        const message = Preconditions.checkExists(
-          tryParseLiveTrackerMessage(Preconditions.checkExists(fakeWebSocketAdapter.initialMessages[0])),
-        );
-        expect(message.data.rawMatches).toEqual({});
-        expect(message.data.configuredScores).toEqual(
-          scenario === "resolved"
-            ? {
-                seriesScore: [0, 2],
-                matches: {
-                  [first.MatchId]: { gameScore: [40, 50], gameSubScore: null },
-                  [second.MatchId]: { gameScore: [2, 1], gameSubScore: [50, 40] },
-                },
-              }
-            : null,
-        );
-      },
-    );
+      );
+      await liveTrackerDO.fetch(
+        new Request("http://do/websocket?format=condensed", { headers: { Upgrade: "websocket" } }),
+      );
+      const message = Preconditions.checkExists(
+        tryParseLiveTrackerMessage(Preconditions.checkExists(fakeWebSocketAdapter.initialMessages[0])),
+      );
+      expect(message.data.rawMatches).toEqual({});
+      expect(message.data.teams.map((team) => team.name)).toEqual(
+        scenario === "blank team names" || scenario === "misaligned configured rosters"
+          ? ["Eagle", "Cobra"]
+          : scenario === "equal team names"
+            ? ["Same team", "Same team"]
+            : ["Configured A", "Configured B"],
+      );
+      if (scenario === "blank team names") {
+        expect(message.data.substitutions).toMatchObject([{ teamIndex: 1, teamName: "Cobra" }]);
+      }
+      expect(message.data.configuredScores).toEqual(
+        scenario === "resolved" || scenario === "blank team names" || scenario === "equal team names"
+          ? {
+              seriesScore: [0, 2],
+              matches: {
+                [first.MatchId]: { gameScore: [40, 50], gameSubScore: null },
+                [second.MatchId]: { gameScore: [2, 1], gameSubScore: [50, 40] },
+              },
+            }
+          : null,
+      );
+    });
 
     it("restores gameInfo for compact legacy summaries only when the match remains in KV", async () => {
       const matchId = "9535b946-f30c-4a43-b852-000000slayer";

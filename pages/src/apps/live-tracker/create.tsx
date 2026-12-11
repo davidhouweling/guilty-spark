@@ -5,6 +5,7 @@ import { ComponentLoader, ComponentLoaderStatus } from "../../components/compone
 import { ErrorState } from "../../components/error-state/error-state";
 import { LoadingState } from "../../components/loading-state/loading-state";
 import { createLiveTracker } from "../../components/live-tracker/create";
+import { usePendingMatchAnchor } from "../../components/live-tracker/use-pending-match-anchor";
 import { DiscordSeriesStatsApp } from "../discord-series-stats/create";
 import "../../services/time-ago";
 import type { Services } from "./services";
@@ -16,6 +17,7 @@ interface LiveTrackerAppProps {
 }
 
 export function LiveTrackerApp({ apiHost, identity }: LiveTrackerAppProps): ReactElement {
+  const pendingMatchAnchor = usePendingMatchAnchor();
   const [loadingServices, setLoadingServices] = useState(ComponentLoaderStatus.PENDING);
   const [services, setServices] = useState<Services | null>(null);
   const [shouldConnectToTracker, setShouldConnectToTracker] = useState(false);
@@ -37,8 +39,9 @@ export function LiveTrackerApp({ apiHost, identity }: LiveTrackerAppProps): Reac
             livePreSeriesService: services.livePreSeriesService,
             identity,
             onUnavailable: identity == null ? undefined : onUnavailable,
+            pendingMatchAnchor,
           }),
-    [services, identity, onUnavailable],
+    [services, identity, onUnavailable, pendingMatchAnchor],
   );
 
   // Check URL params to determine if we need to connect to a tracker
@@ -99,7 +102,14 @@ export function LiveTrackerApp({ apiHost, identity }: LiveTrackerAppProps): Reac
     archiveIdentity?.guildId === identity.guildId &&
     archiveIdentity.queueNumber === identity.queueNumber
   ) {
-    return <DiscordSeriesStatsApp apiHost={apiHost} guildId={identity.guildId} queueNumber={identity.queueNumber} />;
+    return (
+      <DiscordSeriesStatsApp
+        apiHost={apiHost}
+        guildId={identity.guildId}
+        queueNumber={identity.queueNumber}
+        pendingMatchAnchor={pendingMatchAnchor}
+      />
+    );
   }
 
   if (invalidParams) {

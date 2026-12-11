@@ -16,9 +16,11 @@ interface SeriesStatsViewProps extends SeriesStatsViewModel {
   readonly noGutter?: boolean;
   readonly wide?: boolean;
   readonly useStableTeamCardKeys?: boolean | undefined;
+  readonly showRosterNotices?: boolean | undefined;
   readonly beforeMatchContent?: ReadonlyMap<string, ReactNode> | undefined;
   readonly afterMatchesContent?: ReactNode;
   readonly onAnalyticsTabSelected?: ((module: AnalyticsModule, matchId?: string) => void) | undefined;
+  readonly showMatches?: boolean | undefined;
 }
 
 interface MatchSummaryItemProps {
@@ -69,10 +71,17 @@ interface MatchDetailSectionProps {
   readonly detail: SeriesMatchDetail;
   readonly noGutter?: boolean;
   readonly wide?: boolean;
+  readonly renderAnchor?: boolean;
   readonly onAnalyticsTabSelected?: ((module: AnalyticsModule, matchId?: string) => void) | undefined;
 }
 
-function MatchDetailSection({ detail, noGutter, wide, onAnalyticsTabSelected }: MatchDetailSectionProps): ReactElement {
+export function MatchDetailSection({
+  detail,
+  noGutter,
+  wide,
+  renderAnchor = true,
+  onAnalyticsTabSelected,
+}: MatchDetailSectionProps): ReactElement {
   const statsGutter = noGutter === true || wide === true ? "0" : undefined;
 
   return (
@@ -87,7 +96,7 @@ function MatchDetailSection({ detail, noGutter, wide, onAnalyticsTabSelected }: 
       {detail.data != null ? (
         <MatchStatsView
           data={detail.data}
-          id={detail.matchId}
+          id={renderAnchor ? detail.matchId : undefined}
           backgroundImageUrl={detail.gameMapThumbnailUrl}
           gameModeIconUrl={detail.gameModeIconUrl}
           gameModeAlt={detail.gameModeAlt}
@@ -105,10 +114,13 @@ function MatchDetailSection({ detail, noGutter, wide, onAnalyticsTabSelected }: 
           killMatrixStatus={detail.killMatrixStatus}
           scoreProgressionStatus={detail.scoreProgressionStatus}
           scoreProgressionViewData={detail.scoreProgressionViewData}
+          pendingCore={detail.pendingCore}
           onAnalyticsTabSelected={(module): void => onAnalyticsTabSelected?.(module, detail.matchId)}
         />
       ) : (
-        <Alert variant="warning">Failed to load detailed stats for match {detail.matchId}.</Alert>
+        <div id={renderAnchor ? detail.matchId : undefined} className={styles.matchAnchor}>
+          <Alert variant="warning">Failed to load detailed stats for match {detail.matchId}.</Alert>
+        </div>
       )}
     </Container>
   );
@@ -126,9 +138,11 @@ export function SeriesStatsView({
   noGutter,
   wide,
   useStableTeamCardKeys,
+  showRosterNotices = true,
   beforeMatchContent,
   afterMatchesContent,
   onAnalyticsTabSelected,
+  showMatches = true,
 }: SeriesStatsViewProps): ReactElement {
   const statsGutter = noGutter === true || wide === true ? "0" : undefined;
   const shouldShowSeriesOverview = showSeriesOverview !== false && teams.length === 2;
@@ -200,15 +214,29 @@ export function SeriesStatsView({
         </Container>
       )}
 
-      <Container wide={wide} className={classNames(styles.contentContainer, { [styles.noGutter]: noGutter })}>
-        <Heading tagName="h2" styleAs="h3">
-          Matches
-        </Heading>
-      </Container>
+      {showMatches && (
+        <Container wide={wide} className={classNames(styles.contentContainer, { [styles.noGutter]: noGutter })}>
+          <Heading tagName="h2" styleAs="h3">
+            Matches
+          </Heading>
+        </Container>
+      )}
 
-      {matchDetails.map((detail) => (
+      {(showMatches ? matchDetails : []).map((detail) => (
         <Fragment key={detail.matchId}>
           {beforeMatchContent?.get(detail.matchId)}
+          {showRosterNotices &&
+            detail.rosterNotices?.map((notice, noticeIndex) => (
+              <Container
+                key={`${notice}:${noticeIndex.toString()}`}
+                wide={wide}
+                className={classNames(styles.contentContainer, { [styles.noGutter]: noGutter })}
+              >
+                <Alert variant="info" icon="↔️">
+                  {notice}
+                </Alert>
+              </Container>
+            ))}
           <MatchDetailSection
             detail={detail}
             noGutter={noGutter}
@@ -217,7 +245,7 @@ export function SeriesStatsView({
           />
         </Fragment>
       ))}
-      {afterMatchesContent}
+      {showMatches && afterMatchesContent}
     </div>
   );
 }

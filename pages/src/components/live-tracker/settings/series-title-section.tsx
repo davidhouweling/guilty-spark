@@ -5,16 +5,18 @@ import styles from "./series-title-section.module.css";
 
 interface SeriesTitleSectionProps {
   readonly settings: SeriesStreamerSettings;
-  readonly onChange: (updates: Partial<SeriesStreamerSettings>) => void;
   readonly defaultTitle: string | null;
   readonly defaultSubtitle: string | null;
+  readonly description?: string;
+  readonly onChange: (updates: Partial<SeriesStreamerSettings>) => void;
 }
 
 export function SeriesTitleSection({
   settings,
-  onChange,
   defaultTitle,
   defaultSubtitle,
+  description = "Override the queue labels for this specific series. Leave empty to use defaults.",
+  onChange,
 }: SeriesTitleSectionProps): React.ReactElement {
   const handleTitleChange = (e: React.ChangeEvent<HTMLInputElement>): void => {
     const { value } = e.target;
@@ -28,9 +30,7 @@ export function SeriesTitleSection({
 
   return (
     <div className={styles.container}>
-      <p className={styles.description}>
-        Override the queue labels for this specific series. Leave empty to use defaults.
-      </p>
+      <p className={styles.description}>{description}</p>
 
       <div className={styles.columns}>
         <Input

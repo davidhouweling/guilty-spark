@@ -139,6 +139,80 @@ describe("buildDiscordSeriesRenderDataFromMatches()", () => {
     ]);
   });
 
+  it("keeps tie and resumed-game totals aligned across Discord and archive details", async () => {
+    const matches = [
+      aMatchWithSwappableRosters({
+        matchId: "first",
+        startTime: "2026-10-03T10:00:00Z",
+        mapAssetId: "map-1",
+        team0PlayerIds: ["1", "2"],
+        team1PlayerIds: ["3", "4"],
+        team0Outcome: MatchOutcome.Win,
+        team1Outcome: MatchOutcome.Loss,
+      }),
+      aMatchWithSwappableRosters({
+        matchId: "tie",
+        startTime: "2026-10-03T10:15:00Z",
+        mapAssetId: "map-2",
+        team0PlayerIds: ["3", "4"],
+        team1PlayerIds: ["1", "2"],
+        team0Outcome: MatchOutcome.Tie,
+        team1Outcome: MatchOutcome.Tie,
+      }),
+      aMatchWithSwappableRosters({
+        matchId: "resumed-start",
+        startTime: "2026-10-03T10:30:00Z",
+        mapAssetId: "map-3",
+        team0PlayerIds: ["1", "2"],
+        team1PlayerIds: ["3", "4"],
+        team0Outcome: MatchOutcome.Win,
+        team1Outcome: MatchOutcome.Loss,
+      }),
+      aMatchWithSwappableRosters({
+        matchId: "resumed-final",
+        startTime: "2026-10-03T10:35:00Z",
+        mapAssetId: "map-3",
+        team0PlayerIds: ["3", "4"],
+        team1PlayerIds: ["1", "2"],
+        team0Outcome: MatchOutcome.Win,
+        team1Outcome: MatchOutcome.Loss,
+      }),
+    ].map((match) => ({
+      ...match,
+      MatchInfo: { ...match.MatchInfo, EndTime: "2026-10-03T11:00:00Z" },
+    }));
+    const detail = mapSeriesDetail(
+      "series",
+      matches.map((match) => match.MatchId),
+      matches.map((match) => ({
+        status: "resolved" as const,
+        matchId: match.MatchId,
+        detail: mapMatchDetail(match, { mapName: null, modeName: null, mapThumbnailUrl: null }),
+      })),
+      matches,
+    );
+    const renderData = await buildDiscordSeriesRenderDataFromMatches({
+      discordService: aFakeDiscordServiceWith(),
+      logService: aFakeLogServiceWith(),
+      haloService: aFakeHaloServiceWith(),
+      guildId: "guild",
+      queueNumber: 1,
+      matches,
+      locale: "en-US",
+    });
+
+    expect(detail.aggregation).toMatchObject({
+      status: "resolved",
+      gamesPlayed: 4,
+      completedGameCount: 3,
+      teams: [{ gamesWon: 1 }, { gamesWon: 1 }],
+    });
+    expect(renderData.seriesScore).toBe("1:1");
+    expect(renderData.seriesScore).toBe(
+      detail.aggregation.status === "resolved" ? detail.aggregation.teams.map((team) => team.gamesWon).join(":") : null,
+    );
+  });
+
   it("omits an ambiguous total while retaining per-game scores", async () => {
     const matches = [
       aMatchWithSwappableRosters({
@@ -159,7 +233,10 @@ describe("buildDiscordSeriesRenderDataFromMatches()", () => {
         team0Outcome: MatchOutcome.Win,
         team1Outcome: MatchOutcome.Loss,
       }),
-    ];
+    ].map((match) => ({
+      ...match,
+      MatchInfo: { ...match.MatchInfo, EndTime: "2026-10-03T11:00:00Z" },
+    }));
     const renderData = await buildDiscordSeriesRenderDataFromMatches({
       discordService: aFakeDiscordServiceWith(),
       logService: aFakeLogServiceWith(),
@@ -169,8 +246,51 @@ describe("buildDiscordSeriesRenderDataFromMatches()", () => {
       matches,
       locale: "en-US",
     });
+    const detail = mapSeriesDetail(
+      "series",
+      matches.map((match) => match.MatchId),
+      matches.map((match) => ({
+        status: "resolved" as const,
+        matchId: match.MatchId,
+        detail: mapMatchDetail(match, { mapName: null, modeName: null, mapThumbnailUrl: null }),
+      })),
+      matches,
+    );
     expect(renderData.seriesScore).toBeNull();
     expect(renderData.matches.map((match) => match.gameScore)).toEqual(["3:0", "3:0"]);
+    expect(detail.aggregation).toEqual({ status: "unavailable", reason: "ambiguous-team-mapping" });
+    expect(
+      detail.matches.results.map((result) =>
+        result.status === "resolved" ? result.detail.teams.map((team) => team.seriesTeamId) : [],
+      ),
+    ).toEqual([
+      [null, null],
+      [null, null],
+    ]);
+    expect(
+      detail.matches.results.map((result) =>
+        result.status === "resolved" ? result.detail.score.primary?.teams.map((team) => team.value) : [],
+      ),
+    ).toEqual([
+      [3, 0],
+      [3, 0],
+    ]);
+
+    const first = Preconditions.checkExists(matches[0]);
+    const incompleteDetail = mapSeriesDetail(
+      "series",
+      matches.map((match) => match.MatchId),
+      [
+        {
+          status: "resolved",
+          matchId: first.MatchId,
+          detail: mapMatchDetail(first, { mapName: null, modeName: null, mapThumbnailUrl: null }),
+        },
+        { status: "unavailable", matchId: "balanced", reason: "fetch-failed" },
+      ],
+      [first],
+    );
+    expect(incompleteDetail.aggregation).toEqual({ status: "unavailable", reason: "incomplete-matches" });
   });
 
   it("maps manual substitute scores and series outcomes on a cache rebuild", async () => {

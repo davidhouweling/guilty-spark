@@ -45,7 +45,7 @@ interface Candidate {
   resolution?: ResolvedResult;
 }
 
-function getRosters(match: MatchStats): Pair | null {
+export function getMatchDerivedRosters(match: MatchStats): Pair | null {
   if (match.Teams.length !== 2 || match.Teams[0]?.TeamId === match.Teams[1]?.TeamId) {
     return null;
   }
@@ -176,7 +176,7 @@ export function resolveMatchDerivedSeriesTeams(matches: readonly MatchStats[]): 
   const results: MatchDerivedTeamResult[] = matches.map((match) => ({ status: "invalid", matchId: match.MatchId }));
   const candidates: Candidate[] = [];
   for (const [index, match] of matches.entries()) {
-    const rosters = getRosters(match);
+    const rosters = getMatchDerivedRosters(match);
     const start = parseISO(match.MatchInfo.StartTime);
     if (rosters == null || !isValid(start) || match.MatchId.length === 0 || counts.get(match.MatchId) !== 1) {
       continue;

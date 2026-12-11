@@ -6,6 +6,7 @@ import { LiveTrackersOnboarding } from "./live-trackers-onboarding";
 
 interface LiveTrackersSectionViewProps {
   readonly errorMessage: string | null;
+  readonly startWarning: string | null;
   readonly trackerItems: readonly TrackerListItem[];
   readonly getActions: (item: TrackerListItem) => readonly TrackerRowAction[];
   readonly onAddTracker: () => void;
@@ -14,6 +15,7 @@ interface LiveTrackersSectionViewProps {
 
 export function LiveTrackersSectionView({
   errorMessage,
+  startWarning,
   trackerItems,
   getActions,
   onAddTracker,
@@ -22,6 +24,7 @@ export function LiveTrackersSectionView({
   return (
     <>
       {errorMessage != null && <Alert variant="error">{errorMessage}</Alert>}
+      {startWarning != null && <Alert variant="warning">{startWarning}</Alert>}
       <TrackerList items={trackerItems} getActions={getActions} onAddTracker={onAddTracker} />
       <LiveTrackersOnboarding />
       {dialogs}

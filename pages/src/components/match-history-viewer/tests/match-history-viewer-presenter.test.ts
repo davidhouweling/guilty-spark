@@ -85,8 +85,6 @@ describe("MatchHistoryViewerPresenter", () => {
     const getCondensedMatchHistorySpy = vi
       .spyOn(individualTrackerService, "getCondensedMatchHistory")
       .mockResolvedValueOnce({ matches: [aFakeMatchHistoryEntryWith({ matchId: "m-1" })], suggestedGroupings: [] });
-    const legacyHistorySpy = vi.spyOn(individualTrackerService, "getMatchHistory");
-
     presenter.search("Master Chief");
     await vi.waitFor(() => {
       expect(viewerStore.getSnapshot().status).toBe(ComponentLoaderStatus.LOADED);
@@ -99,7 +97,6 @@ describe("MatchHistoryViewerPresenter", () => {
       count: MATCH_PAGE_SIZE,
       category: "all",
     });
-    expect(legacyHistorySpy).not.toHaveBeenCalled();
     const { view } = viewerStore.getSnapshot();
     expect(view?.gamertag).toBe("Master Chief");
     expect(view?.matches).toHaveLength(1);
@@ -139,7 +136,6 @@ describe("MatchHistoryViewerPresenter", () => {
       suggestedGroupings: [],
     });
     const detailSpy = vi.spyOn(seriesMatchesService, "getMatchDetails");
-    const legacySpy = vi.spyOn(seriesMatchesService, "getSeriesMatches");
     const getBatchMatchAnalyticsSpy = vi.spyOn(matchAnalyticsService, "getBatchMatchAnalytics");
 
     presenter.search("Fake Spartan");
@@ -158,7 +154,6 @@ describe("MatchHistoryViewerPresenter", () => {
       expect(viewerStore.getSnapshot().entryStates.get(`match:${matchId}`)?.state.status).toBe("loaded");
     });
     expect(detailSpy).toHaveBeenCalledExactlyOnceWith([matchId], undefined);
-    expect(legacySpy).not.toHaveBeenCalled();
 
     presenter.loadAnalytics(item, "killMatrix");
     await vi.waitFor(() => {

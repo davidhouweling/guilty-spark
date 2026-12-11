@@ -16,6 +16,10 @@ import {
   startSeriesContract,
   startSeriesRequestSchema,
 } from "@guilty-spark/shared/contracts/individual-tracker/tracker";
+import type {
+  SelectMatchesRequest,
+  TrackerImportResult,
+} from "@guilty-spark/shared/contracts/individual-tracker/tracker";
 import {
   individualTrackerPauseContract,
   individualTrackerResumeContract,
@@ -189,6 +193,39 @@ function parseTeamRosterSignature(signature: string): Map<number, ReadonlySet<st
   }
 
   return rosters;
+}
+
+function normalizedSeriesGamertag(gamertag: string | null): string {
+  return gamertag?.trim().toLowerCase() ?? "";
+}
+
+function preserveSeriesPlayerCapture(previous: SeriesPlayer, incoming: SeriesPlayer): SeriesPlayer {
+  return {
+    ...previous,
+    discordId: previous.discordId ?? incoming.discordId,
+    discordName: previous.discordName ?? incoming.discordName,
+    gamertag: previous.gamertag ?? incoming.gamertag,
+    xboxId: previous.xboxId ?? incoming.xboxId,
+  };
+}
+
+function preserveManualSeriesCaptures(previous: readonly SeriesTeam[], incoming: SeriesTeam[]): SeriesTeam[] {
+  const oldPlayers = previous.flatMap((team) => team.players);
+  const newPlayers = incoming.flatMap((team) => team.players);
+  const preserved = new Map<SeriesPlayer, SeriesPlayer>();
+  for (const player of newPlayers) {
+    const xuid = player.xboxId;
+    if (xuid == null || xuid === "" || newPlayers.filter((candidate) => candidate.xboxId === xuid).length !== 1) {
+      continue;
+    }
+    const matches = oldPlayers.filter((candidate) => candidate.xboxId === xuid);
+    const old = matches.length === 1 ? matches[0] : undefined;
+    if (old == null) {
+      continue;
+    }
+    preserved.set(player, preserveSeriesPlayerCapture(old, player));
+  }
+  return incoming.map((team) => ({ ...team, players: team.players.map((player) => preserved.get(player) ?? player) }));
 }
 
 interface ExpectedSeriesTeamRoster {
@@ -521,7 +558,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
   }
 
   async fetch(request: Request): Promise<Response> {
-    return await Sentry.withScope(async () => {
+    const operation = Sentry.withScope(async () => {
       const url = new URL(request.url);
       const action = url.pathname.split("/").pop();
 
@@ -537,7 +574,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       try {
         switch (action) {
           case "start": {
-            return await this.withStateLock(async () => this.handleStart(request));
+            return await this.withStateLock(async () => this.handleStartAndImport(request));
           }
           case "pause": {
             return await this.withStateLock(async () => this.handlePause());
@@ -597,6 +634,11 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
         return new Response("Internal Server Error", { status: 500 });
       }
     });
+    const action = new URL(request.url).pathname.split("/").pop();
+    if (action === "start" || action === "select-matches") {
+      this.state.waitUntil(operation);
+    }
+    return await operation;
   }
 
   // Guards against the alarm-driven poll (which awaits many external Halo API calls while
@@ -732,6 +774,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     const matchesToProcess = this.getMatchesToProcessBeforeMarker(allMatches, markerFound, markerFoundAtIndex);
     const matchesToProcessInTimeOrder = [...matchesToProcess].reverse();
     const knownIds = new Set(trackerState.matchIds);
+    const seriesToHeal = trackerState.activeSeries;
     // A completed series' late-discovered final game must not also be attached to the next series.
     const seriesClaimedMatchIds = new Set([
       ...(trackerState.activeSeries?.matchIds ?? []),
@@ -873,7 +916,17 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
           viewChanged = true;
         }
       }
+    }
 
+    if (await this.healSeriesPlayerIdentities(trackerState, seriesToHeal)) {
+      viewChanged = true;
+    }
+
+    for (const matchId of trackerState.matchIds) {
+      const summary = trackerState.discoveredMatches[matchId];
+      if (summary == null) {
+        continue;
+      }
       if (trackerState.activeSeries != null && !seriesClaimedMatchIds.has(matchId)) {
         const durationSeconds = differenceInSeconds(new Date(summary.endTime), new Date(summary.startTime));
         // NaN/negative durations (e.g. missing or malformed timestamps) must not silently bypass
@@ -897,6 +950,9 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
         }
       }
 
+      if (newlyDiscovered.has(matchId)) {
+        continue;
+      }
       if (summary.mapName === "") {
         const mapName = await this.resolveMapName(summary.mapAssetId, summary.mapVersionId);
         if (mapName !== "") {
@@ -1097,6 +1153,85 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     summary.teamOutcomes = matchStats.Teams.map((team) => team.Outcome);
 
     return true;
+  }
+
+  private async healSeriesPlayerIdentities(
+    state: IndividualTrackerInternalState,
+    series: IndividualTrackerInternalState["activeSeries"],
+  ): Promise<boolean> {
+    if (series == null || series.queue != null) {
+      return false;
+    }
+    const players = series.teams.flatMap((team) => team.players);
+    if (!players.some((player) => (player.xboxId == null) !== (normalizedSeriesGamertag(player.gamertag) === ""))) {
+      return false;
+    }
+    const xuids = new Set<string>();
+    for (const summary of Object.values(state.discoveredMatches)) {
+      if (summary.isMatchmaking || summary.teamRosterSignature == null) {
+        continue;
+      }
+      const rosters = parseTeamRosterSignature(summary.teamRosterSignature);
+      for (const roster of rosters?.values() ?? []) {
+        for (const xuid of roster) {
+          xuids.add(xuid);
+        }
+      }
+    }
+    if (xuids.size === 0) {
+      return false;
+    }
+    let users: ManualSeriesResolvedUser[];
+    try {
+      users = await this.haloService.getUsersByXuids([...xuids], { propagateFailures: true });
+    } catch (error) {
+      if (this.isAuthError(error)) {
+        this.clearUserHaloService();
+        throw error;
+      }
+      this.logService.warn(error, new Map([["context", "IndividualTracker: series identity lookup failed"]]));
+      return false;
+    }
+    let changed = false;
+    for (const player of players) {
+      const tag = normalizedSeriesGamertag(player.gamertag);
+      if (tag === "" && player.xboxId != null && xuids.has(player.xboxId)) {
+        const matches = users.filter(
+          (user) => user.xuid === player.xboxId && normalizedSeriesGamertag(user.gamertag) !== "",
+        );
+        const user = matches.length === 1 ? matches[0] : undefined;
+        if (
+          user != null &&
+          players.filter((other) => other.xboxId === player.xboxId).length === 1 &&
+          users.filter((other) => normalizedSeriesGamertag(other.gamertag) === normalizedSeriesGamertag(user.gamertag))
+            .length === 1 &&
+          !players.some((other) => normalizedSeriesGamertag(other.gamertag) === normalizedSeriesGamertag(user.gamertag))
+        ) {
+          player.gamertag = user.gamertag;
+          changed = true;
+        }
+        continue;
+      }
+      if (
+        player.xboxId != null ||
+        tag === "" ||
+        players.filter((p) => normalizedSeriesGamertag(p.gamertag) === tag).length !== 1
+      ) {
+        continue;
+      }
+      const matches = users.filter((user) => xuids.has(user.xuid) && normalizedSeriesGamertag(user.gamertag) === tag);
+      const user = matches.length === 1 ? matches[0] : undefined;
+      if (
+        user == null ||
+        users.filter((other) => other.xuid === user.xuid).length !== 1 ||
+        players.some((other) => other.xboxId === user.xuid)
+      ) {
+        continue;
+      }
+      player.xboxId = user.xuid;
+      changed = true;
+    }
+    return changed;
   }
 
   private hasPendingRecompute(trackerState: IndividualTrackerInternalState): boolean {
@@ -1318,6 +1453,46 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return ALARM_INTERVAL_MS;
   }
 
+  private async handleStartAndImport(request: Request): Promise<Response> {
+    const parsed = await parseJsonBody(request.clone(), individualTrackerStartRequestSchema, "Invalid start request");
+    if (!parsed.success) {
+      return parsed.response;
+    }
+    const response = await this.handleStart(request);
+    if (!response.ok || parsed.data.selection == null) {
+      return response;
+    }
+    const started = await individualTrackerStartContract.fromResponse(response);
+    const importResult = await this.importSelection(parsed.data.selection);
+    return individualTrackerStartContract.toResponse({ ...started, importResult });
+  }
+
+  private async importSelection(selection: SelectMatchesRequest): Promise<TrackerImportResult> {
+    try {
+      const response = await this.handleSelectMatches(
+        new Request("http://do/select-matches", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(selection),
+        }),
+      );
+      if (!response.ok) {
+        if (response.status === 400) {
+          const failure = errorContract.safeParse(await response.json());
+          if (failure.success) {
+            return { success: false, error: failure.data.error };
+          }
+        }
+        throw new Error(`Failed to import selected matches: DO status ${response.status.toString()}`);
+      }
+      await selectMatchesContract.fromResponse(response);
+      return { success: true };
+    } catch (error) {
+      this.logService.error(error, new Map([["context", "IndividualTrackerDO start import error"]]));
+      return { success: false, error: "Failed to import selected matches" };
+    }
+  }
+
   private async handleStart(request: Request): Promise<Response> {
     const parsed = await parseJsonBody(request, individualTrackerStartRequestSchema, "Invalid start request");
     if (!parsed.success) {
@@ -1519,12 +1694,18 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
     const body = parsed.data;
 
-    const incoming = [...new Set(body.matchIds)].sort();
+    const incoming = [
+      ...new Set(body.mergeExisting === true ? [...trackerState.selectedMatchIds, ...body.matchIds] : body.matchIds),
+    ].sort();
+    const seriesGroups =
+      body.mergeExisting === true
+        ? this.mergeSeriesGroupOverrides(trackerState.seriesGroupOverrides ?? [], body.seriesGroups)
+        : body.seriesGroups;
     const selectionChanged = incoming.join(",") !== trackerState.selectedMatchIds.join(",");
-    const seriesGroupsChanged = this.detectSeriesGroupChanges(trackerState, body.seriesGroups);
+    const seriesGroupsChanged = this.detectSeriesGroupChanges(trackerState, seriesGroups);
 
     const knownSummaries = new Map(Object.entries(trackerState.discoveredMatches));
-    const needsHydration = incoming.filter((id) => !knownSummaries.has(id));
+    const needsHydration = [...new Set(body.matchIds)].filter((id) => !knownSummaries.has(id));
 
     if (needsHydration.length > 0) {
       const hydrationResult = await this.hydrateMatchSummaries(trackerState, needsHydration);
@@ -1544,7 +1725,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       return selectMatchesContract.toResponse({ success: true });
     }
 
-    this.applySelectMatchesChanges(trackerState, incoming, body.seriesGroups, selectionChanged);
+    this.applySelectMatchesChanges(trackerState, incoming, seriesGroups, selectionChanged, body.mergeExisting === true);
 
     await this.setState(trackerState);
     this.notifyUserTracker(trackerState);
@@ -1559,11 +1740,22 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
         ["trackerId", trackerState.trackerId],
         ["gamertag", trackerState.gamertag],
         ["selectedCount", incoming.length],
-        ["seriesGroupCount", body.seriesGroups.length],
+        ["seriesGroupCount", seriesGroups.length],
       ]),
     );
 
     return selectMatchesContract.toResponse({ success: true });
+  }
+
+  private mergeSeriesGroupOverrides(
+    existing: IndividualTrackerSeriesGroupOverride[],
+    incoming: IndividualTrackerSeriesGroupOverride[],
+  ): IndividualTrackerSeriesGroupOverride[] {
+    const groups = new Map(existing.map((group) => [buildSeriesGroupKey(group.matchIds), group]));
+    for (const group of incoming) {
+      groups.set(buildSeriesGroupKey(group.matchIds), group);
+    }
+    return [...groups.values()];
   }
 
   private detectSeriesGroupChanges(
@@ -1612,6 +1804,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     incomingMatchIds: string[],
     incomingSeriesGroups: IndividualTrackerSeriesGroupOverride[],
     selectionChanged: boolean,
+    mergeExisting: boolean,
   ): void {
     trackerState.selectedMatchIds = incomingMatchIds;
     trackerState.seriesGroupOverrides = incomingSeriesGroups.map((group) => ({
@@ -1620,7 +1813,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       subtitleOverride: group.subtitleOverride,
     }));
 
-    if (selectionChanged && trackerState.activeSeries != null) {
+    if (selectionChanged && !mergeExisting && trackerState.activeSeries != null) {
       const syncedMatchIdSet = new Set(incomingMatchIds);
       trackerState.activeSeries.matchIds = trackerState.activeSeries.matchIds.filter((id) => syncedMatchIdSet.has(id));
     }
@@ -2229,7 +2422,8 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       trackerState.activeSeries.subtitle = body.subtitleOverride;
     }
     if (body.teams !== undefined) {
-      trackerState.activeSeries.teams = await this.buildManualSeriesTeams(trackerState, body.teams);
+      const teams = await this.buildManualSeriesTeams(trackerState, body.teams);
+      trackerState.activeSeries.teams = preserveManualSeriesCaptures(trackerState.activeSeries.teams, teams);
     }
 
     trackerState.lastUpdateTime = new Date().toISOString();

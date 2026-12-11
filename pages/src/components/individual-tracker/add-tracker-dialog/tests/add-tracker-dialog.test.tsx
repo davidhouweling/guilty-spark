@@ -1,11 +1,23 @@
-import { GameVariantCategory } from "halo-infinite-api";
 import "@testing-library/jest-dom/vitest";
 
 import type React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { TrackerMatchHistoryEntry, TrackerSearchResult } from "../../../../services/individual-tracker/types";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type {
+  IndividualTrackerService,
+  PreparedMatchHistoryEntry,
+  TrackerSearchResult,
+} from "../../../../services/individual-tracker/types";
+import {
+  aFakeIndividualTrackerServiceWith,
+  aFakeCondensedMatchHistoryEntryWith,
+  aFakePreparedMatchHistoryEntryWith,
+  aFakeTrackerWith,
+} from "../../../../services/individual-tracker/fakes/individual-tracker.fake";
 import { AddTrackerDialog } from "../add-tracker-dialog";
+import { createAddTrackerDialogSection } from "../create";
+import { aFakeIndividualTrackerViewServiceWith } from "../../../../services/individual-tracker/fakes/view.fake";
+import { createLiveTrackersSection } from "../../../individual-tracker-manager/live-trackers/create";
 
 vi.mock("../../../icons/rank-icon", () => ({
   RankIcon: (): React.ReactNode => <span data-testid="rank-icon" />,
@@ -17,6 +29,268 @@ vi.mock("../../../icons/team-icon", () => ({
 
 afterEach(() => {
   cleanup();
+});
+
+it("keeps the dialog open when close is rejected and blocks dismissal during start", async () => {
+  let resolveStart!: (value: Awaited<ReturnType<IndividualTrackerService["startTracker"]>>) => void;
+  const service = aFakeIndividualTrackerServiceWith();
+  const start = vi.spyOn(service, "startTracker").mockImplementation(
+    async () =>
+      new Promise((resolve) => {
+        resolveStart = resolve;
+      }),
+  );
+  const onClose = vi.fn<() => void>();
+  const onTrackerStarted = vi.fn<() => void>();
+  const Section = createAddTrackerDialogSection({ individualTrackerService: service });
+  render(
+    <Section
+      isOpen={true}
+      onClose={onClose}
+      onTrackerStarted={onTrackerStarted}
+      onImportPendingClosed={vi.fn<() => void>()}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText("Gamertag"), { target: { value: "Chief" } });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "Start tracker" })).toBeEnabled();
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(onClose).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "Start tracker" }));
+
+  expect(screen.getByRole("button", { name: "Close Add Tracker" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Starting..." })).toBeDisabled();
+  expect(screen.queryByLabelText("Gamertag")).not.toBeInTheDocument();
+  fireEvent.keyDown(document, { key: "Escape" });
+  const overlay = screen.getByRole("dialog").parentElement;
+  if (overlay == null) {
+    throw new Error("Missing dialog overlay");
+  }
+  fireEvent.mouseDown(overlay);
+  expect(onClose).toHaveBeenCalledOnce();
+  resolveStart({ tracker: aFakeTrackerWith() });
+  await waitFor(() => {
+    expect(onTrackerStarted).toHaveBeenCalledOnce();
+  });
+  expect(start).toHaveBeenCalledOnce();
+});
+
+it("directs users to inspect trackers and blocks starting again until closing", async () => {
+  const service = aFakeIndividualTrackerServiceWith();
+  const start = vi.spyOn(service, "startTracker").mockRejectedValue(new Error("Connection lost"));
+  const onClose = vi.fn<() => void>();
+  const onTrackerStarted = vi.fn<() => void>();
+  const onStartUnconfirmedClosed = vi.fn<() => void>();
+  const Section = createAddTrackerDialogSection({ individualTrackerService: service });
+  const props = { onClose, onTrackerStarted, onStartUnconfirmedClosed, onImportPendingClosed: vi.fn<() => void>() };
+  const { rerender } = render(<Section {...props} isOpen={true} />);
+  fireEvent.change(screen.getByLabelText("Gamertag"), { target: { value: "Chief" } });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "Start tracker" })).toBeEnabled();
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Start tracker" }));
+  expect(await screen.findByText(/inspect existing trackers before trying again/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Start tracker" })).toBeDisabled();
+  expect(start).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(onClose).toHaveBeenCalledOnce();
+  rerender(<Section {...props} isOpen={false} />);
+  expect(onStartUnconfirmedClosed).toHaveBeenCalledOnce();
+  rerender(<Section {...props} isOpen={true} />);
+  expect(screen.queryByText(/inspect existing trackers before trying again/)).not.toBeInTheDocument();
+});
+
+it("shows inspection guidance in the manager when the dialog closes before start fails", async () => {
+  let rejectStart!: (reason: Error) => void;
+  const service = aFakeIndividualTrackerServiceWith();
+  vi.spyOn(service, "startTracker").mockImplementation(
+    async () =>
+      new Promise((_, reject) => {
+        rejectStart = reject;
+      }),
+  );
+  const { Component, controller } = createLiveTrackersSection({
+    individualTrackerService: service,
+    individualTrackerViewService: aFakeIndividualTrackerViewServiceWith(),
+  });
+  render(<Component />);
+  act(() => {
+    controller.setSessionContext("user", null, null);
+  });
+  fireEvent.click(screen.getByRole("button", { name: /Add tracker/i }));
+  fireEvent.change(screen.getByLabelText("Gamertag"), { target: { value: "Chief" } });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  await waitFor(() => {
+    expect(screen.getByRole("button", { name: "Start tracker" })).toBeEnabled();
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Start tracker" }));
+  act(() => {
+    controller.resetForUnauthenticated();
+  });
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+  act(() => {
+    rejectStart(new Error("Connection lost"));
+  });
+  expect(await screen.findByText(/Inspect existing trackers before trying again/)).toBeVisible();
+});
+
+it("retries after a parent rejects closing the import failure", async () => {
+  const service = aFakeIndividualTrackerServiceWith({
+    condensedMatchHistory: {
+      matches: [aFakeCondensedMatchHistoryEntryWith({ matchId: "m1" })],
+      suggestedGroupings: [],
+    },
+  });
+  vi.spyOn(service, "startTracker").mockResolvedValueOnce({
+    tracker: aFakeTrackerWith(),
+    importResult: { success: false, error: "offline" },
+  });
+  const onTrackerStarted = vi.fn<() => void>();
+  const onImportPendingClosed = vi.fn<() => void>();
+  const Section = createAddTrackerDialogSection({ individualTrackerService: service });
+  const { container } = render(
+    <Section
+      isOpen={true}
+      onClose={vi.fn<() => void>()}
+      onTrackerStarted={onTrackerStarted}
+      onImportPendingClosed={onImportPendingClosed}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText("Gamertag"), { target: { value: "Chief" } });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  await screen.findByText("Slayer: Live Fire");
+  const match = container.querySelector<HTMLInputElement>("#match-m1");
+  if (match == null) {
+    throw new Error("Missing match selection");
+  }
+  fireEvent.click(match);
+  fireEvent.click(screen.getByRole("button", { name: "Start tracker" }));
+  await screen.findByRole("button", { name: "Retry import" });
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(onImportPendingClosed).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Retry import" }));
+  await waitFor(() => {
+    expect(onTrackerStarted).toHaveBeenCalledOnce();
+  });
+});
+
+it("refreshes once when import fails after the parent closes the busy dialog", async () => {
+  let resolveStart!: (value: Awaited<ReturnType<IndividualTrackerService["startTracker"]>>) => void;
+  const service = aFakeIndividualTrackerServiceWith({
+    condensedMatchHistory: {
+      matches: [aFakeCondensedMatchHistoryEntryWith({ matchId: "m1" })],
+      suggestedGroupings: [],
+    },
+  });
+  vi.spyOn(service, "startTracker").mockImplementation(
+    async () =>
+      new Promise((resolve) => {
+        resolveStart = resolve;
+      }),
+  );
+  const onImportPendingClosed = vi.fn<() => void>();
+  const Section = createAddTrackerDialogSection({ individualTrackerService: service });
+  const props = { onClose: vi.fn<() => void>(), onTrackerStarted: vi.fn<() => void>(), onImportPendingClosed };
+  const { container, rerender } = render(<Section {...props} isOpen={true} />);
+  fireEvent.change(screen.getByLabelText("Gamertag"), { target: { value: "Chief" } });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  await screen.findByText("Slayer: Live Fire");
+  const match = container.querySelector<HTMLInputElement>("#match-m1");
+  if (match == null) {
+    throw new Error("Missing match selection");
+  }
+  fireEvent.click(match);
+  fireEvent.click(screen.getByRole("button", { name: "Start tracker" }));
+  rerender(<Section {...props} isOpen={false} />);
+  expect(onImportPendingClosed).not.toHaveBeenCalled();
+  act(() => {
+    resolveStart({ tracker: aFakeTrackerWith(), importResult: { success: false, error: "offline" } });
+  });
+  await waitFor(() => {
+    expect(onImportPendingClosed).toHaveBeenCalledOnce();
+  });
+  rerender(<Section {...props} isOpen={false} />);
+  expect(onImportPendingClosed).toHaveBeenCalledOnce();
+  rerender(<Section {...props} isOpen={true} />);
+  expect(screen.getByRole("button", { name: "Retry import" })).toBeVisible();
+  rerender(<Section {...props} isOpen={false} />);
+  expect(onImportPendingClosed).toHaveBeenCalledTimes(2);
+});
+
+it("refreshes the manager on failed import close and retries after reopening", async () => {
+  let resolveSync!: () => void;
+  const service = aFakeIndividualTrackerServiceWith({
+    trackers: [],
+    condensedMatchHistory: {
+      matches: [aFakeCondensedMatchHistoryEntryWith({ matchId: "m1" })],
+      suggestedGroupings: [],
+    },
+  });
+  const originalStart = service.startTracker.bind(service);
+  const start = vi.spyOn(service, "startTracker").mockImplementationOnce(async (request) => ({
+    ...(await originalStart(request)),
+    importResult: { success: false, error: "offline" },
+  }));
+  const sync = vi.spyOn(service, "syncMatchesToTracker").mockImplementation(
+    async () =>
+      new Promise<void>((resolve) => {
+        resolveSync = resolve;
+      }),
+  );
+  const list = vi.spyOn(service, "listTrackers");
+  const { Component, controller } = createLiveTrackersSection({
+    individualTrackerService: service,
+    individualTrackerViewService: aFakeIndividualTrackerViewServiceWith(),
+  });
+  const { container } = render(<Component />);
+  act(() => {
+    controller.setSessionContext("user", null, null);
+  });
+  await waitFor(() => {
+    expect(list).toHaveBeenCalled();
+  });
+  fireEvent.click(screen.getByRole("button", { name: /Add tracker/i }));
+  fireEvent.change(screen.getByLabelText("Gamertag"), { target: { value: "Chief" } });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  await screen.findByText("Slayer: Live Fire");
+  const match = container.querySelector<HTMLInputElement>("#match-m1");
+  if (match == null) {
+    throw new Error("Missing match selection");
+  }
+  fireEvent.click(match);
+  fireEvent.click(screen.getByRole("button", { name: "Start tracker" }));
+  await screen.findByRole("button", { name: "Retry import" });
+  expect(screen.getByText(/Tracker created, but importing past games failed: offline/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  const row = await screen.findByTestId("tracker-row");
+  expect(within(row).getByText("Fake Spartan")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /Add tracker/i }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry import" }));
+  await waitFor(() => {
+    expect(sync).toHaveBeenCalledOnce();
+  });
+  expect(screen.getByRole("button", { name: "Importing..." })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Close Add Tracker" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Close" })).toBeDisabled();
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(screen.getByRole("dialog")).toBeInTheDocument();
+  resolveSync();
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+  expect(start).toHaveBeenCalledOnce();
+  expect(sync).toHaveBeenCalledWith({
+    trackerId: "fake-tracker-id",
+    selectedMatchIds: ["m1"],
+    seriesGroups: [],
+    mergeExisting: true,
+  });
 });
 
 function aFakeSearchResult(overrides?: Partial<TrackerSearchResult>): TrackerSearchResult {
@@ -42,36 +316,22 @@ function aFakeSearchResult(overrides?: Partial<TrackerSearchResult>): TrackerSea
   };
 }
 
-function aFakeMatch(matchId: string): TrackerMatchHistoryEntry {
-  return {
-    matchId,
-    startTime: "Jan 1, 2026, 12:00:00 AM",
-    endTime: "Jan 1, 2026, 12:10:00 AM",
-    mapAssetId: "map-1",
-    mapVersionId: "map-v-1",
-    modeAssetId: "mode-1",
-    modeVersionId: "mode-v-1",
-    gameVariantCategory: GameVariantCategory.MultiplayerSlayer,
-    duration: "10m 0s",
-    mapName: "Aquarius",
-    modeName: "Slayer",
-    outcome: "Win",
-    resultString: "Win - 50:40",
-    isMatchmaking: false,
-    category: "custom",
-    teams: [],
-    mapThumbnailUrl: "data:,",
-  };
+function aFakeMatch(matchId: string): PreparedMatchHistoryEntry {
+  return aFakePreparedMatchHistoryEntryWith({ matchId, mapName: "Aquarius" });
 }
 
 const defaultProps = {
   open: true,
   busy: false,
+  importing: false,
+  importError: null,
+  completion: null,
   query: "",
   searching: false,
   searchError: null,
   result: null,
   visibleMatches: null,
+  hasUnavailableMatchDetails: false,
   activeGroupings: [] as readonly (readonly string[])[],
   loadingMatches: false,
   hasMore: false,
@@ -160,6 +420,19 @@ describe("AddTrackerDialog", () => {
     );
 
     expect(screen.getByText("Slayer: Aquarius")).toBeInTheDocument();
+  });
+
+  it("warns when match details are unavailable", () => {
+    render(
+      <AddTrackerDialog
+        {...defaultProps}
+        result={aFakeSearchResult()}
+        visibleMatches={[aFakePreparedMatchHistoryEntryWith({ matchId: "m1", detailStatus: "unavailable" })]}
+        hasUnavailableMatchDetails={true}
+      />,
+    );
+
+    expect(screen.getByText(/Some match details are unavailable/)).toBeInTheDocument();
   });
 
   it("calls onStartTracker when Start tracker is clicked", async () => {

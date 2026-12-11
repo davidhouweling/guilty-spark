@@ -1,20 +1,16 @@
 import { getTeamName } from "@guilty-spark/shared/halo/team";
 import { getRankTierFromCsr } from "@guilty-spark/shared/halo/rank";
-import type { MatchStats } from "halo-infinite-api";
 import { differenceInHours } from "date-fns";
 import { createElement } from "react";
 import type { CSSProperties } from "react";
-import type { MedalEntry, MedalMetadata } from "@guilty-spark/shared/halo/medals";
-import type { MatchAnalytics } from "@guilty-spark/shared/contracts/stats/match-analytics";
+import type { MedalEntry } from "@guilty-spark/shared/halo/medals";
 import type { MatchDetail } from "@guilty-spark/shared/contracts/stats/detail";
 import type { StreamerViewSettings } from "@guilty-spark/shared/individual-tracker/streamer-view-settings";
 import { summarizeSeriesOutcome } from "@guilty-spark/shared/halo/match-enrichment";
 import { StatsDetailController } from "../../../controllers/stats/stats-detail-controller";
-import type { ComponentLoaderStatus } from "../../component-loader/component-loader";
 import { getTeamColorOrDefault } from "../../team-colors/team-colors";
 import type { TeamColor } from "../../team-colors/team-colors";
 import type { TickerMatchGroup, TickerStatRow } from "../../information-ticker/information-ticker";
-import { createMatchStatsFormatter } from "../../../controllers/stats/create";
 import type { MatchStatsValues } from "../../../controllers/stats/types";
 import type { OverlayTab } from "../../streamer-overlay/types";
 import type {
@@ -98,14 +94,6 @@ export type MatchStatsState =
       readonly detail: MatchDetail;
       readonly tickerData: OverlayStandaloneTeamStats[];
       readonly panel: Extract<MatchDetailsState, { status: "loaded" }>;
-    }
-  | {
-      readonly status: "loaded";
-      readonly stats: MatchStats;
-      readonly playerMap: Map<string, string>;
-      readonly medalMetadata: MedalMetadata;
-      readonly analytics: MatchAnalytics | null;
-      readonly analyticsStatus: ComponentLoaderStatus;
     }
   | { readonly status: "error"; readonly message: string };
 
@@ -327,12 +315,7 @@ export class IndividualTrackerOverlayPresenter {
     selectedSeriesId: string | null,
     seriesEntryState: SeriesDetailsState | null,
   ): boolean {
-    if (
-      selectedMatchId != null &&
-      (matchStatsState?.status === "loaded" ||
-        matchStatsState?.status === "condensed" ||
-        matchStatsState?.status === "error")
-    ) {
+    if (selectedMatchId != null && (matchStatsState?.status === "condensed" || matchStatsState?.status === "error")) {
       return true;
     }
 
@@ -772,18 +755,11 @@ export class IndividualTrackerOverlayPresenter {
       }
 
       const matchState = matchStatsByMatchId.get(tab.matchId);
-      if (matchState?.status !== "loaded" && matchState?.status !== "condensed") {
+      if (matchState?.status !== "condensed") {
         continue;
       }
 
-      const data =
-        matchState.status === "condensed"
-          ? matchState.tickerData
-          : createMatchStatsFormatter(matchState.stats.MatchInfo.GameVariantCategory).getData(
-              matchState.stats,
-              matchState.playerMap,
-              matchState.medalMetadata,
-            );
+      const data = matchState.tickerData;
 
       const rows = data.flatMap((teamData) => [
         {

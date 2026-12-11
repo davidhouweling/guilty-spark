@@ -4,7 +4,15 @@ import { describe, expect, it, vi, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, within } from "@testing-library/react";
 
 import type { AnalyticsModule } from "@guilty-spark/shared/contracts/stats/match-analytics";
+import { aFakeMatchDetailWith } from "@guilty-spark/shared/contracts/stats/fakes/detail.fake";
+import {
+  aFakePlayerTeamStatsWith,
+  aFakePlayerWith,
+  aFakeTeamWith,
+} from "@guilty-spark/shared/contracts/stats/fakes/detail-primitives.fake";
 import { MatchStats } from "../match-stats";
+import { CoreMatchStatsPresenter, presentCoreMatchTable } from "../../../controllers/stats/core-match-stats-presenter";
+import { StatsDetailController } from "../../../controllers/stats/stats-detail-controller";
 import {
   aFakeMatchStatsDataWith,
   aFakeMatchStatsPlayerDataWith,
@@ -41,6 +49,69 @@ describe("MatchStats", () => {
     { id: "eagle", name: "Eagle", hex: "#0066CC" },
     { id: "cobra", name: "Cobra", hex: "#CC0000" },
   ];
+
+  it("renders core statistics with explicit pending enrichment and match-local teams until full data arrives", () => {
+    const detail = aFakeMatchDetailWith({
+      teams: [aFakeTeamWith({ matchTeamId: 42, playerIds: ["xuid"] })],
+      players: [
+        aFakePlayerWith({
+          playerId: "xuid",
+          gamertag: "Full name",
+          teamStats: [aFakePlayerTeamStatsWith({ matchTeamId: 42 })],
+        }),
+      ],
+    });
+    const controller = new StatsDetailController();
+    const core = new CoreMatchStatsPresenter(controller).present({
+      status: "resolved",
+      matchId: detail.matchId,
+      detail,
+      enrichment: { playerNames: "pending", medalMetadata: "pending", assets: "pending" },
+    });
+    if (core.status !== "resolved") {
+      throw new Error("Expected core match");
+    }
+    const header = {
+      id: detail.matchId,
+      backgroundImageUrl: "https://example.com/background.png",
+      gameModeIconUrl: "https://example.com/icon.png",
+      gameModeAlt: "",
+      matchNumber: 1,
+      gameTypeAndMap: "Match",
+      duration: "",
+      score: "Unavailable",
+      startTime: detail.startTime,
+      endTime: detail.endTime,
+    };
+    const coreColors = [...teamColors];
+    const [firstColor] = teamColors;
+    coreColors[42] = firstColor;
+    const { rerender } = render(
+      <MatchStats {...header} {...presentCoreMatchTable(core.data)} teamColors={coreColors} />,
+    );
+
+    expect(screen.getByText("Loading player…")).toBeInTheDocument();
+    expect(screen.queryByText("xuid")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Match team 42").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Loading medals…").length).toBeGreaterThan(0);
+    expect(screen.queryByTestId("team-icon-42")).not.toBeInTheDocument();
+    expect(screen.getByText("Loading player…").closest("tr")).not.toHaveAttribute("style");
+    expect(within(screen.getByLabelText("Player statistics")).queryByRole("button", { name: "Player" })).toBeNull();
+    expect(within(screen.getByLabelText("Player statistics")).queryByRole("button", { name: "Medals" })).toBeNull();
+    expect(
+      within(screen.getByLabelText("Player statistics")).getByText(core.data[0].players[0].values[0].display),
+    ).toBeInTheDocument();
+
+    const fullData = controller.mapMatchDetailToStats(detail).map((team) => ({ ...team, teamId: 0 }));
+    rerender(<MatchStats {...header} data={fullData} teamColors={teamColors} />);
+    expect(screen.getByText("Full name")).toBeInTheDocument();
+    expect(screen.queryByText("Loading player…")).not.toBeInTheDocument();
+    expect(screen.queryByText("Loading medals…")).not.toBeInTheDocument();
+    expect(screen.getAllByTestId("team-icon-0").length).toBeGreaterThan(0);
+    expect(
+      within(screen.getByLabelText("Player statistics")).getByRole("button", { name: "Medals" }),
+    ).toBeInTheDocument();
+  });
 
   it("renders match header with title and metadata", () => {
     const data = [aFakeMatchStatsDataWith({ teamId: 0 }), aFakeMatchStatsDataWith({ teamId: 1 })];

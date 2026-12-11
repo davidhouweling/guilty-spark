@@ -46,6 +46,8 @@ export interface SeriesMatchDetail {
   readonly killMatrixStatus: ComponentLoaderStatus;
   readonly scoreProgressionStatus: ComponentLoaderStatus;
   readonly scoreProgressionViewData: ScoreProgressionViewData | null;
+  readonly rosterNotices?: readonly string[] | undefined;
+  readonly pendingCore?: boolean | undefined;
 }
 
 export interface SeriesStatsSummary {
@@ -103,6 +105,7 @@ export interface SeriesStatsContentProps {
   readonly noGutter: boolean;
   readonly wide: boolean;
   readonly teamColors?: readonly TeamColor[] | undefined;
+  readonly showRosterNotices?: boolean | undefined;
   readonly beforeMatchContent?: ReadonlyMap<string, ReactNode> | undefined;
   readonly afterMatchesContent?: ReactNode;
   readonly onAnalyticsTabSelected: (module: AnalyticsModule, matchId?: string) => void;

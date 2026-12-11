@@ -314,8 +314,10 @@ describe("DiscordSeriesDetailStats", () => {
   });
 
   it("edits supported archive overlay settings and hides unavailable team identity controls", () => {
+    expect.assertions(21);
     const DiscordSeriesStats = createDiscordSeriesDetailStats();
     const onGlobalSettingsChange = vi.fn();
+    const fontSizes = { queueInfo: 60, score: 70, teams: 80, ticker: 90, tabs: 100 };
     const data = aFakeSeriesDetailResponseWith({
       aggregation: { status: "unavailable", reason: "incomplete-matches" },
     });
@@ -325,7 +327,7 @@ describe("DiscordSeriesDetailStats", () => {
         data={data}
         analyticsByMatchId={new Map()}
         viewMode="wide"
-        streamerSettings={DEFAULT_ALL_SETTINGS}
+        streamerSettings={{ ...DEFAULT_ALL_SETTINGS, global: { ...DEFAULT_ALL_SETTINGS.global, fontSizes } }}
         seriesSettings={DEFAULT_SERIES_SETTINGS}
         observerColors={DEFAULT_COLOR_SETTINGS.observerView}
         onGlobalSettingsChange={onGlobalSettingsChange}
@@ -338,33 +340,109 @@ describe("DiscordSeriesDetailStats", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Open series settings" }));
-    expect(screen.queryByRole("checkbox", { name: "Show Team Details" })).not.toBeInTheDocument();
+    const sections = [
+      ["Queue Info", "queueInfo", 60],
+      ["Score", "score", 70],
+      ["Teams", "teams", 80],
+      ["Tabs", "tabs", 100],
+      ["Info Ticker", "ticker", 90],
+    ] as const;
+    expect(screen.getAllByRole("slider").map((slider) => slider.getAttribute("aria-label"))).toEqual(
+      sections.map(([label]) => `${label} font size`),
+    );
+    for (const [label, key, value] of sections) {
+      const slider = screen.getByRole("slider", { name: `${label} font size` });
+      expect(slider).toHaveValue(value.toString());
+      fireEvent.change(slider, { target: { value: "120" } });
+      expect(onGlobalSettingsChange).toHaveBeenLastCalledWith({ fontSizes: { [key]: 120 } });
+    }
+    expect(screen.queryByRole("checkbox", { name: /Show Team Details/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("checkbox", { name: "Show Discord Names" })).not.toBeInTheDocument();
     expect(screen.queryByText(/pre-series/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByText("Team colors cannot be customized because stable series teams are unavailable."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Team names cannot be customized because stable series teams are unavailable."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Team 1 Name" })).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Title" })).toBeInTheDocument();
+    expect(screen.getAllByRole("heading", { level: 4 }).map((heading) => heading.textContent)).toEqual([
+      "Team Colors",
+      "Display Options",
+      "Information Ticker",
+      "Font Sizes",
+      "Series title",
+      "Team Names",
+    ]);
     fireEvent.click(screen.getByRole("checkbox", { name: "Show Score" }));
     expect(onGlobalSettingsChange).toHaveBeenCalledWith({
       display: { showScore: false },
     });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Show Match Tabs" }));
+    expect(onGlobalSettingsChange).toHaveBeenLastCalledWith({ ticker: { showTabs: false } });
   });
 
-  it("uses series context and score in the document title", () => {
+  it("uses the shared series layout with archive-specific controls and partial updates", () => {
+    const DiscordSeriesStats = createDiscordSeriesDetailStats();
+    const onSeriesSettingsChange = vi.fn();
+    render(
+      <DiscordSeriesStats
+        data={aFakeSeriesDetailWithTeamSwap()}
+        analyticsByMatchId={new Map()}
+        viewMode="wide"
+        streamerSettings={DEFAULT_ALL_SETTINGS}
+        seriesSettings={{ ...DEFAULT_SERIES_SETTINGS, cobraTeamNameOverride: "Saved" }}
+        observerColors={DEFAULT_COLOR_SETTINGS.observerView}
+        onGlobalSettingsChange={vi.fn()}
+        onObserverColorsChange={vi.fn()}
+        onSeriesSettingsChange={onSeriesSettingsChange}
+        onViewPreviewChange={vi.fn()}
+        onViewModeSelect={vi.fn()}
+        onAnalyticsTabSelected={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Open series settings" }));
+    expect(screen.getByRole("heading", { name: "This Series Settings" })).toBeInTheDocument();
+    expect(
+      screen.getByText("Override the title and subtitle for this series. Leave empty to use defaults."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Override the team names for this series. Leave empty to use defaults."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /Disable toggling to player names/ })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Finals" } });
+    expect(onSeriesSettingsChange).toHaveBeenLastCalledWith({ titleOverride: "Finals" });
+    fireEvent.change(screen.getByRole("textbox", { name: "Team 1 Name" }), { target: { value: "Blue" } });
+    expect(onSeriesSettingsChange).toHaveBeenLastCalledWith({ eagleTeamNameOverride: "Blue" });
+    fireEvent.change(screen.getByRole("textbox", { name: "Team 2 Name" }), { target: { value: "" } });
+    expect(onSeriesSettingsChange).toHaveBeenLastCalledWith({ cobraTeamNameOverride: null });
+  });
+
+  it.each([
+    { available: true, score: "3:2" },
+    { available: false, score: "Unavailable" },
+  ])("uses series context and an undecorated $score in the document title", ({ available, score }) => {
     const DiscordSeriesStats = createDiscordSeriesDetailStats();
     const data = aFakeSeriesDetailResponseWith({
       context: { title: "Queue #7156 Series Stats", subtitle: "Dog Crew" },
-      aggregation: {
-        status: "resolved",
-        gamesPlayed: 5,
-        completedGameCount: 5,
-        teams: [
-          aFakeSeriesTeamWith({ seriesTeamId: 0, gamesWon: 3 }),
-          aFakeSeriesTeamWith({
-            seriesTeamId: 1,
-            name: "Cobra",
-            gamesWon: 2,
-          }),
-        ],
-        players: [aFakeSeriesPlayerWith()],
-      },
+      aggregation: available
+        ? {
+            status: "resolved",
+            gamesPlayed: 5,
+            completedGameCount: 5,
+            teams: [
+              aFakeSeriesTeamWith({ seriesTeamId: 0, gamesWon: 3 }),
+              aFakeSeriesTeamWith({
+                seriesTeamId: 1,
+                name: "Cobra",
+                gamesWon: 2,
+              }),
+            ],
+            players: [aFakeSeriesPlayerWith()],
+          }
+        : { status: "unavailable", reason: "ambiguous-team-mapping" },
     });
 
     render(
@@ -384,7 +462,7 @@ describe("DiscordSeriesDetailStats", () => {
       />,
     );
 
-    expect(document.title).toBe("Queue #7156 (🦅3:2🐍) | Dog Crew Stats - Guilty Spark");
+    expect(document.title).toBe(`Queue #7156 (${score}) | Dog Crew Stats - Guilty Spark`);
   });
 
   it("renders the shared series layout and its detail data", () => {
@@ -421,7 +499,7 @@ describe("DiscordSeriesDetailStats", () => {
     expect(onAnalyticsTabSelected).toHaveBeenCalledWith("scoreProgression", "match-one");
   });
 
-  it("allows previewing the archived overlay with its observer background", () => {
+  it.each(["standard", "wide", "streamer"] as const)("previews archived overlays in %s mode", (viewMode) => {
     const DiscordSeriesStats = createDiscordSeriesDetailStats();
     const onViewPreviewChange = vi.fn<(enabled: boolean) => void>();
     const onViewModeSelect = vi.fn<(mode: "standard" | "wide" | "streamer") => void>();
@@ -434,7 +512,7 @@ describe("DiscordSeriesDetailStats", () => {
       <DiscordSeriesStats
         data={aFakeSeriesDetailResponseWith()}
         analyticsByMatchId={new Map()}
-        viewMode="wide"
+        viewMode={viewMode}
         streamerSettings={settings}
         seriesSettings={DEFAULT_SERIES_SETTINGS}
         observerColors={DEFAULT_COLOR_SETTINGS.observerView}
@@ -447,7 +525,14 @@ describe("DiscordSeriesDetailStats", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Open series settings" }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: viewMode === "streamer" ? "Open overlay settings" : "Open series settings",
+      }),
+    );
+    expect(screen.getByText("Select how to display the archived series")).toBeInTheDocument();
+    expect(screen.queryByText("Select how to display the tracker")).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /Preview Mode/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("checkbox", { name: /Preview overlay background/ }));
     expect(onViewPreviewChange).toHaveBeenCalledWith(true);
     fireEvent.click(screen.getByRole("button", { name: "Streamer Overlay" }));
@@ -488,7 +573,10 @@ describe("DiscordSeriesDetailStats", () => {
           data={aFakeSeriesDetailResponseWith()}
           analyticsByMatchId={new Map()}
           viewMode="wide"
-          streamerSettings={DEFAULT_ALL_SETTINGS}
+          streamerSettings={{
+            ...DEFAULT_ALL_SETTINGS,
+            global: { ...DEFAULT_ALL_SETTINGS.global, viewPreview: true },
+          }}
           seriesSettings={DEFAULT_SERIES_SETTINGS}
           observerColors={DEFAULT_COLOR_SETTINGS.observerView}
           onObserverColorsChange={vi.fn()}
@@ -691,6 +779,7 @@ describe("DiscordSeriesDetailStats", () => {
       name: team.seriesTeamId === 0 ? "Alpha" : "Bravo",
     }));
     const onObserverColorsChange = vi.fn<(updates: Partial<typeof DEFAULT_COLOR_SETTINGS.observerView>) => void>();
+    const onGlobalSettingsChange = vi.fn();
     const scrollDescriptor = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
     Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
     try {
@@ -704,7 +793,7 @@ describe("DiscordSeriesDetailStats", () => {
           observerColors={DEFAULT_COLOR_SETTINGS.observerView}
           onObserverColorsChange={onObserverColorsChange}
           onSeriesSettingsChange={vi.fn()}
-          onGlobalSettingsChange={vi.fn()}
+          onGlobalSettingsChange={onGlobalSettingsChange}
           onViewPreviewChange={vi.fn()}
           onViewModeSelect={vi.fn()}
           onAnalyticsTabSelected={vi.fn()}
@@ -714,6 +803,11 @@ describe("DiscordSeriesDetailStats", () => {
       expect(screen.getByRole("heading", { name: "Alpha" })).toBeInTheDocument();
       expect(screen.getByRole("heading", { name: "Bravo" })).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "Open series settings" }));
+      expect(screen.queryByRole("button", { name: "Player View" })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("checkbox", { name: /Show Team Details/ }));
+      expect(onGlobalSettingsChange).toHaveBeenLastCalledWith({
+        display: { showTeamDetails: false, showXboxNames: false },
+      });
       fireEvent.click(screen.getByRole("button", { name: "Select Alpha team color" }));
       fireEvent.click(screen.getByRole("button", { name: "Jade" }));
       expect(onObserverColorsChange).toHaveBeenCalledWith({ eagleColor: "jade" });

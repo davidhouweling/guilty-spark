@@ -14,6 +14,7 @@ export function createSeriesStatsContent(): (props: SeriesStatsContentProps) => 
     noGutter,
     wide,
     teamColors,
+    showRosterNotices,
     beforeMatchContent,
     afterMatchesContent,
     onAnalyticsTabSelected,
@@ -35,6 +36,7 @@ export function createSeriesStatsContent(): (props: SeriesStatsContentProps) => 
         showSeriesOverview={showSeriesOverview}
         noGutter={noGutter}
         wide={wide}
+        showRosterNotices={showRosterNotices}
         beforeMatchContent={beforeMatchContent}
         afterMatchesContent={afterMatchesContent}
         onAnalyticsTabSelected={onAnalyticsTabSelected}

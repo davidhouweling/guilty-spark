@@ -1,7 +1,7 @@
 import type React from "react";
 import { useMemo } from "react";
 import type { IndividualTrackerSeriesGroup } from "../series-group-metadata";
-import type { TrackerMatchHistoryEntry, TrackerSearchResult } from "../../../services/individual-tracker/types";
+import type { PreparedMatchHistoryEntry, TrackerSearchResult } from "../../../services/individual-tracker/types";
 import { Alert } from "../../alert/alert";
 import { Heading } from "../../heading/heading";
 import { Button } from "../../button/button";
@@ -15,11 +15,15 @@ import styles from "./add-tracker-dialog.module.css";
 interface AddTrackerDialogProps {
   readonly open: boolean;
   readonly busy: boolean;
+  readonly importing: boolean;
+  readonly importError: string | null;
+  readonly completion: "pending" | "notified" | null;
   readonly query: string;
   readonly searching: boolean;
   readonly searchError: string | null;
   readonly result: TrackerSearchResult | null;
-  readonly visibleMatches: readonly TrackerMatchHistoryEntry[] | null;
+  readonly visibleMatches: readonly PreparedMatchHistoryEntry[] | null;
+  readonly hasUnavailableMatchDetails: boolean;
   readonly activeGroupings: readonly (readonly string[])[];
   readonly loadingMatches: boolean;
   readonly hasMore: boolean;
@@ -44,11 +48,15 @@ interface AddTrackerDialogProps {
 export function AddTrackerDialog({
   open,
   busy,
+  importing,
+  importError,
+  completion,
   query,
   searching,
   searchError,
   result,
   visibleMatches,
+  hasUnavailableMatchDetails,
   activeGroupings,
   loadingMatches,
   hasMore,
@@ -71,22 +79,45 @@ export function AddTrackerDialog({
 }: AddTrackerDialogProps): React.ReactElement | null {
   const MatchHistorySection = useMemo(() => createMatchHistorySection(), []);
 
+  const footer = (
+    <div className={styles.footer}>
+      <Button variant="secondary" onClick={onClose} disabled={busy}>
+        {completion == null && importError == null && !importing ? "Cancel" : "Close"}
+      </Button>
+      <Button onClick={onStartTracker} disabled={!canStart || busy}>
+        {busy
+          ? importing
+            ? "Importing..."
+            : "Starting..."
+          : importError != null
+            ? "Retry import"
+            : completion == null
+              ? "Start tracker"
+              : "Finish"}
+      </Button>
+    </div>
+  );
+  if (busy || completion != null || importError != null) {
+    return (
+      <Dialog open={open} title="Add Tracker" onClose={onClose} footer={footer} closeDisabled={busy}>
+        <section className={styles.section} aria-live="polite">
+          {importError != null ? (
+            <Alert variant="error">{importError}</Alert>
+          ) : (
+            <p>
+              {busy
+                ? importing
+                  ? "Importing selected games."
+                  : "Starting tracker. Your selection is locked."
+                : "Tracker is ready."}
+            </p>
+          )}
+        </section>
+      </Dialog>
+    );
+  }
   return (
-    <Dialog
-      open={open}
-      title="Add Tracker"
-      onClose={onClose}
-      footer={
-        <div className={styles.footer}>
-          <Button variant="secondary" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button onClick={onStartTracker} disabled={!canStart || busy}>
-            {busy ? "Starting..." : "Start tracker"}
-          </Button>
-        </div>
-      }
-    >
+    <Dialog open={open} title="Add Tracker" onClose={onClose} footer={footer}>
       <section className={styles.section}>
         <Heading tagName="h3" styleAs="h5">
           1. Gamertag
@@ -125,24 +156,31 @@ export function AddTrackerDialog({
         {result == null ? (
           <p className={styles.mutedText}>Search for a gamertag first to load recent matches.</p>
         ) : (
-          <MatchHistorySection
-            entries={loadingMatches && visibleMatches == null ? null : (visibleMatches ?? [])}
-            loadingCount={3}
-            showGroupings={true}
-            allowManualGrouping={true}
-            groupings={activeGroupings}
-            allowSelection={true}
-            selectedMatchIds={selectedMatchIds}
-            seriesGroups={seriesGroups}
-            hasMore={hasMore}
-            onLoadMore={onLoadMore}
-            onMatchToggle={onMatchToggle}
-            onBreakFromGroup={onBreakFromGroup}
-            onAddToAboveGroup={onAddToAboveGroup}
-            onAddToBelowGroup={onAddToBelowGroup}
-            onSeriesGroupTitleChange={onSeriesGroupTitleChange}
-            onSeriesGroupSubtitleChange={onSeriesGroupSubtitleChange}
-          />
+          <>
+            {hasUnavailableMatchDetails && (
+              <Alert variant="warning">
+                Some match details are unavailable. Scores, teams, and automatic groups may be incomplete.
+              </Alert>
+            )}
+            <MatchHistorySection
+              entries={loadingMatches && visibleMatches == null ? null : (visibleMatches ?? [])}
+              loadingCount={3}
+              showGroupings={true}
+              allowManualGrouping={true}
+              groupings={activeGroupings}
+              allowSelection={true}
+              selectedMatchIds={selectedMatchIds}
+              seriesGroups={seriesGroups}
+              hasMore={hasMore}
+              onLoadMore={onLoadMore}
+              onMatchToggle={onMatchToggle}
+              onBreakFromGroup={onBreakFromGroup}
+              onAddToAboveGroup={onAddToAboveGroup}
+              onAddToBelowGroup={onAddToBelowGroup}
+              onSeriesGroupTitleChange={onSeriesGroupTitleChange}
+              onSeriesGroupSubtitleChange={onSeriesGroupSubtitleChange}
+            />
+          </>
         )}
       </section>
     </Dialog>

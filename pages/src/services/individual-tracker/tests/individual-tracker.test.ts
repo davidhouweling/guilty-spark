@@ -1,11 +1,9 @@
-import { MatchOutcome } from "halo-infinite-api";
 import { condensedMatchHistoryPageContract } from "@guilty-spark/shared/contracts/individual-tracker/match-history";
 import type { TrackerProfile } from "@guilty-spark/shared/contracts/individual-tracker/profile";
 import type { Tracker } from "@guilty-spark/shared/contracts/individual-tracker/tracker";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockInstance } from "vitest";
 import type { HaloInfiniteClient, PlaylistCsr, PlaylistCsrContainer, ResultContainer } from "halo-infinite-api";
-import { aFakeMatchStatsWith } from "@guilty-spark/shared/halo/fakes/data";
 import { aFakeCondensedMatchHistoryEntryWith } from "../fakes/individual-tracker.fake";
 import { RealIndividualTrackerService } from "../individual-tracker";
 
@@ -72,10 +70,6 @@ describe("RealIndividualTrackerService", () => {
       getUser: vi.fn(),
       getPlaylistCsr: vi.fn(),
       getPlayerMatchCount: vi.fn(),
-      getPlayerMatches: vi.fn(),
-      getMatchStats: vi.fn(),
-      getUsers: vi.fn(),
-      getSpecificAssetVersion: vi.fn(),
     } as unknown as HaloInfiniteClient;
     service = new RealIndividualTrackerService({
       apiHost: "https://api.example.com",
@@ -142,6 +136,42 @@ describe("RealIndividualTrackerService", () => {
     );
     expect(result).toEqual({ tracker: FAKE_TRACKER });
   });
+
+  it("requests a merge when retrying an import", async () => {
+    fetchSpy.mockResolvedValueOnce(jsonResponse({ success: true }));
+    await service.syncMatchesToTracker({ trackerId: "tracker-1", selectedMatchIds: ["old"], mergeExisting: true });
+
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "https://api.example.com/api/individual-tracker/manage/tracker-1/matches",
+      expect.objectContaining({
+        method: "PUT",
+        body: JSON.stringify({ matchIds: ["old"], seriesGroups: [], mergeExisting: true }),
+      }),
+    );
+  });
+
+  it.each([{ success: true } as const, { success: false, error: "Import failed" } as const])(
+    "sends selection with start and preserves import result %o",
+    async (importResult) => {
+      fetchSpy.mockResolvedValueOnce(jsonResponse({ tracker: FAKE_TRACKER, importResult }));
+      const request = {
+        gamertag: "Master Chief",
+        xuid: "xuid_master_chief",
+        selection: {
+          matchIds: ["m1", "m2"],
+          seriesGroups: [{ matchIds: ["m1", "m2"], titleOverride: "Finals", subtitleOverride: "BO3" }],
+        },
+      };
+
+      const result = await service.startTracker(request);
+
+      expect(fetchSpy).toHaveBeenCalledWith(
+        "https://api.example.com/api/individual-tracker/manage/start",
+        expect.objectContaining({ credentials: "include", method: "POST", body: JSON.stringify(request) }),
+      );
+      expect(result).toEqual({ tracker: FAKE_TRACKER, importResult });
+    },
+  );
 
   it("stops a tracker and returns void", async () => {
     fetchSpy.mockResolvedValueOnce(jsonResponse({ success: true }));
@@ -289,34 +319,7 @@ describe("RealIndividualTrackerService", () => {
     });
   });
 
-  describe("getMatchHistory", () => {
-    it("includes the raw match stats on each returned entry", async () => {
-      const matchStats = aFakeMatchStatsWith({ MatchId: "match-1" });
-      const asset = {
-        PublicName: "Test Asset",
-        Files: { Prefix: "https://cdn.example.com/", FileRelativePaths: ["thumbnail.png"] },
-      } as unknown as Awaited<ReturnType<HaloInfiniteClient["getSpecificAssetVersion"]>>;
-
-      vi.mocked(haloInfiniteClient.getPlayerMatches).mockResolvedValueOnce([
-        {
-          MatchId: matchStats.MatchId,
-          LastTeamId: 0,
-          Outcome: MatchOutcome.Win,
-          Rank: 1,
-          PresentAtEndOfMatch: true,
-          MatchInfo: matchStats.MatchInfo,
-        },
-      ]);
-      vi.mocked(haloInfiniteClient.getMatchStats).mockResolvedValueOnce(matchStats);
-      vi.mocked(haloInfiniteClient.getUsers).mockResolvedValue([]);
-      vi.mocked(haloInfiniteClient.getSpecificAssetVersion).mockResolvedValue(asset);
-
-      const result = await service.getMatchHistory("2533274800000001", 0, 25);
-
-      expect(result.matches).toHaveLength(1);
-      expect(result.matches[0]?.rawMatchStats).toEqual(matchStats);
-    });
-
+  describe("condensed history", () => {
     describe("getCondensedMatchHistory", () => {
       it.each(["https://api.example.com", "https://api.example.com/"])(
         "requests a bounded custom page with credentials and an encoded owner selector from %s",
@@ -362,6 +365,30 @@ describe("RealIndividualTrackerService", () => {
           "https://api.example.com/api/individual-tracker/search/123/matches?start=0&count=25&category=all",
           { credentials: "include" },
         );
+      });
+
+      it("opts into unavailable detail entries only when requested", async () => {
+        const unavailable = aFakeCondensedMatchHistoryEntryWith({
+          detailStatus: "unavailable",
+          score: null,
+          teams: [],
+        });
+        fetchSpy.mockResolvedValueOnce(
+          condensedMatchHistoryPageContract.toResponse({ matches: [unavailable], suggestedGroupings: [] }),
+        );
+
+        const page = await service.getCondensedMatchHistory({
+          xuid: "123",
+          start: 0,
+          count: 25,
+          includeUnavailableDetails: true,
+        });
+
+        expect(fetchSpy).toHaveBeenCalledWith(
+          "https://api.example.com/api/individual-tracker/search/123/matches?start=0&count=25&category=all&includeUnavailableDetails=true",
+          { credentials: "include" },
+        );
+        expect(page.matches[0]?.detailStatus).toBe("unavailable");
       });
 
       it.each([

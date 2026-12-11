@@ -89,3 +89,25 @@ export function aFakeSeriesDetailWithTeamSwap(): SeriesDetailResponse {
     },
   });
 }
+
+export function aFakeSeriesDetailWithRosterChanges(): SeriesDetailResponse {
+  return {
+    ...aFakeSeriesDetailWithTeamSwap(),
+    rosterChanges: {
+      status: "available",
+      intervals: [
+        {
+          status: "available",
+          beforeMatchId: "match-one",
+          afterMatchId: "match-two",
+          afterEndTime: "2024-11-26T11:10:00Z",
+          beforeStartTime: "2024-11-26T12:00:00Z",
+          changes: [
+            { seriesTeamId: 0, removedXuids: ["111"], addedXuids: ["222"], confidence: "inferred" },
+            { seriesTeamId: 1, removedXuids: ["222"], addedXuids: ["111"], confidence: "inferred" },
+          ],
+        },
+      ],
+    },
+  };
+}

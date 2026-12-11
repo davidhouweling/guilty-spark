@@ -60,6 +60,7 @@ function LiveTrackersSectionInternal({
   return (
     <LiveTrackersSectionView
       errorMessage={snapshot.errorMessage}
+      startWarning={snapshot.startWarning}
       trackerItems={controller.getTrackerItems()}
       getActions={(item) => controller.getActions(item)}
       onAddTracker={(): void => {
@@ -74,6 +75,12 @@ function LiveTrackersSectionInternal({
             }}
             onTrackerStarted={(): void => {
               controller.closeAddDialog();
+              void controller.refresh();
+            }}
+            onStartUnconfirmedClosed={(): void => {
+              controller.handleUnconfirmedStartClosed();
+            }}
+            onImportPendingClosed={(): void => {
               void controller.refresh();
             }}
           />

@@ -24,15 +24,34 @@ import type { SeriesMatchesService } from "../../services/series-matches/types";
 import type { LivePreSeriesCache } from "../../services/live-pre-series/cache";
 import type { LivePreSeriesScope } from "../../services/live-pre-series/types";
 import { ComponentLoaderStatus } from "../component-loader/component-loader";
-import type { LiveTrackerParams, LiveTrackerSnapshot, LiveTrackerStoreApi } from "./live-tracker-store";
+import { gameModeIconSrc, gameModeIconSrcForModeName } from "../individual-tracker/game-mode-icon";
+import { DEFAULT_TEAM_COLORS } from "../team-colors/team-colors";
+import type { GlobalStreamerSettings } from "./settings/types";
+import type {
+  LiveMatchCoreState,
+  LiveTrackerParams,
+  LiveTrackerSnapshot,
+  LiveTrackerStoreApi,
+} from "./live-tracker-store";
 import type {
   LiveTrackerViewModel,
   LiveTrackerMatchRenderModel,
+  LiveTrackerPendingMatchHeaderViewModel,
   LiveTrackerMatchSubstitutions,
   LiveTrackerSubstitutionRenderModel,
   LiveTrackerStateRenderModel,
+  LiveFullMatchState,
+  LiveProgressiveMatch,
+  LiveReconciledMatch,
 } from "./types";
 import { getMatchGameInfo, toLiveTrackerStateRenderModel } from "./state-render-model";
+import { reconcileRosterNotices } from "./reconcile-roster-notices";
+import {
+  beginFullMatches,
+  failFullMatches,
+  reconcileLiveMatches,
+  settleFullMatches,
+} from "./live-match-reconciliation";
 
 interface Config {
   readonly liveTrackerService: LiveTrackerService;
@@ -42,6 +61,7 @@ interface Config {
   readonly seriesMatchesService: SeriesMatchesService;
   readonly livePreSeriesCache: LivePreSeriesCache;
   readonly analyticsController: SeriesAnalyticsController;
+  readonly enableMatchCore?: boolean | undefined;
 }
 
 interface SeriesDetailRequest {
@@ -271,12 +291,62 @@ export class LiveTrackerPresenter {
   private detailRequestGeneration = 0;
   private detailSourceKey: string | null = null;
   private detailIdentityKey: string | null = null;
+  private coreRequestGeneration = 0;
+  private pendingCoreMatchIds: string[] = [];
+  private coreLoading = false;
+  private coreRequestsEnabled = true;
+  private activeCoreRequest: { readonly matchId: string; readonly generation: number } | null = null;
   private livePreSeriesSourceKey: string | null = null;
   private livePreSeriesSubstitutionsKey: string | null = null;
   private livePreSeriesRequestGeneration = 0;
 
   public constructor(config: Config) {
     this.config = config;
+  }
+
+  public static presentInitialMatchAnchor(
+    matches: readonly LiveProgressiveMatch[],
+    reconciled: readonly LiveReconciledMatch[],
+    seriesStatus: ComponentLoaderStatus,
+    hash: string,
+    timedOut: boolean,
+  ): string | null {
+    const targetIndex = matches.findIndex(({ header }) => hash === `#${encodeURIComponent(header.matchId)}`);
+    if (targetIndex === -1) {
+      return null;
+    }
+    if (timedOut) {
+      return matches[targetIndex].header.matchId;
+    }
+    if (seriesStatus !== ComponentLoaderStatus.LOADED && seriesStatus !== ComponentLoaderStatus.ERROR) {
+      return null;
+    }
+    const byId = new Map(reconciled.map((match) => [match.matchId, match]));
+    const settled = matches.slice(0, targetIndex).every(({ header }) => {
+      const match = byId.get(header.matchId);
+      return match != null && match.status !== "pending" && match.fullRequest.status !== "pending";
+    });
+    return settled ? matches[targetIndex].header.matchId : null;
+  }
+
+  public static presentTeamColors(
+    message: LiveTrackerMessage | null,
+    colors: GlobalStreamerSettings["colors"],
+  ): readonly [string, string] {
+    if (message?.type !== "state") {
+      return [DEFAULT_TEAM_COLORS[0], DEFAULT_TEAM_COLORS[1]];
+    }
+    const { selectedPlayerId, teamColor, enemyColor } = colors.playerView;
+    if (colors.mode === "player" && selectedPlayerId != null && selectedPlayerId !== "") {
+      const teamIndex = message.data.teams.findIndex((team) => team.playerIds.includes(selectedPlayerId));
+      if (teamIndex === 0) {
+        return [teamColor, enemyColor];
+      }
+      if (teamIndex === 1) {
+        return [enemyColor, teamColor];
+      }
+    }
+    return [colors.observerView.eagleColor, colors.observerView.cobraColor];
   }
 
   public static present(snapshot: LiveTrackerSnapshot, detailModel: SeriesStatsViewModel | null): LiveTrackerViewModel {
@@ -318,7 +388,16 @@ export class LiveTrackerPresenter {
     );
     const substitutions = state?.type === "neatqueue" ? state.substitutions : [];
     const renderedMatchIds = new Set(detailModel?.matchDetails.map((match) => match.matchId));
-    const sortedSubstitutions = [...substitutions].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+    const matchesAreCurrent =
+      state?.matches.length === snapshot.seriesDetail?.matches.matchIds.length &&
+      state?.matches.every((match, index) => snapshot.seriesDetail?.matches.matchIds[index] === match.matchId) === true;
+    const sortedSubstitutions = [
+      ...reconcileRosterNotices(
+        lastStateMessage,
+        detailModel == null || !matchesAreCurrent ? null : snapshot.seriesDetail,
+        substitutions,
+      ),
+    ].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
     const availablePlayers =
       state?.type === "neatqueue"
         ? state.teams.flatMap((team) => team.players.map((player) => ({ id: player.id, name: player.displayName })))
@@ -358,6 +437,7 @@ export class LiveTrackerPresenter {
       statusClassName,
       iconUrl,
       state,
+      pendingMatchHeaders: LiveTrackerPresenter.presentPendingMatchHeaders(state?.matches ?? []),
       sortedSubstitutions,
       matchSubstitutions: LiveTrackerPresenter.groupMatchSubstitutions(
         state?.matches.filter((match) => renderedMatchIds.has(match.matchId)) ?? [],
@@ -365,11 +445,24 @@ export class LiveTrackerPresenter {
       ),
       availablePlayers,
       params,
-      seriesDetail: detailModel == null ? null : snapshot.seriesDetail,
+      seriesDetail:
+        detailModel == null || snapshot.seriesDetail == null
+          ? null
+          : matchesAreCurrent
+            ? snapshot.seriesDetail
+            : { ...snapshot.seriesDetail, rosterChanges: undefined },
       seriesDetailStatus: snapshot.seriesDetailStatus,
       seriesDetailError: snapshot.seriesDetailError,
+      matchCoreById: snapshot.matchCoreById,
+      reconciledMatches: reconcileLiveMatches(snapshot.fullMatchById, snapshot.matchCoreById),
       seriesAnalyticsByMatchId: snapshot.seriesAnalyticsByMatchId,
-      detailViewModel: detailModel,
+      detailViewModel:
+        detailModel == null || matchesAreCurrent
+          ? detailModel
+          : {
+              ...detailModel,
+              matchDetails: detailModel.matchDetails.map((match) => ({ ...match, rosterNotices: [] })),
+            },
       allMatchStats,
       seriesStats,
       analyticsStatus,
@@ -403,6 +496,33 @@ export class LiveTrackerPresenter {
       byMatchId.set(match.matchId, before);
     }
     return { byMatchId, trailing: substitutions.slice(next) };
+  }
+
+  private static presentPendingMatchHeaders(
+    matches: readonly LiveTrackerMatchRenderModel[],
+  ): LiveTrackerPendingMatchHeaderViewModel[] {
+    return matches.map((match, index) => {
+      const gameModeIconUrl =
+        match.gameInfo == null
+          ? gameModeIconSrcForModeName(match.gameType)
+          : gameModeIconSrc(match.gameInfo.gameVariantCategory);
+      return {
+        matchId: match.matchId,
+        title: `Match ${String(index + 1)}: ${match.gameTypeAndMap}`,
+        metadata: [
+          {
+            label: "Score",
+            value: match.gameSubScore == null ? match.gameScore : `${match.gameScore} (${match.gameSubScore})`,
+          },
+          { label: "Duration", value: match.duration },
+          { label: "Start time", value: new Date(match.startTime).toLocaleString() },
+          { label: "End time", value: new Date(match.endTime).toLocaleString() },
+        ],
+        backgroundStyle: { "--match-bg": `url(${match.gameMapThumbnailUrl})` },
+        ...(gameModeIconUrl == null ? {} : { gameModeIconUrl }),
+        gameModeAlt: match.gameType,
+      };
+    });
   }
 
   // Helper function to compare params
@@ -590,6 +710,7 @@ export class LiveTrackerPresenter {
       this.detailRequestGeneration += 1;
       this.detailSourceKey = null;
       this.detailIdentityKey = null;
+      this.resetCoreRequests();
       this.livePreSeriesRequestGeneration += 1;
       this.livePreSeriesSourceKey = null;
       this.livePreSeriesSubstitutionsKey = null;
@@ -604,6 +725,8 @@ export class LiveTrackerPresenter {
         seriesDetail: null,
         seriesDetailStatus: ComponentLoaderStatus.PENDING,
         seriesDetailError: null,
+        matchCoreById: new Map(),
+        fullMatchById: new Map(),
         livePreSeriesResponse: null,
         livePreSeriesStatus: ComponentLoaderStatus.PENDING,
         livePreSeriesError: null,
@@ -621,6 +744,7 @@ export class LiveTrackerPresenter {
       this.detailRequestGeneration += 1;
       this.detailSourceKey = null;
       this.detailIdentityKey = null;
+      this.resetCoreRequests();
       this.livePreSeriesRequestGeneration += 1;
       this.livePreSeriesSourceKey = null;
       this.livePreSeriesSubstitutionsKey = null;
@@ -641,6 +765,8 @@ export class LiveTrackerPresenter {
             seriesDetail: null,
             seriesDetailStatus: ComponentLoaderStatus.PENDING,
             seriesDetailError: null,
+            matchCoreById: new Map(),
+            fullMatchById: new Map(),
             livePreSeriesResponse: null,
             livePreSeriesStatus: ComponentLoaderStatus.PENDING,
             livePreSeriesError: null,
@@ -655,6 +781,7 @@ export class LiveTrackerPresenter {
     this.isDisposed = true;
     this.connectionGeneration += 1;
     this.detailRequestGeneration += 1;
+    this.resetCoreRequests();
     this.livePreSeriesRequestGeneration += 1;
     this.stopReconnection();
     this.cleanupConnection();
@@ -663,6 +790,25 @@ export class LiveTrackerPresenter {
 
   public loadAnalytics(module: AnalyticsModule, matchId?: string): void {
     this.config.analyticsController.load(module, matchId);
+  }
+
+  public setCoreRequestsEnabled(enabled: boolean): void {
+    if (this.coreRequestsEnabled === enabled || this.isDisposed) {
+      return;
+    }
+    this.coreRequestsEnabled = enabled;
+    if (!enabled) {
+      this.pendingCoreMatchIds = [];
+      return;
+    }
+    const snapshot = this.config.store.getSnapshot();
+    if (snapshot.lastStateMessage == null) {
+      return;
+    }
+    const { matchIds } = createSeriesDetailRequest(snapshot.lastStateMessage);
+    const matchCoreById = this.updateCoreMatches(matchIds, snapshot.seriesDetail, false, snapshot.fullMatchById);
+    this.config.store.setSnapshot({ ...snapshot, matchCoreById });
+    this.beginCoreRequests();
   }
 
   public setAnalytics(analyticsByMatchId: SeriesMatchAnalyticsById): void {
@@ -950,10 +1096,31 @@ export class LiveTrackerPresenter {
       previousRequest?.identityKey === request.identityKey &&
       JSON.stringify(previousRequest.teamContext) === JSON.stringify(request.teamContext) &&
       previousRequest.matchIds.every((matchId, index) => request.matchIds[index] === matchId);
+    const invalidateDetail = request.sourceKey !== this.detailSourceKey && !retainDetail;
+    const sourceChanged = request.sourceKey !== this.detailSourceKey;
+    const identityChanged = this.detailIdentityKey !== request.identityKey;
+    const seriesDetail = invalidateDetail ? null : currentSnapshot.seriesDetail;
+    const matchCoreById = sourceChanged
+      ? this.updateCoreMatches(
+          request.matchIds,
+          seriesDetail,
+          identityChanged,
+          invalidateDetail ? new Map() : currentSnapshot.fullMatchById,
+        )
+      : currentSnapshot.matchCoreById;
     this.config.store.setSnapshot({
       ...currentSnapshot,
       lastStateMessage: message,
       hasReceivedInitialData: true,
+      seriesDetail,
+      seriesDetailStatus: invalidateDetail
+        ? request.matchIds.length === 0
+          ? ComponentLoaderStatus.PENDING
+          : ComponentLoaderStatus.LOADING
+        : currentSnapshot.seriesDetailStatus,
+      seriesDetailError: invalidateDetail ? null : currentSnapshot.seriesDetailError,
+      matchCoreById,
+      fullMatchById: invalidateDetail ? new Map() : currentSnapshot.fullMatchById,
     });
     this.updateLivePreSeries(message);
 
@@ -961,7 +1128,6 @@ export class LiveTrackerPresenter {
       return;
     }
 
-    const identityChanged = this.detailIdentityKey !== request.identityKey;
     this.detailIdentityKey = request.identityKey;
     this.detailSourceKey = request.sourceKey;
     this.detailRequestGeneration += 1;
@@ -978,11 +1144,119 @@ export class LiveTrackerPresenter {
         seriesDetail: null,
         seriesDetailStatus: ComponentLoaderStatus.PENDING,
         seriesDetailError: null,
+        matchCoreById: new Map(),
+        fullMatchById: new Map(),
       });
       return;
     }
 
     this.beginSeriesDetailRequest(request, retainDetail);
+    this.beginCoreRequests();
+  }
+
+  private resetCoreRequests(): void {
+    this.coreRequestGeneration += 1;
+    this.pendingCoreMatchIds = [];
+  }
+
+  private updateCoreMatches(
+    matchIds: readonly string[],
+    detail: SeriesDetailResponse | null,
+    identityChanged: boolean,
+    fullById: ReadonlyMap<string, LiveFullMatchState> = new Map(),
+  ): ReadonlyMap<string, LiveMatchCoreState> {
+    if (this.config.enableMatchCore !== true) {
+      return new Map();
+    }
+    const ids = new Set(matchIds);
+    if (identityChanged || (this.activeCoreRequest != null && !ids.has(this.activeCoreRequest.matchId))) {
+      this.resetCoreRequests();
+    }
+    const resolved = new Set(
+      detail?.matches.results.filter((result) => result.status === "resolved").map((result) => result.matchId),
+    );
+    for (const [id, full] of fullById) {
+      if (full.detail != null) {
+        resolved.add(id);
+      }
+    }
+    const previous = identityChanged
+      ? new Map<string, LiveMatchCoreState>()
+      : this.config.store.getSnapshot().matchCoreById;
+    const next = new Map<string, LiveMatchCoreState>();
+    for (const id of ids) {
+      const state = previous.get(id);
+      next.set(
+        id,
+        state?.status === "pending" || state == null || state.status === "covered"
+          ? resolved.has(id)
+            ? { status: "covered" }
+            : { status: "pending" }
+          : state,
+      );
+    }
+    this.pendingCoreMatchIds = [...next]
+      .filter(
+        ([id, state]) =>
+          this.coreRequestsEnabled &&
+          state.status === "pending" &&
+          !(this.activeCoreRequest?.matchId === id && this.activeCoreRequest.generation === this.coreRequestGeneration),
+      )
+      .map(([id]) => id);
+    return next;
+  }
+
+  private beginCoreRequests(): void {
+    if (this.coreRequestsEnabled && !this.coreLoading && this.pendingCoreMatchIds.length > 0) {
+      void this.fetchCoreMatchesAsync();
+    }
+  }
+
+  private async fetchCoreMatchesAsync(): Promise<void> {
+    this.coreLoading = true;
+    while (!this.isDisposed && this.coreRequestsEnabled && this.pendingCoreMatchIds.length > 0) {
+      const matchId = this.pendingCoreMatchIds.shift();
+      if (matchId == null) {
+        break;
+      }
+      const generation = this.coreRequestGeneration;
+      this.activeCoreRequest = { matchId, generation };
+      try {
+        const result = await this.config.seriesMatchesService.getMatchCore(matchId);
+        if (result.matchId !== matchId) {
+          throw new Error("Core match response identity does not match request");
+        }
+        if (this.isCoreRequestCurrent(matchId, generation, result.status === "resolved")) {
+          const current = this.config.store.getSnapshot();
+          this.config.store.setSnapshot({
+            ...current,
+            matchCoreById: new Map(current.matchCoreById).set(matchId, result),
+          });
+        }
+      } catch (error) {
+        if (this.isCoreRequestCurrent(matchId, generation)) {
+          const current = this.config.store.getSnapshot();
+          this.config.store.setSnapshot({
+            ...current,
+            matchCoreById: new Map(current.matchCoreById).set(matchId, {
+              status: "error",
+              message: error instanceof Error ? error.message : "Unable to load match core",
+            }),
+          });
+        }
+      }
+      this.activeCoreRequest = null;
+    }
+    this.coreLoading = false;
+  }
+
+  private isCoreRequestCurrent(matchId: string, generation: number, allowCovered = false): boolean {
+    const status = this.config.store.getSnapshot().matchCoreById.get(matchId)?.status;
+    return (
+      !this.isDisposed &&
+      generation === this.coreRequestGeneration &&
+      (status === "pending" || (allowCovered && status === "covered"))
+    );
   }
 
   private isConnectionGenerationCurrent(generation: number): boolean {
@@ -997,6 +1271,8 @@ export class LiveTrackerPresenter {
       seriesDetail: retainDetail ? current.seriesDetail : null,
       seriesDetailStatus: ComponentLoaderStatus.LOADING,
       seriesDetailError: null,
+      fullMatchById:
+        this.config.enableMatchCore === true ? beginFullMatches(request.matchIds, current.fullMatchById) : new Map(),
     });
     void this.fetchSeriesDetailAsync(request, generation);
   }
@@ -1019,10 +1295,12 @@ export class LiveTrackerPresenter {
         return;
       }
       const current = this.config.store.getSnapshot();
+      const message = error instanceof Error ? error.message : "Unable to load series stats";
       this.config.store.setSnapshot({
         ...current,
         seriesDetailStatus: ComponentLoaderStatus.ERROR,
-        seriesDetailError: error instanceof Error ? error.message : "Unable to load series stats",
+        seriesDetailError: message,
+        fullMatchById: failFullMatches(current.fullMatchById, message),
       });
     }
   }
@@ -1032,9 +1310,16 @@ export class LiveTrackerPresenter {
     const hasFetchFailures = response.matches.results.some(
       (result) => result.status === "unavailable" && result.reason === "fetch-failed",
     );
+    const seriesDetail = hasFetchFailures ? (current.seriesDetail ?? response) : response;
+    const matchIds =
+      current.lastStateMessage == null ? [] : createSeriesDetailRequest(current.lastStateMessage).matchIds;
+    const fullMatchById = settleFullMatches(current.fullMatchById, response.matches.results);
+    const matchCoreById = this.updateCoreMatches(matchIds, seriesDetail, false, fullMatchById);
     this.config.store.setSnapshot({
       ...current,
-      seriesDetail: hasFetchFailures ? (current.seriesDetail ?? response) : response,
+      seriesDetail,
+      matchCoreById,
+      fullMatchById,
       seriesDetailStatus: hasFetchFailures ? ComponentLoaderStatus.ERROR : ComponentLoaderStatus.LOADED,
       seriesDetailError: hasFetchFailures ? "Unable to load some match details" : null,
     });

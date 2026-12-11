@@ -3,8 +3,13 @@ import { RequestError } from "halo-infinite-api";
 import type { MockInstance } from "vitest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Preconditions } from "@guilty-spark/shared/base/preconditions";
-import { matchDetailContract } from "@guilty-spark/shared/contracts/stats/detail";
-import { aFakeMatchStatsWith } from "@guilty-spark/shared/halo/fakes/data";
+import { coreMatchDetailContract, matchDetailContract } from "@guilty-spark/shared/contracts/stats/detail";
+import {
+  aFakeCoreStatsWith,
+  aFakeMatchStatsWith,
+  aFakePlayerWith,
+  aFakeTeamWith,
+} from "@guilty-spark/shared/halo/fakes/data";
 import { createApiRouter } from "../../../base/router";
 import { aFakeEnvWith } from "../../../base/fakes/env.fake";
 import { aFakeIndividualTrackersRow } from "../../../services/database/fakes/database.fake";
@@ -44,6 +49,135 @@ describe("/api/stats/match-details", () => {
   async function request(query: string): Promise<Response> {
     return (await router.fetch(new Request(`http://localhost/api/stats/match-details${query}`), env)) as Response;
   }
+
+  async function coreRequest(query: string): Promise<Response> {
+    return (await router.fetch(new Request(`http://localhost/api/stats/match-core${query}`), env)) as Response;
+  }
+
+  it("returns core player tables and medal counts without waiting for enrichment", async () => {
+    const medals = [{ NameId: 17, Count: 2, TotalPersonalScoreAwarded: 100 }];
+    getMatchDetails.mockResolvedValue([
+      aFakeMatchStatsWith({
+        MatchId: "one",
+        Teams: [aFakeTeamWith({ TeamId: 7, Stats: { CoreStats: aFakeCoreStatsWith({ Medals: medals }) } })],
+        Players: [
+          aFakePlayerWith({
+            PlayerId: "xuid(123)",
+            LastTeamId: 7,
+            PlayerTeamStats: [{ TeamId: 7, Stats: { CoreStats: aFakeCoreStatsWith({ Medals: medals }) } }],
+          }),
+        ],
+      }),
+    ]);
+    const names = vi.spyOn(services.haloService, "getPlayerXuidsToGametags");
+    const metadata = vi.spyOn(services.haloService, "getMedalsMetadata");
+    const mapName = vi.spyOn(services.haloService, "getMapName");
+    const mode = vi.spyOn(services.haloService, "getGameType");
+    const thumbnail = vi.spyOn(services.haloService, "getMapThumbnailUrlStrict");
+    const response = await coreRequest("?matchId=one");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    const json = await response.clone().json();
+    const result = await coreMatchDetailContract.fromResponse(response);
+    if (result.status !== "resolved") {
+      throw new Error("Expected core match");
+    }
+    expect(result.enrichment).toEqual({ playerNames: "pending", medalMetadata: "pending", assets: "pending" });
+    expect(result.detail.players[0]).toMatchObject({
+      playerId: "xuid(123)",
+      xuid: "123",
+      gamertag: null,
+      teamStats: [{ matchTeamId: 7, seriesTeamId: null, medals: [{ id: 17, count: 2, name: null }] }],
+    });
+    expect(result.detail.players[0]?.teamStats[0]?.stats.length).toBeGreaterThan(0);
+    expect(result.detail.teams[0]).toMatchObject({
+      matchTeamId: 7,
+      seriesTeamId: null,
+      medals: [{ id: 17, count: 2, name: null }],
+    });
+    expect(result.detail.score.primary?.teams).toEqual([
+      expect.objectContaining({ matchTeamId: 7, seriesTeamId: null }),
+    ]);
+    expect(result.detail.map.name).toBeNull();
+    expect(result.detail.mode.name).toBeNull();
+    expect(result.detail.map.thumbnailUrl).toBeNull();
+    expect(JSON.stringify(json)).not.toMatch(/rawMatches|rawMatch|MatchInfo|CoreStats|PlayerTeamStats/);
+    expect(getMatchDetails).toHaveBeenCalledExactlyOnceWith(["one"]);
+    expect(names).not.toHaveBeenCalled();
+    expect(metadata).not.toHaveBeenCalled();
+    expect(mapName).not.toHaveBeenCalled();
+    expect(mode).not.toHaveBeenCalled();
+    expect(thumbnail).not.toHaveBeenCalled();
+    expect(coreMatchDetailContract.safeParse({ ...result, enrichment: undefined }).success).toBe(false);
+  });
+
+  it.each(["", "?matchId=", `?matchId=${"a".repeat(129)}`])(
+    "rejects invalid core query %s before credentials",
+    async (query) => {
+      const getTracker = vi.spyOn(services.databaseService, "getIndividualTracker");
+      const response = await coreRequest(query);
+      expect(response.status).toBe(400);
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+      expect(getTracker).not.toHaveBeenCalled();
+      expect(getMatchDetails).not.toHaveBeenCalled();
+    },
+  );
+
+  it("uses the owner client for core matches, falling back to the bot on credential failure", async () => {
+    const ownerService = aFakeHaloServiceWith();
+    const ownerFetch = vi.spyOn(ownerService, "getMatchDetails").mockResolvedValue([]);
+    const client = aFakeHaloInfiniteClient();
+    vi.spyOn(services.databaseService, "getIndividualTracker").mockResolvedValue(
+      aFakeIndividualTrackersRow({ UserId: "owner", IsLive: 1 }),
+    );
+    const getClient = vi.spyOn(services.userTokenProvider, "getClientForUser").mockResolvedValue(client);
+    vi.spyOn(services.haloService, "withUserClient").mockReturnValue(ownerService);
+    const ownerResponse = await coreRequest("?matchId=one&trackerId=tracker");
+    expect(await coreMatchDetailContract.fromResponse(ownerResponse)).toEqual({
+      status: "unavailable",
+      matchId: "one",
+      reason: "not-found",
+    });
+    expect(getClient).toHaveBeenCalledWith("owner");
+    expect(ownerFetch).toHaveBeenCalledWith(["one"]);
+    expect(getMatchDetails).not.toHaveBeenCalled();
+    getClient.mockRejectedValue(new Error("credential failure"));
+    expect((await coreRequest("?matchId=one&trackerId=tracker")).status).toBe(200);
+    expect(getMatchDetails).toHaveBeenCalledWith(["one"]);
+  });
+
+  it.each([
+    [404, "not-found"],
+    [403, "forbidden"],
+    [429, "fetch-failed"],
+  ])("returns an explicit core unavailability for upstream %i", async (status, reason) => {
+    getMatchDetails.mockRejectedValue(new RequestError(new URL("https://example.com"), new Response("", { status })));
+    const response = await coreRequest("?matchId=one");
+    expect(response.status).toBe(200);
+    expect(await coreMatchDetailContract.fromResponse(response)).toEqual({
+      status: "unavailable",
+      matchId: "one",
+      reason,
+    });
+  });
+
+  it("logs unexpected core preparation failures and returns a no-store error", async () => {
+    const error = new Error("unexpected");
+    getMatchDetails.mockRejectedValue(error);
+    const logError = vi.spyOn(services.logService, "error");
+    const response = await coreRequest("?matchId=one");
+    expect(response.status).toBe(500);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(await response.json()).toEqual({ error: "Failed to resolve core match details" });
+    expect(logError).toHaveBeenCalledWith(error, new Map([["context", "Failed to resolve core match details route"]]));
+  });
+
+  it("rejects a mismatched upstream match rather than exposing it", async () => {
+    getMatchDetails.mockResolvedValue([aFakeMatchStatsWith({ MatchId: "other" })]);
+    const response = await coreRequest("?matchId=one");
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: "Failed to resolve core match details" });
+  });
 
   it("returns ordered duplicates and missing results without exposing raw matches", async () => {
     getMatchDetails.mockImplementation(async ([id]) => {
