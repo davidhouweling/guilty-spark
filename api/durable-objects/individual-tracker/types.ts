@@ -49,6 +49,12 @@ export interface IndividualTrackerMatchSummary {
   teamOutcomes: number[] | null;
 }
 
+export interface FollowedMatchHydration {
+  missingIds: string[];
+  incompleteIds: string[];
+  summaries: Map<string, IndividualTrackerMatchSummary>;
+}
+
 export interface IndividualTrackerViewMatch {
   matchId: string;
   startTime: string;

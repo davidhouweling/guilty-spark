@@ -1894,6 +1894,12 @@ describe("Halo service", () => {
   });
 
   describe("getMatchDetails()", () => {
+    it("bypasses previously cached missing responses when requested", async () => {
+      const matchId = "d81554d7-ddfe-44da-a6cb-000000000ctf";
+      await haloService.getMatchDetails([matchId], undefined, { bypassCache: true });
+      expect(infiniteClient.getMatchStats.mock.calls).toContainEqual([matchId, { cache: "no-store" }]);
+    });
+
     it("returns the match details", async () => {
       const matchDetails = await haloService.getMatchDetails(["d81554d7-ddfe-44da-a6cb-000000000ctf"]);
 
@@ -4021,6 +4027,16 @@ describe("Halo service", () => {
   describe("getMapThumbnailUrl()", () => {
     const assetId = "test-asset-id";
     const versionId = "test-version-id";
+
+    it("bypasses cached failures when retrying a thumbnail lookup", async () => {
+      await haloService.getMapThumbnailUrlStrict(assetId, versionId, { bypassCache: true });
+      expect(infiniteClient.getSpecificAssetVersion.mock.calls).toContainEqual([
+        AssetKind.Map,
+        assetId,
+        versionId,
+        { cache: "no-store" },
+      ]);
+    });
 
     const createMapLinkFiles = (fileRelativePaths: string[]): Asset["Files"] => ({
       Prefix: "https://example.com/",
