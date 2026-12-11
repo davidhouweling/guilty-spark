@@ -13,6 +13,10 @@
   padding: 0;
 }
 
+.matchAnchor {
+  scroll-margin-top: 90px;
+}
+
 .seriesOverviewWrap {
   overflow-x: auto;
 }

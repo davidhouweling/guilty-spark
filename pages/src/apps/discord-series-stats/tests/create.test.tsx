@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { Preconditions } from "@guilty-spark/shared/base/preconditions";
 import { DiscordSeriesStatsApp } from "../create";
@@ -37,8 +37,20 @@ vi.mock("../../../components/icons/medal-icon", () => ({
   MedalIcon: ({ medalName }: { medalName: string }): ReactNode => <div>{medalName}</div>,
 }));
 
+const originalScrollDescriptor = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+const scrollIntoView = vi.fn<Element["scrollIntoView"]>();
+beforeEach(() => {
+  scrollIntoView.mockClear();
+  Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: scrollIntoView });
+});
+
 afterEach(() => {
   cleanup();
+  if (originalScrollDescriptor == null) {
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  } else {
+    Object.defineProperty(Element.prototype, "scrollIntoView", originalScrollDescriptor);
+  }
   vi.unstubAllGlobals();
   mockInstallServices.mockReset();
   localStorage.clear();
@@ -46,6 +58,205 @@ afterEach(() => {
 });
 
 describe("DiscordSeriesStatsApp", () => {
+  it.each([false, true])("links and restores an unavailable match unless cancelled (cancel: %s)", async (cancel) => {
+    const data = aFakeSeriesDetailWithTeamSwap();
+    const first = Preconditions.checkExists(data.matches.results[0]);
+    mockInstallServices.mockResolvedValue(
+      aFakeDiscordSeriesStatsAppServicesWith({
+        ...aFakeResolvedDiscordSeriesStatsDetailResultWith(),
+        data: {
+          ...data,
+          matches: {
+            matchIds: [first.matchId, "missing"],
+            results: [first, { status: "unavailable", matchId: "missing", reason: "not-found" }],
+          },
+          aggregation: { status: "unavailable", reason: "incomplete-matches" },
+        },
+      }),
+    );
+    window.history.replaceState({}, "", "/stats/discord/123/5#missing");
+    render(<DiscordSeriesStatsApp apiHost="https://api.example.test" guildId="123" queueNumber="5" />);
+    if (cancel) {
+      fireEvent.scroll(window);
+    }
+    const warning = await screen.findByText("Failed to load detailed stats for match missing.");
+    const anchor = Preconditions.checkExists(document.getElementById("missing"));
+    expect(anchor).toContainElement(warning);
+    expect(document.querySelector('a[href="#missing"]')).toBeInTheDocument();
+    expect(scrollIntoView).toHaveBeenCalledTimes(cancel ? 0 : 1);
+    if (!cancel) {
+      expect(scrollIntoView.mock.instances[0]).toBe(anchor);
+    }
+  });
+
+  it("waits for fonts used by archive details rather than only the loading screen", async () => {
+    const originalFonts = Object.getOwnPropertyDescriptor(document, "fonts");
+    let releaseFonts: (() => void) | undefined;
+    const detailFonts = new Promise<void>((resolve) => {
+      releaseFonts = resolve;
+    });
+    const fonts = { ready: Promise.resolve() };
+    Object.defineProperty(document, "fonts", { configurable: true, value: fonts });
+    try {
+      window.history.replaceState({}, "", "/stats/discord/123/5?viewMode=wide#match-two");
+      const archive = aFakeDiscordSeriesStatsAppServicesWith({
+        ...aFakeResolvedDiscordSeriesStatsDetailResultWith(),
+        data: aFakeSeriesDetailWithTeamSwap(),
+      });
+      const result = await archive.discordSeriesStatsService.getDetail("123", "5");
+      let releaseDetail: ((value: typeof result) => void) | undefined;
+      vi.spyOn(archive.discordSeriesStatsService, "getDetail").mockImplementation(
+        async () =>
+          new Promise((resolve) => {
+            releaseDetail = resolve;
+          }),
+      );
+      mockInstallServices.mockResolvedValue(archive);
+      render(<DiscordSeriesStatsApp apiHost="https://api.example.test" guildId="123" queueNumber="5" />);
+      await waitFor(() => {
+        expect(releaseDetail).toBeDefined();
+      });
+      fonts.ready = detailFonts;
+      act(() => {
+        Preconditions.checkExists(releaseDetail)(result);
+      });
+      await screen.findByRole("heading", { name: "Matches" });
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      await act(async () => {
+        Preconditions.checkExists(releaseFonts)();
+        await detailFonts;
+      });
+      expect(scrollIntoView).toHaveBeenCalledOnce();
+    } finally {
+      if (originalFonts == null) {
+        Reflect.deleteProperty(document, "fonts");
+      } else {
+        Object.defineProperty(document, "fonts", originalFonts);
+      }
+    }
+  });
+
+  it.each(["fonts", "deadline", "interaction"])("waits for archive font layout until %s", async (outcome) => {
+    const originalFonts = Object.getOwnPropertyDescriptor(document, "fonts");
+    let releaseFonts: (() => void) | undefined;
+    const ready = new Promise<void>((resolve) => {
+      releaseFonts = resolve;
+    });
+    Object.defineProperty(document, "fonts", { configurable: true, value: { ready } });
+    const timers = vi.spyOn(window, "setTimeout");
+    try {
+      window.history.replaceState({}, "", "/stats/discord/123/5?viewMode=wide#match-two");
+      mockInstallServices.mockResolvedValue(
+        aFakeDiscordSeriesStatsAppServicesWith({
+          ...aFakeResolvedDiscordSeriesStatsDetailResultWith(),
+          data: aFakeSeriesDetailWithTeamSwap(),
+        }),
+      );
+      render(<DiscordSeriesStatsApp apiHost="https://api.example.test" guildId="123" queueNumber="5" />);
+      await screen.findByRole("heading", { name: "Matches" });
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      if (outcome === "interaction") {
+        fireEvent.scroll(window);
+      }
+      if (outcome === "deadline") {
+        const callback = timers.mock.calls.find(([, delay]) => delay === 10_000)?.[0];
+        if (typeof callback !== "function") {
+          throw new Error("Missing match anchor deadline");
+        }
+        act(() => {
+          callback();
+        });
+        expect(scrollIntoView).toHaveBeenCalledOnce();
+      }
+      await act(async () => {
+        Preconditions.checkExists(releaseFonts)();
+        await ready;
+      });
+      expect(scrollIntoView).toHaveBeenCalledTimes(outcome === "interaction" ? 0 : 1);
+      if (outcome !== "interaction") {
+        expect(scrollIntoView.mock.instances[0]).toBe(document.getElementById("match-two"));
+      }
+    } finally {
+      timers.mockRestore();
+      if (originalFonts == null) {
+        Reflect.deleteProperty(document, "fonts");
+      } else {
+        Object.defineProperty(document, "fonts", originalFonts);
+      }
+    }
+  });
+
+  it.each(["none", "services", "detail"])(
+    "restores a match fragment unless interaction occurs during %s startup",
+    async (cancelAt) => {
+      window.history.replaceState({}, "", "/stats/discord/123/5?viewMode=wide#match-two");
+      const archive = aFakeDiscordSeriesStatsAppServicesWith({
+        ...aFakeResolvedDiscordSeriesStatsDetailResultWith(),
+        data: aFakeSeriesDetailWithTeamSwap(),
+      });
+      let releaseServices: ((value: typeof archive) => void) | undefined;
+      let releaseDetail:
+        ((value: ReturnType<typeof aFakeResolvedDiscordSeriesStatsDetailResultWith>) => void) | undefined;
+      mockInstallServices.mockImplementation(
+        async () =>
+          new Promise((resolve) => {
+            releaseServices = resolve;
+          }),
+      );
+      const result = await archive.discordSeriesStatsService.getDetail("123", "5");
+      const getDetail = vi.spyOn(archive.discordSeriesStatsService, "getDetail").mockImplementation(
+        async () =>
+          new Promise((resolve) => {
+            releaseDetail = resolve;
+          }),
+      );
+      render(<DiscordSeriesStatsApp apiHost="https://api.example.test" guildId="123" queueNumber="5" />);
+      await waitFor(() => {
+        expect(releaseServices).toBeDefined();
+      });
+      if (cancelAt === "services") {
+        fireEvent.wheel(window);
+      }
+      act(() => {
+        Preconditions.checkExists(releaseServices)(archive);
+      });
+      await waitFor(() => {
+        expect(getDetail).toHaveBeenCalledOnce();
+      });
+      if (cancelAt === "detail") {
+        fireEvent.keyDown(window, { key: "PageDown" });
+      }
+      act(() => {
+        Preconditions.checkExists(releaseDetail)(result);
+      });
+      await screen.findByRole("heading", { name: "Matches" });
+      if (cancelAt === "none") {
+        expect(scrollIntoView).toHaveBeenCalledOnce();
+        expect(scrollIntoView.mock.instances[0]).toBe(document.getElementById("match-two"));
+        expect(scrollIntoView).toHaveBeenCalledWith({ block: "start", behavior: "instant" });
+        fireEvent.click(screen.getByRole("button", { name: "Open series settings" }));
+        expect(scrollIntoView).toHaveBeenCalledOnce();
+      } else {
+        expect(scrollIntoView).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it("does not scroll to a non-match fragment", async () => {
+    window.history.replaceState({}, "", "/stats/discord/123/5#other");
+    mockInstallServices.mockResolvedValue(aFakeDiscordSeriesStatsAppServicesWith());
+    const unrelated = document.createElement("div");
+    unrelated.id = "other";
+    document.body.appendChild(unrelated);
+    try {
+      render(<DiscordSeriesStatsApp apiHost="https://api.example.test" guildId="123" queueNumber="5" />);
+      await screen.findByRole("heading", { name: "Matches" });
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    } finally {
+      unrelated.remove();
+    }
+  });
+
   it("shows a player on each team in the default fake series", async () => {
     mockInstallServices.mockResolvedValue(aFakeDiscordSeriesStatsAppServicesWith());
     render(

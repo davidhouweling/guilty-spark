@@ -118,7 +118,9 @@ export function MatchDetailSection({
           onAnalyticsTabSelected={(module): void => onAnalyticsTabSelected?.(module, detail.matchId)}
         />
       ) : (
-        <Alert variant="warning">Failed to load detailed stats for match {detail.matchId}.</Alert>
+        <div id={renderAnchor ? detail.matchId : undefined} className={styles.matchAnchor}>
+          <Alert variant="warning">Failed to load detailed stats for match {detail.matchId}.</Alert>
+        </div>
       )}
     </Container>
   );

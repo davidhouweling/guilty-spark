@@ -256,6 +256,20 @@ export class DiscordSeriesStatsPresenter {
     });
   }
 
+  static presentInitialMatchAnchor(
+    model: DiscordSeriesStatsViewModel,
+    hash: string,
+    fontsReady: boolean,
+    timedOut: boolean,
+  ): string | null {
+    if (model.state !== "resolved" || (!fontsReady && !timedOut)) {
+      return null;
+    }
+    return (
+      model.data.matches.results.find((result) => hash === `#${encodeURIComponent(result.matchId)}`)?.matchId ?? null
+    );
+  }
+
   static present(snapshot: DiscordSeriesStatsSnapshot): DiscordSeriesStatsViewModel {
     if (
       snapshot.loaderStatus === ComponentLoaderStatus.PENDING ||
