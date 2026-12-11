@@ -2131,6 +2131,84 @@ describe("LiveTrackerDO", () => {
       expect(data).toEqual({ state: trackerState });
     });
 
+    describe("observer snapshot", () => {
+      it("returns current roster, match IDs and maps without Discord identities", async () => {
+        const state = createMockTrackerState();
+        state.teams = [
+          { name: "", playerIds: ["incoming", "unresolved"] },
+          { name: "Configured Cobra", playerIds: [] },
+        ];
+        state.playersAssociationData = {
+          incoming: aFakePlayerAssociationDataWith({
+            discordId: "private-id",
+            discordName: "private-name",
+            xboxId: "123",
+            gamertag: "Observer visible",
+          }),
+        };
+        state.matchIds = ["first-match", "second-match"];
+        state.status = "paused";
+        state.isPaused = true;
+        storageGetSpy.mockImplementation(async (key) =>
+          Promise.resolve(
+            key === "trackerState" ? state : { maps: [{ mode: "Slayer", map: "Recharge" }], token: "private-token" },
+          ),
+        );
+
+        const response = await liveTrackerDO.fetch(new Request("http://do/observer-snapshot"));
+        expect(response.status).toBe(200);
+        expect(response.headers.get("Cache-Control")).toBe("no-store");
+        expect(await response.json()).toEqual({
+          guildId: state.guildId,
+          queueNumber: state.queueNumber,
+          status: "paused",
+          startedAt: state.startTime,
+          lastUpdateTime: state.lastUpdateTime,
+          teams: [
+            {
+              id: 0,
+              name: "Eagle",
+              players: [
+                { gamertag: "Observer visible", xboxId: "123" },
+                { gamertag: null, xboxId: null },
+              ],
+            },
+            { id: 1, name: "Configured Cobra", players: [] },
+          ],
+          matchIds: ["first-match", "second-match"],
+          plannedMaps: [{ mode: "Slayer", map: "Recharge" }],
+        });
+
+        state.teams[0] = { name: "", playerIds: ["unresolved"] };
+        state.matchIds = [];
+        state.status = "active";
+        state.isPaused = false;
+        const updated = await liveTrackerDO.fetch(new Request("http://do/observer-snapshot"));
+        const snapshot = await updated.json<{ status: string; teams: { players: { xboxId: string | null }[] }[] }>();
+        expect(snapshot.status).toBe("active");
+        expect(snapshot.teams[0]?.players).toEqual([{ gamertag: null, xboxId: null }]);
+      });
+
+      it.each(["missing", "stopped"])("reports a %s source as unavailable, not completed", async (status) => {
+        storageGetSpy.mockResolvedValue(status === "stopped" ? { ...createMockTrackerState(), status } : null);
+        const response = await liveTrackerDO.fetch(new Request("http://do/observer-snapshot"));
+        expect(response.status).toBe(404);
+        expect(response.headers.get("Cache-Control")).toBe("no-store");
+      });
+
+      it("surfaces storage failures instead of reporting empty maps", async () => {
+        storageGetSpy.mockImplementation(async (key) => {
+          if (key === "trackerState") {
+            return Promise.resolve(createMockTrackerState());
+          }
+          return Promise.reject(new Error("storage unavailable"));
+        });
+        const response = await liveTrackerDO.fetch(new Request("http://do/observer-snapshot"));
+        expect(response.status).toBe(500);
+        expect(response.headers.get("Cache-Control")).toBe("no-store");
+      });
+    });
+
     it("returns 404 if no tracker exists", async () => {
       storageGetSpy.mockResolvedValue(null);
 

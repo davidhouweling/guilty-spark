@@ -659,6 +659,35 @@ describe("LiveTrackerService", () => {
     });
   });
 
+  describe("getObserverSnapshot", () => {
+    it("fetches a redacted snapshot by queue identity", async () => {
+      const snapshot = {
+        guildId: liveTrackerContext.guildId,
+        queueNumber: liveTrackerContext.queueNumber,
+        status: "active",
+        startedAt: "2024-01-01T00:00:00.000Z",
+        lastUpdateTime: "2024-01-01T00:01:00.000Z",
+        teams: [],
+        matchIds: [],
+        plannedMaps: [],
+      };
+      fetch.mockResolvedValue(aFakeResponseWith({ json: vi.fn().mockResolvedValue(snapshot) }));
+      const idFromNameSpy = vi.spyOn(env.LIVE_TRACKER_DO, "idFromName");
+      await expect(service.getObserverSnapshot(snapshot.guildId, snapshot.queueNumber)).resolves.toEqual(snapshot);
+      expect(idFromNameSpy).toHaveBeenCalledWith(`${snapshot.guildId}:${snapshot.queueNumber.toString()}`);
+      expect(fetch).toHaveBeenCalledWith("http://do/observer-snapshot", { method: "GET" });
+    });
+
+    it("distinguishes a missing source from an upstream failure", async () => {
+      fetch.mockResolvedValueOnce(aFakeResponseWith({ ok: false, status: 404 }));
+      fetch.mockResolvedValueOnce(aFakeResponseWith({ ok: false, status: 500 }));
+      await expect(service.getObserverSnapshot("guild", 42)).resolves.toBeNull();
+      await expect(service.getObserverSnapshot("guild", 42)).rejects.toThrow(
+        "Failed to get live tracker observer snapshot: 500",
+      );
+    });
+  });
+
   describe("repostTracker", () => {
     it("reposts a tracker successfully", async () => {
       const mockResponse: LiveTrackerRepostResponse = {

@@ -38,6 +38,8 @@ import {
 } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/management";
 import type { LiveTrackerSeriesDataResponse } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/series-data";
 import { liveTrackerSeriesDataContract } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/series-data";
+import { liveTrackerObserverSnapshotContract } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-snapshot";
+import type { LiveTrackerObserverSnapshot } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-snapshot";
 import type { LiveTrackerDO } from "../../durable-objects/live-tracker/live-tracker-do";
 import type {
   LiveTrackerState,
@@ -653,6 +655,22 @@ export class LiveTrackerService {
     }
 
     return liveTrackerStatusContract.fromResponse(response);
+  }
+
+  async getObserverSnapshot(guildId: string, queueNumber: number): Promise<LiveTrackerObserverSnapshot | null> {
+    const response = await this.getDurableObjectStubForQueue(guildId, queueNumber).fetch(
+      "http://do/observer-snapshot",
+      {
+        method: "GET",
+      },
+    );
+    if (response.status === 404) {
+      return null;
+    }
+    if (!response.ok) {
+      throw new Error(`Failed to get live tracker observer snapshot: ${response.status.toString()}`);
+    }
+    return liveTrackerObserverSnapshotContract.fromResponse(response);
   }
 
   private getDurableObjectStub(context: LiveTrackerContext): DurableObjectStub<LiveTrackerDO> {
