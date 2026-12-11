@@ -13,6 +13,7 @@ import { aFakePlayerWith } from "@guilty-spark/shared/contracts/stats/fakes/deta
 import { StatsDetailController } from "../../../controllers/stats/stats-detail-controller";
 import { SeriesDetailStatsViewModelPresenter } from "../series-detail-stats-view-model-presenter";
 import { MatchDetailSection, SeriesStatsView } from "../series-stats";
+import styles from "../series-stats.module.css";
 
 afterEach(() => {
   cleanup();
@@ -31,6 +32,27 @@ vi.mock("../../icons/medal-icon", () => ({
 }));
 
 describe("SeriesStatsView analytics selection", () => {
+  it("applies the scroll offset to an unavailable match before a later match", () => {
+    const response = aFakeSeriesDetailResponseWith({
+      matches: {
+        matchIds: ["missing", "later"],
+        results: [
+          { status: "unavailable", matchId: "missing", reason: "not-found" },
+          { status: "resolved", matchId: "later", detail: aFakeMatchDetailWith({ matchId: "later" }) },
+        ],
+      },
+    });
+    const model = new SeriesDetailStatsViewModelPresenter(new StatsDetailController()).present(response);
+    render(<SeriesStatsView {...model} />);
+
+    const anchor = Preconditions.checkExists(document.getElementById("missing"));
+    expect(anchor).toHaveClass(styles.matchAnchor);
+    expect(anchor).toContainElement(screen.getByText("Failed to load detailed stats for match missing."));
+    expect(anchor.compareDocumentPosition(Preconditions.checkExists(document.getElementById("later")))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+  });
+
   it("does not duplicate the live wrapper anchor for an unavailable match", () => {
     const response = aFakeSeriesDetailResponseWith({
       matches: { matchIds: ["missing"], results: [{ status: "unavailable", matchId: "missing", reason: "not-found" }] },
