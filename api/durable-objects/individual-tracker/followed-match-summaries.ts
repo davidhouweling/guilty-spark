@@ -31,12 +31,35 @@ export async function getSourceMatch(
   return null;
 }
 
+async function getFollowedMapThumbnail(
+  assetId: string,
+  versionId: string,
+  haloService: HaloService,
+  logService: LogService,
+  retry: boolean,
+): Promise<string> {
+  try {
+    return (await haloService.getMapThumbnailUrlStrict(assetId, versionId, { bypassCache: retry })) ?? "data:,";
+  } catch (error) {
+    logService.warn(
+      error,
+      new Map([
+        ["context", "IndividualTracker: followed map thumbnail lookup failed"],
+        ["assetId", assetId],
+        ["versionId", versionId],
+      ]),
+    );
+    return "";
+  }
+}
+
 export async function hydrateFollowedMatchSummaries(
   matchIds: readonly string[],
   trackerXuid: string,
   env: Env,
   haloService: HaloService,
   logService: LogService,
+  thumbnailRetries: ReadonlySet<string> = new Set(),
 ): Promise<Map<string, IndividualTrackerMatchSummary>> {
   const summaries = new Map<string, IndividualTrackerMatchSummary>();
   for (const matchId of matchIds) {
@@ -49,7 +72,13 @@ export async function hydrateFollowedMatchSummaries(
     }
     const { AssetId, VersionId } = match.MatchInfo.MapVariant;
     const mapName = await haloService.getMapName(AssetId, VersionId);
-    const mapBackgroundUrl = (await haloService.getMapThumbnailUrl(AssetId, VersionId)) ?? "data:,";
+    const mapBackgroundUrl = await getFollowedMapThumbnail(
+      AssetId,
+      VersionId,
+      haloService,
+      logService,
+      thumbnailRetries.has(matchId),
+    );
     summaries.set(
       matchId,
       buildTrackerMatchSummary({

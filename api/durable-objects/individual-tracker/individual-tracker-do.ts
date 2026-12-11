@@ -826,7 +826,14 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       this.env,
       this.services.haloService,
       this.logService,
+      new Set(incompleteIds.filter((id) => state.discoveredMatches[id]?.mapBackgroundUrl === "")),
     );
+    for (const [id, summary] of summaries) {
+      const previousBackground = state.discoveredMatches[id]?.mapBackgroundUrl;
+      if (summary.mapBackgroundUrl === "" && previousBackground != null && previousBackground !== "") {
+        summary.mapBackgroundUrl = previousBackground;
+      }
+    }
     followed.matchIds = [...snapshot.matchIds];
     series.teams = snapshot.teams.map((team) => ({
       ...team,
@@ -1084,7 +1091,10 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
         }
       }
 
-      if (summary.mapBackgroundUrl === "") {
+      if (
+        summary.mapBackgroundUrl === "" &&
+        trackerState.activeSeries?.followedSource?.matchIds.includes(matchId) !== true
+      ) {
         const mapBackgroundUrl = await this.resolveMapBackgroundUrl(summary.mapAssetId, summary.mapVersionId);
         if (mapBackgroundUrl !== "") {
           summary.mapBackgroundUrl = mapBackgroundUrl;
@@ -1101,7 +1111,15 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       discoveredNewMatch = true;
     }
 
+    const totalsBefore = JSON.stringify([trackerState.accumulatedPlayerTotals, trackerState.accumulatedMatchIds]);
     await this.recomputeAccumulatedTotals(trackerState);
+    if (
+      trackerState.activeSeries?.followedSource != null &&
+      totalsBefore !== JSON.stringify([trackerState.accumulatedPlayerTotals, trackerState.accumulatedMatchIds])
+    ) {
+      this.cachedStatsHighlights = undefined;
+      discoveredNewMatch = true;
+    }
 
     trackerState.checkCount += 1;
     trackerState.lastUpdateTime = now;

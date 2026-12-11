@@ -16,7 +16,7 @@ describe("hydrateFollowedMatchSummaries", () => {
     vi.restoreAllMocks();
     env = aFakeEnvWith();
     vi.spyOn(halo, "getMapName").mockResolvedValue("Recharge");
-    vi.spyOn(halo, "getMapThumbnailUrl").mockResolvedValue(null);
+    vi.spyOn(halo, "getMapThumbnailUrlStrict").mockResolvedValue(null);
   });
 
   it("hydrates a neutral summary from the live tracker cache", async () => {

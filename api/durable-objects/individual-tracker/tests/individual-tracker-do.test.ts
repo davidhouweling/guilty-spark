@@ -4427,7 +4427,7 @@ describe("IndividualTrackerDO", () => {
         { ...aFakeWinMatchStats(), MatchId: "source-match" },
       ]);
       vi.spyOn(services.haloService, "getMapName").mockResolvedValue("Recharge");
-      vi.spyOn(services.haloService, "getMapThumbnailUrl").mockResolvedValue(null);
+      vi.spyOn(services.haloService, "getMapThumbnailUrlStrict").mockResolvedValue(null);
       expect((await individualTrackerDO.fetch(followRequest())).status).toBe(200);
       expect((await individualTrackerDO.fetch(new Request("http://do/pause", { method: "POST" }))).status).toBe(200);
       expect(storageSetAlarmSpy).toHaveBeenLastCalledWith(Date.now());
@@ -4473,7 +4473,7 @@ describe("IndividualTrackerDO", () => {
         .mockRejectedValueOnce(new RequestError(new URL("https://example.com"), new Response("", { status: 404 })))
         .mockResolvedValue([{ ...aFakeWinMatchStats(), MatchId: "source-match" }]);
       vi.spyOn(services.haloService, "getMapName").mockResolvedValue("Recharge");
-      vi.spyOn(services.haloService, "getMapThumbnailUrl").mockResolvedValue(null);
+      vi.spyOn(services.haloService, "getMapThumbnailUrlStrict").mockResolvedValue(null);
       expect((await individualTrackerDO.fetch(followRequest())).status).toBe(200);
 
       await individualTrackerDO.alarm();
@@ -4511,7 +4511,7 @@ describe("IndividualTrackerDO", () => {
         { ...aFakeWinMatchStats(), MatchId: "source-match" },
       ]);
       vi.spyOn(services.haloService, "getMapName").mockResolvedValue("Recharge");
-      vi.spyOn(services.haloService, "getMapThumbnailUrl").mockResolvedValue(null);
+      vi.spyOn(services.haloService, "getMapThumbnailUrlStrict").mockResolvedValue(null);
       const webSocketAdapter = aFakeWebSocketHibernationAdapter();
       const tracker = new IndividualTrackerDO(mockState, env, () => services, webSocketAdapter);
       expect((await tracker.fetch(followRequest())).status).toBe(200);
@@ -4542,7 +4542,7 @@ describe("IndividualTrackerDO", () => {
       const match = aFakeWinMatchStats();
       vi.spyOn(services.haloService, "getMatchDetails").mockResolvedValue([{ ...match, MatchId: "source-match" }]);
       vi.spyOn(services.haloService, "getMapName").mockResolvedValue("Recharge");
-      vi.spyOn(services.haloService, "getMapThumbnailUrl").mockResolvedValue(null);
+      vi.spyOn(services.haloService, "getMapThumbnailUrlStrict").mockResolvedValue(null);
       ownerClient.getMatchStats.mockResolvedValue({ ...match, MatchId: "personal-match" });
       const webSocketAdapter = aFakeWebSocketHibernationAdapter();
       const tracker = new IndividualTrackerDO(mockState, env, () => services, webSocketAdapter);
@@ -4579,13 +4579,122 @@ describe("IndividualTrackerDO", () => {
         { ...aFakeWinMatchStats(), MatchId: "source-match" },
       ]);
       vi.spyOn(services.haloService, "getMapName").mockResolvedValue("Recharge");
-      vi.spyOn(services.haloService, "getMapThumbnailUrl").mockResolvedValue("https://example.com/map.jpg");
+      vi.spyOn(services.haloService, "getMapThumbnailUrlStrict").mockResolvedValue("https://example.com/map.jpg");
       expect((await individualTrackerDO.fetch(followRequest())).status).toBe(200);
       await individualTrackerDO.alarm();
       expect(state.discoveredMatches["source-match"]?.[missingField]).toBe(
         missingField === "mapName" ? "Recharge" : "https://example.com/map.jpg",
       );
       expect(state.selectedMatchIds).toEqual([]);
+    });
+
+    it.each(["active", "paused"] as const)(
+      "retries failed thumbnails without blocking %s source updates",
+      async (status) => {
+        const state = aFakeIndividualTrackerInternalStateWith({ status, isPaused: status === "paused" });
+        storageGetSpy.mockResolvedValue(state);
+        vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+        vi.spyOn(services.haloService, "getMatchDetails").mockResolvedValue([
+          { ...aFakeWinMatchStats(), MatchId: "source-match" },
+        ]);
+        vi.spyOn(services.haloService, "getMapName").mockResolvedValue("Recharge");
+        const thumbnail = vi
+          .spyOn(services.haloService, "getMapThumbnailUrlStrict")
+          .mockRejectedValueOnce(new Error("thumbnail unavailable"))
+          .mockResolvedValue("https://example.com/map.jpg");
+        const warning = vi.spyOn(services.logService, "warn");
+        const socket = aFakeWebSocketHibernationAdapter();
+        const tracker = new IndividualTrackerDO(mockState, env, () => services, socket);
+        expect((await tracker.fetch(followRequest())).status).toBe(200);
+        socket.broadcasts.length = 0;
+
+        await tracker.alarm();
+        expect(state.activeSeries?.matchIds).toEqual(["source-match"]);
+        expect(state.discoveredMatches["source-match"]).toMatchObject({ score: "50:42", mapBackgroundUrl: "" });
+        expect(warning).toHaveBeenCalled();
+        expect(socket.broadcasts).toHaveLength(1);
+
+        await tracker.alarm();
+        expect(state.discoveredMatches["source-match"]?.mapBackgroundUrl).toBe("https://example.com/map.jpg");
+        expect(socket.broadcasts).toHaveLength(2);
+        expect(thumbnail.mock.calls[0]?.[2]).toEqual({ bypassCache: false });
+        expect(thumbnail.mock.calls[1]?.[2]).toEqual({ bypassCache: true });
+        await tracker.alarm();
+        expect(thumbnail).toHaveBeenCalledTimes(2);
+      },
+    );
+
+    it("does not retry a valid map with no thumbnail", async () => {
+      const state = aFakeIndividualTrackerInternalStateWith({ status: "paused", isPaused: true });
+      storageGetSpy.mockResolvedValue(state);
+      vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+      vi.spyOn(services.haloService, "getMatchDetails").mockResolvedValue([
+        { ...aFakeWinMatchStats(), MatchId: "source-match" },
+      ]);
+      vi.spyOn(services.haloService, "getMapName").mockResolvedValue("Recharge");
+      const thumbnail = vi.spyOn(services.haloService, "getMapThumbnailUrlStrict").mockResolvedValue(null);
+      expect((await individualTrackerDO.fetch(followRequest())).status).toBe(200);
+      await individualTrackerDO.alarm();
+      await individualTrackerDO.alarm();
+      expect(state.discoveredMatches["source-match"]?.mapBackgroundUrl).toBe("data:,");
+      expect(thumbnail).toHaveBeenCalledOnce();
+    });
+
+    it("preserves an existing thumbnail when other summary details need repair", async () => {
+      const state = aFakeIndividualTrackerInternalStateWith({
+        status: "paused",
+        isPaused: true,
+        matchIds: ["source-match"],
+        discoveredMatches: {
+          "source-match": aFakeIndividualTrackerMatchSummaryWith({
+            matchId: "source-match",
+            score: "",
+            mapBackgroundUrl: "https://example.com/existing.jpg",
+          }),
+        },
+      });
+      storageGetSpy.mockResolvedValue(state);
+      vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+      vi.spyOn(services.haloService, "getMatchDetails").mockResolvedValue([
+        { ...aFakeWinMatchStats(), MatchId: "source-match" },
+      ]);
+      vi.spyOn(services.haloService, "getMapName").mockResolvedValue("Recharge");
+      vi.spyOn(services.haloService, "getMapThumbnailUrlStrict").mockRejectedValue(new Error("unavailable"));
+      expect((await individualTrackerDO.fetch(followRequest())).status).toBe(200);
+      await individualTrackerDO.alarm();
+      expect(state.discoveredMatches["source-match"]).toMatchObject({
+        score: "50:42",
+        mapBackgroundUrl: "https://example.com/existing.jpg",
+      });
+    });
+
+    it("broadcasts recovered totals when the active personal poll finishes a source retry", async () => {
+      const state = aFakeIndividualTrackerInternalStateWith({
+        xuid: "1111111111",
+        websocketStatsHighlightSlots: ["kills-deaths-assists-kda"],
+      });
+      storageGetSpy.mockResolvedValue(state);
+      vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+      const match = { ...aFakeWinMatchStats(), MatchId: "source-match" };
+      vi.spyOn(services.haloService, "getMatchDetails")
+        .mockResolvedValueOnce([match])
+        .mockRejectedValueOnce(new Error("temporarily unavailable"))
+        .mockResolvedValue([match]);
+      vi.spyOn(services.haloService, "getMapName").mockResolvedValue("Recharge");
+      vi.spyOn(services.haloService, "getMapThumbnailUrlStrict").mockResolvedValue(null);
+      const socket = aFakeWebSocketHibernationAdapter();
+      const tracker = new IndividualTrackerDO(mockState, env, () => services, socket);
+      expect((await tracker.fetch(followRequest())).status).toBe(200);
+      await tracker.alarm();
+      expect(state.accumulatedMatchIds).toEqual([]);
+      socket.broadcasts.length = 0;
+
+      await tracker.alarm();
+
+      expect(state.accumulatedMatchIds).toEqual(["source-match"]);
+      expect(socket.broadcasts).toHaveLength(1);
+      const message = trackerViewMessageContract.parse(Preconditions.checkExists(socket.broadcasts[0]));
+      expect(message.view.statsHighlights).toEqual([{ label: "Kills:Deaths:Assists (KDA)", value: "10:15:5 (0.78)" }]);
     });
 
     it("retries participant totals when source match details temporarily fail", async () => {
@@ -4598,7 +4707,7 @@ describe("IndividualTrackerDO", () => {
         .mockRejectedValueOnce(new Error("temporarily unavailable"))
         .mockResolvedValue([match]);
       vi.spyOn(services.haloService, "getMapName").mockResolvedValue("Recharge");
-      vi.spyOn(services.haloService, "getMapThumbnailUrl").mockResolvedValue(null);
+      vi.spyOn(services.haloService, "getMapThumbnailUrlStrict").mockResolvedValue(null);
       expect((await individualTrackerDO.fetch(followRequest())).status).toBe(200);
 
       await individualTrackerDO.alarm();

@@ -1059,12 +1059,23 @@ export class HaloService {
   }
 
   /** Returns null only for a valid asset without files; lookup and extraction errors propagate. */
-  async getMapThumbnailUrlStrict(assetId: string, versionId: string): Promise<string | null> {
-    const asset = await this.infiniteClient.getSpecificAssetVersion(AssetKind.Map, assetId, versionId, {
-      cf: {
-        cacheTtlByStatus: { "200-299": TimeInSeconds["1_WEEK"], 404: TimeInSeconds["1_DAY"], "500-599": 0 },
-      },
-    });
+  async getMapThumbnailUrlStrict(
+    assetId: string,
+    versionId: string,
+    options?: { bypassCache?: boolean | undefined },
+  ): Promise<string | null> {
+    const asset = await this.infiniteClient.getSpecificAssetVersion(
+      AssetKind.Map,
+      assetId,
+      versionId,
+      options?.bypassCache === true
+        ? { cache: "no-store" }
+        : {
+            cf: {
+              cacheTtlByStatus: { "200-299": TimeInSeconds["1_WEEK"], 404: TimeInSeconds["1_DAY"], "500-599": 0 },
+            },
+          },
+    );
     const { Prefix, FileRelativePaths } = asset.Files;
     const file =
       FileRelativePaths.find((path) => path.includes("thumbnail")) ??
