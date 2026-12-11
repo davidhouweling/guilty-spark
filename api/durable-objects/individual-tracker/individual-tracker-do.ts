@@ -101,7 +101,7 @@ import type {
 } from "./types";
 import { accumulatePlayerStats, computeStatsHighlights, getActiveMatchIds } from "./stats-highlights";
 import { buildTrackerMatchSummary } from "./match-summary";
-import { hydrateFollowedMatchSummaries } from "./followed-match-summaries";
+import { getSourceMatch, hydrateFollowedMatchSummaries } from "./followed-match-summaries";
 
 // Unlike the live tracker (service account), this polls using the tracker owner's personal
 // token, so a much shorter interval is acceptable here.
@@ -809,8 +809,12 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
     const before = JSON.stringify([series, state.selectedMatchIds]);
     const missingIds = snapshot.matchIds.filter((id) => state.discoveredMatches[id] == null);
+    const incompleteIds = snapshot.matchIds.filter((id) => {
+      const summary = state.discoveredMatches[id];
+      return summary != null && (summary.score === "" || summary.teamOutcomes == null || shouldEnrichSummary(summary));
+    });
     const summaries = await hydrateFollowedMatchSummaries(
-      missingIds,
+      [...missingIds, ...incompleteIds],
       state.xuid,
       this.env,
       this.services.haloService,
@@ -823,14 +827,35 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       players: team.players.map((player) => ({ ...player, discordId: null, discordName: null })),
     }));
     series.plannedMaps = snapshot.plannedMaps;
+    const summaryChanged = [...summaries].some(
+      ([id, summary]) => JSON.stringify(summary) !== JSON.stringify(state.discoveredMatches[id]),
+    );
     this.mergeHydratedMatches(state, summaries);
     series.matchIds = followed.matchIds.filter((id) => state.discoveredMatches[id] != null);
-    state.selectedMatchIds = [...new Set([...state.selectedMatchIds, ...summaries.keys()])].sort();
-    const changed = before !== JSON.stringify([series, state.selectedMatchIds]);
+    const newlyDiscovered = missingIds.filter((id) => summaries.has(id));
+    state.selectedMatchIds = [...new Set([...state.selectedMatchIds, ...newlyDiscovered])].sort();
+    if (summaryChanged && incompleteIds.some((id) => state.selectedMatchIds.includes(id) && summaries.has(id))) {
+      state.accumulatedMatchIds = [];
+    }
+    if (summaryChanged) {
+      this.cachedResolvedRosterCount = undefined;
+      this.cachedStatsHighlights = undefined;
+    }
+    const totalsBefore = JSON.stringify([state.accumulatedPlayerTotals, state.accumulatedMatchIds]);
+    try {
+      await this.recomputeAccumulatedTotals(state);
+    } catch (error) {
+      this.logService.error(error, new Map([["context", "IndividualTracker followed series totals failed"]]));
+    }
+    const totalsChanged = totalsBefore !== JSON.stringify([state.accumulatedPlayerTotals, state.accumulatedMatchIds]);
+    if (totalsChanged) {
+      this.cachedStatsHighlights = undefined;
+    }
+    const changed = totalsChanged || summaryChanged || before !== JSON.stringify([series, state.selectedMatchIds]);
     if (changed) {
       state.lastUpdateTime = new Date().toISOString();
     }
-    if (summaries.size > 0) {
+    if (newlyDiscovered.length > 0) {
       state.lastMatchDiscoveredAt = state.lastUpdateTime;
     }
     return changed;
@@ -1341,14 +1366,22 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       if (
         trackerState.activeSeries?.followedSource?.matchIds.includes(matchId) === true &&
         trackerState.discoveredMatches[matchId]?.outcome === "Unknown" &&
-        trackerState.discoveredMatches[matchId].kills == null
+        trackerState.discoveredMatches[matchId].kills == null &&
+        trackerState.discoveredMatches[matchId].teamOutcomes != null
       ) {
         trackerState.accumulatedMatchIds.push(matchId);
         continue;
       }
       let matchStats: MatchStats;
       try {
-        matchStats = Preconditions.checkExists((await this.haloService.getMatchDetails([matchId]))[0]);
+        if (trackerState.activeSeries?.followedSource?.matchIds.includes(matchId) === true) {
+          matchStats = Preconditions.checkExists(
+            await getSourceMatch(matchId, this.env, this.services.haloService, this.logService),
+          );
+        } else {
+          const haloService = await this.getUserHaloService(trackerState.userId);
+          matchStats = Preconditions.checkExists((await haloService.getMatchDetails([matchId]))[0]);
+        }
       } catch (error) {
         if (this.isAuthError(error)) {
           this.clearUserHaloService();

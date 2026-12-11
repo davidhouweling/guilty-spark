@@ -4490,6 +4490,98 @@ describe("IndividualTrackerDO", () => {
       await individualTrackerDO.alarm();
       expect(state.errorState.consecutiveErrors).toBe(0);
     });
+
+    it("repairs an incomplete deselected summary without changing its selection or discovery time", async () => {
+      const state = aFakeIndividualTrackerInternalStateWith({
+        isPaused: true,
+        status: "paused",
+        matchIds: ["source-match"],
+        discoveredMatches: {
+          "source-match": aFakeIndividualTrackerMatchSummaryWith({
+            matchId: "source-match",
+            score: "",
+            teamOutcomes: null,
+          }),
+        },
+        lastMatchDiscoveredAt: "2024-11-26T10:00:00.000Z",
+      });
+      storageGetSpy.mockResolvedValue(state);
+      vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+      vi.spyOn(services.haloService, "getMatchDetails").mockResolvedValue([
+        { ...aFakeWinMatchStats(), MatchId: "source-match" },
+      ]);
+      vi.spyOn(services.haloService, "getMapName").mockResolvedValue("Recharge");
+      vi.spyOn(services.haloService, "getMapThumbnailUrl").mockResolvedValue(null);
+      const webSocketAdapter = aFakeWebSocketHibernationAdapter();
+      const tracker = new IndividualTrackerDO(mockState, env, () => services, webSocketAdapter);
+      expect((await tracker.fetch(followRequest())).status).toBe(200);
+      webSocketAdapter.broadcasts.length = 0;
+
+      await tracker.alarm();
+
+      expect(state.discoveredMatches["source-match"]).toMatchObject({ score: "50:42", teamOutcomes: [2, 2] });
+      expect(state.selectedMatchIds).toEqual([]);
+      expect(state.lastMatchDiscoveredAt).toBe("2024-11-26T10:00:00.000Z");
+      expect(webSocketAdapter.broadcasts).toHaveLength(1);
+    });
+
+    it("recomputes participant totals from source and personal matches while paused", async () => {
+      const state = aFakeIndividualTrackerInternalStateWith({
+        xuid: "1111111111",
+        isPaused: true,
+        status: "paused",
+        websocketStatsHighlightSlots: ["kills-deaths-assists-kda"],
+        matchIds: ["personal-match"],
+        selectedMatchIds: ["personal-match"],
+        discoveredMatches: {
+          "personal-match": aFakeIndividualTrackerMatchSummaryWith({ matchId: "personal-match" }),
+        },
+      });
+      storageGetSpy.mockResolvedValue(state);
+      vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+      const match = aFakeWinMatchStats();
+      vi.spyOn(services.haloService, "getMatchDetails").mockResolvedValue([{ ...match, MatchId: "source-match" }]);
+      vi.spyOn(services.haloService, "getMapName").mockResolvedValue("Recharge");
+      vi.spyOn(services.haloService, "getMapThumbnailUrl").mockResolvedValue(null);
+      ownerClient.getMatchStats.mockResolvedValue({ ...match, MatchId: "personal-match" });
+      const webSocketAdapter = aFakeWebSocketHibernationAdapter();
+      const tracker = new IndividualTrackerDO(mockState, env, () => services, webSocketAdapter);
+      expect((await tracker.fetch(followRequest())).status).toBe(200);
+      webSocketAdapter.broadcasts.length = 0;
+
+      await tracker.alarm();
+
+      expect(ownerClient.getPlayerMatches).not.toHaveBeenCalled();
+      expect(state.accumulatedMatchIds).toEqual(["personal-match", "source-match"]);
+      expect(state.accumulatedPlayerTotals?.kills).toBe(
+        2 * Preconditions.checkExists(match.Players[0]?.PlayerTeamStats[0]).Stats.CoreStats.Kills,
+      );
+      const message = trackerViewMessageContract.parse(Preconditions.checkExists(webSocketAdapter.broadcasts[0]));
+      expect(message.view.statsHighlights).toEqual([{ label: "Kills:Deaths:Assists (KDA)", value: "20:30:10 (0.78)" }]);
+    });
+
+    it("retries participant totals when source match details temporarily fail", async () => {
+      const state = aFakeIndividualTrackerInternalStateWith({ xuid: "1111111111", isPaused: true, status: "paused" });
+      storageGetSpy.mockResolvedValue(state);
+      vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+      const match = { ...aFakeWinMatchStats(), MatchId: "source-match" };
+      vi.spyOn(services.haloService, "getMatchDetails")
+        .mockResolvedValueOnce([match])
+        .mockRejectedValueOnce(new Error("temporarily unavailable"))
+        .mockResolvedValue([match]);
+      vi.spyOn(services.haloService, "getMapName").mockResolvedValue("Recharge");
+      vi.spyOn(services.haloService, "getMapThumbnailUrl").mockResolvedValue(null);
+      expect((await individualTrackerDO.fetch(followRequest())).status).toBe(200);
+
+      await individualTrackerDO.alarm();
+      expect(state.selectedMatchIds).toEqual(["source-match"]);
+      expect(state.accumulatedMatchIds).toEqual([]);
+      await individualTrackerDO.alarm();
+      expect(state.accumulatedMatchIds).toEqual(["source-match"]);
+      expect(state.accumulatedPlayerTotals?.kills).toBe(
+        Preconditions.checkExists(match.Players[0]?.PlayerTeamStats[0]).Stats.CoreStats.Kills,
+      );
+    });
   });
 
   describe("handleEndSeries()", () => {

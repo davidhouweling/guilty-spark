@@ -6,7 +6,7 @@ import type { LogService } from "../../services/log/types";
 import { buildTrackerMatchSummary } from "./match-summary";
 import type { IndividualTrackerMatchSummary } from "./types";
 
-async function getSourceMatch(
+export async function getSourceMatch(
   matchId: string,
   env: Env,
   haloService: HaloService,
