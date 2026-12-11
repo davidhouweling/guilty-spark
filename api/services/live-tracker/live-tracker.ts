@@ -644,8 +644,12 @@ export class LiveTrackerService {
       method: "GET",
     });
 
-    if (!response.ok) {
+    if (response.status === 404) {
       return null;
+    }
+
+    if (!response.ok) {
+      throw new Error(`Failed to get live tracker status: ${response.status.toString()}`);
     }
 
     return liveTrackerStatusContract.fromResponse(response);

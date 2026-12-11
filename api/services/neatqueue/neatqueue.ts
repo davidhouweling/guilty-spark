@@ -904,7 +904,12 @@ export class NeatQueueService {
 
     for (const stateKey of stateKeys) {
       const candidate = await this.getActiveSeriesFromKey(stateKey);
-      if (candidate != null) {
+      if (candidate == null) {
+        continue;
+      }
+
+      const status = await this.liveTrackerService.getTrackerStatusByQueue(candidate.guildId, candidate.queueNumber);
+      if (status != null && status.state.status !== "stopped") {
         candidates.push(candidate);
       }
     }

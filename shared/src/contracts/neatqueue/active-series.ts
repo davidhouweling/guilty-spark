@@ -27,6 +27,8 @@ export const activeSeriesSummarySchema = z.object({
 });
 export type ActiveSeriesSummary = z.infer<typeof activeSeriesSummarySchema>;
 
+// Includes active and paused trackers with a NeatQueue context. Contexts are
+// eventually consistent, so newly started trackers may not appear immediately.
 export const activeSeriesListSchema = z.object({
   series: z.array(activeSeriesSummarySchema),
 });

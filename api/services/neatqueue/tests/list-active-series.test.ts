@@ -2,6 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockInstance } from "vitest";
 import type { SeriesStartedPayload } from "@guilty-spark/shared/contracts/durable-objects/individual-tracker/nudge";
 import { aFakeEnvWith } from "../../../base/fakes/env.fake";
+import { aFakeLiveTrackerStateWith } from "../../../durable-objects/live-tracker/fakes/live-tracker-do.fake";
+import type { LiveTrackerService } from "../../live-tracker/live-tracker";
+import { aFakeLiveTrackerServiceWith } from "../../live-tracker/fakes/live-tracker.fake";
 import type { NeatQueueService } from "../neatqueue";
 import { aFakeNeatQueueServiceWith } from "../fakes/neatqueue.fake";
 import { aFakeNeatQueueStateWith, aFakePlayerAssociationDataWith } from "../fakes/data";
@@ -23,8 +26,10 @@ function aSeriesContextWith(overrides: Partial<SeriesStartedPayload> = {}): Seri
 describe("NeatQueueService.listActiveSeries()", () => {
   let env: Env;
   let neatQueueService: NeatQueueService;
+  let liveTrackerService: LiveTrackerService;
   let listSpy: MockInstance<typeof env.APP_DATA.list>;
   let getSpy: MockInstance<(key: string, opts: { type: "json" }) => Promise<NeatQueueState | null>>;
+  let statusSpy: MockInstance<LiveTrackerService["getTrackerStatusByQueue"]>;
 
   const listResultWith = (names: string[]): Awaited<ReturnType<typeof env.APP_DATA.list>> => ({
     list_complete: true as const,
@@ -34,9 +39,13 @@ describe("NeatQueueService.listActiveSeries()", () => {
 
   beforeEach(() => {
     env = aFakeEnvWith();
-    neatQueueService = aFakeNeatQueueServiceWith({ env });
+    liveTrackerService = aFakeLiveTrackerServiceWith({ env });
+    neatQueueService = aFakeNeatQueueServiceWith({ env, liveTrackerService });
     listSpy = vi.spyOn(env.APP_DATA, "list").mockResolvedValue(listResultWith([]));
     getSpy = vi.spyOn(env.APP_DATA, "get");
+    statusSpy = vi.spyOn(liveTrackerService, "getTrackerStatusByQueue").mockResolvedValue({
+      state: aFakeLiveTrackerStateWith(),
+    });
   });
 
   it("returns an empty array when no queue states exist", async () => {
@@ -79,6 +88,28 @@ describe("NeatQueueService.listActiveSeries()", () => {
       { guildId: "guild-1", queueNumber: 5, seriesContext: seriesOne },
       { guildId: "guild-2", queueNumber: 9, seriesContext: seriesTwo },
     ]);
+  });
+
+  it("includes paused trackers and excludes stopped or missing trackers", async () => {
+    listSpy.mockResolvedValue(
+      listResultWith(["neatqueue:state:guild-1:1", "neatqueue:state:guild-1:2", "neatqueue:state:guild-1:3"]),
+    );
+    getSpy.mockResolvedValue(aFakeNeatQueueStateWith({ seriesContext: aSeriesContextWith() }));
+    statusSpy.mockResolvedValueOnce({ state: aFakeLiveTrackerStateWith({ status: "paused", isPaused: true }) });
+    statusSpy.mockResolvedValueOnce({ state: aFakeLiveTrackerStateWith({ status: "stopped" }) });
+    statusSpy.mockResolvedValueOnce(null);
+
+    const result = await neatQueueService.listActiveSeries();
+
+    expect(result.map((series) => series.queueNumber)).toEqual([1]);
+  });
+
+  it("surfaces tracker status lookup failures", async () => {
+    listSpy.mockResolvedValue(listResultWith(["neatqueue:state:guild-1:5"]));
+    getSpy.mockResolvedValue(aFakeNeatQueueStateWith({ seriesContext: aSeriesContextWith() }));
+    statusSpy.mockRejectedValue(new Error("tracker unavailable"));
+
+    await expect(neatQueueService.listActiveSeries()).rejects.toThrow("tracker unavailable");
   });
 
   it("follows KV list pagination across multiple pages", async () => {

@@ -637,7 +637,7 @@ describe("LiveTrackerService", () => {
       });
     });
 
-    it("returns null when DO returns non-ok response", async () => {
+    it("returns null when the tracker does not exist", async () => {
       fetch.mockResolvedValue(
         aFakeResponseWith({
           ok: false,
@@ -648,6 +648,14 @@ describe("LiveTrackerService", () => {
       const result = await service.getTrackerStatusByQueue(liveTrackerContext.guildId, liveTrackerContext.queueNumber);
 
       expect(result).toBeNull();
+    });
+
+    it("surfaces failures when the tracker status cannot be fetched", async () => {
+      fetch.mockResolvedValue(aFakeResponseWith({ ok: false, status: 500 }));
+
+      await expect(
+        service.getTrackerStatusByQueue(liveTrackerContext.guildId, liveTrackerContext.queueNumber),
+      ).rejects.toThrow("Failed to get live tracker status: 500");
     });
   });
 
