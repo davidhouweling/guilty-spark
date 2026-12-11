@@ -4551,7 +4551,7 @@ describe("IndividualTrackerDO", () => {
 
       await tracker.alarm();
 
-      expect(ownerClient.getPlayerMatches).not.toHaveBeenCalled();
+      expect(ownerClient.getPlayerMatches.mock.calls).toHaveLength(0);
       expect(state.accumulatedMatchIds).toEqual(["personal-match", "source-match"]);
       expect(state.accumulatedPlayerTotals?.kills).toBe(
         2 * Preconditions.checkExists(match.Players[0]?.PlayerTeamStats[0]).Stats.CoreStats.Kills,
