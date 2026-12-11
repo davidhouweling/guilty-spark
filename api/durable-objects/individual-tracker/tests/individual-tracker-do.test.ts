@@ -4560,6 +4560,34 @@ describe("IndividualTrackerDO", () => {
       expect(message.view.statsHighlights).toEqual([{ label: "Kills:Deaths:Assists (KDA)", value: "20:30:10 (0.78)" }]);
     });
 
+    it.each(["mapName", "mapBackgroundUrl"] as const)("repairs a missing %s while paused", async (missingField) => {
+      const state = aFakeIndividualTrackerInternalStateWith({
+        isPaused: true,
+        status: "paused",
+        matchIds: ["source-match"],
+        discoveredMatches: {
+          "source-match": aFakeIndividualTrackerMatchSummaryWith({
+            matchId: "source-match",
+            teamOutcomes: [],
+            [missingField]: "",
+          }),
+        },
+      });
+      storageGetSpy.mockResolvedValue(state);
+      vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+      vi.spyOn(services.haloService, "getMatchDetails").mockResolvedValue([
+        { ...aFakeWinMatchStats(), MatchId: "source-match" },
+      ]);
+      vi.spyOn(services.haloService, "getMapName").mockResolvedValue("Recharge");
+      vi.spyOn(services.haloService, "getMapThumbnailUrl").mockResolvedValue("https://example.com/map.jpg");
+      expect((await individualTrackerDO.fetch(followRequest())).status).toBe(200);
+      await individualTrackerDO.alarm();
+      expect(state.discoveredMatches["source-match"]?.[missingField]).toBe(
+        missingField === "mapName" ? "Recharge" : "https://example.com/map.jpg",
+      );
+      expect(state.selectedMatchIds).toEqual([]);
+    });
+
     it("retries participant totals when source match details temporarily fail", async () => {
       const state = aFakeIndividualTrackerInternalStateWith({ xuid: "1111111111", isPaused: true, status: "paused" });
       storageGetSpy.mockResolvedValue(state);

@@ -811,7 +811,14 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     const missingIds = snapshot.matchIds.filter((id) => state.discoveredMatches[id] == null);
     const incompleteIds = snapshot.matchIds.filter((id) => {
       const summary = state.discoveredMatches[id];
-      return summary != null && (summary.score === "" || summary.teamOutcomes == null || shouldEnrichSummary(summary));
+      return (
+        summary != null &&
+        (summary.score === "" ||
+          summary.teamOutcomes == null ||
+          summary.mapName === "" ||
+          summary.mapBackgroundUrl === "" ||
+          shouldEnrichSummary(summary))
+      );
     });
     const summaries = await hydrateFollowedMatchSummaries(
       [...missingIds, ...incompleteIds],
