@@ -28,7 +28,6 @@
   },
   "homepage": "https://github.com/davidhouweling/guilty-spark#readme",
   "scripts": {
-    "postinstall": "patch-package",
     "start": "npm run start:api & npm run start:pages",
     "start:api": "npm run start --workspace=api",
     "start:pages": "npm run start --workspace=pages",
@@ -71,7 +70,6 @@
     "eslint-plugin-astro": "^3.2.3",
     "eslint-plugin-import-x": "^4.18.1",
     "jsdom": "^31.0.1",
-    "patch-package": "^8.0.1",
     "prettier": "^3.10.1",
     "prettier-plugin-astro": "^1.1.2",
     "tsx": "^4.23.15",

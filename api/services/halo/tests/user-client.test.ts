@@ -97,6 +97,31 @@ describe("user Halo clients", () => {
     expect(kvPut).not.toHaveBeenCalled();
   });
 
+  it("refreshes an expired Spartan token after an unauthorized Halo response", async () => {
+    const fetchFn = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        Response.json({ SpartanToken: "expired", ExpiresUtc: { ISO8601Date: "2099-01-01T00:00:00Z" } }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(
+        Response.json({ SpartanToken: "refreshed", ExpiresUtc: { ISO8601Date: "2099-01-01T00:00:00Z" } }),
+      )
+      .mockResolvedValueOnce(Response.json({ xuid: "123", notificationsReadDate: "" }));
+    const provider = new UserTokenProvider({
+      authService: aFakeAuthServiceWith(),
+      xboxService: aFakeXboxServiceWith(),
+      logService: aFakeLogServiceWith(),
+      fetchForUser: (): typeof fetch => fetchFn,
+    });
+    const context = provider.createContextFromXstsToken("retry-user", "retry-xsts");
+
+    await expect(context.client.getCurrentUser()).resolves.toEqual({ xuid: "123", notificationsReadDate: "" });
+    expect(fetchFn).toHaveBeenCalledTimes(4);
+    expect(new Headers(fetchFn.mock.calls[1]?.[1]?.headers).get("x-343-authorization-spartan")).toBe("expired");
+    expect(new Headers(fetchFn.mock.calls[3]?.[1]?.headers).get("x-343-authorization-spartan")).toBe("refreshed");
+  });
+
   it("reuses a credential's token across providers without sharing clients or transports", async () => {
     const firstFetch = vi
       .fn<typeof fetch>()
