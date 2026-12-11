@@ -470,7 +470,7 @@ describe("Server", () => {
       const body = await res.json();
 
       expect(getClientForUserSpy).toHaveBeenCalledWith("owner-user-1");
-      expect(ownerClient.getUser).toHaveBeenCalledWith("discord_user_01");
+      expect(vi.spyOn(ownerClient, "getUser")).toHaveBeenCalledWith("discord_user_01");
       // The owner's spartan/XSTS/access token is never returned to the browser; only the Halo result is.
       expect(JSON.stringify(body)).not.toContain("xsts");
       expect(JSON.stringify(body)).not.toContain("token");

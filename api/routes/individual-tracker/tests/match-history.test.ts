@@ -46,7 +46,7 @@ describe("GET arbitrary player match history", () => {
     const response = await fetchHistory("?start=25&count=25&category=custom");
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toContain("no-store");
-    expect(client.getPlayerMatches).toHaveBeenCalledWith("1111111111", MatchType.Custom, 25, 25);
+    expect(vi.spyOn(client, "getPlayerMatches")).toHaveBeenCalledWith("1111111111", MatchType.Custom, 25, 25);
     expect(await condensedMatchHistoryPageContract.fromResponse(response)).toEqual({
       matches: [],
       suggestedGroupings: [],
@@ -67,7 +67,7 @@ describe("GET arbitrary player match history", () => {
     const response = await fetchHistory(query);
     expect(response.status).toBe(400);
     expect(validateSession).not.toHaveBeenCalled();
-    expect(client.getPlayerMatches).not.toHaveBeenCalled();
+    expect(vi.spyOn(client, "getPlayerMatches")).not.toHaveBeenCalled();
   });
 
   it("returns condensed ordered results, metadata, names and explicit missing detail", async () => {
@@ -100,7 +100,7 @@ describe("GET arbitrary player match history", () => {
     const warn = vi.spyOn(services.logService, "warn");
     const response = await fetchHistory();
     expect(response.status).toBe(200);
-    expect(client.getPlayerMatches).toHaveBeenCalledWith("1111111111", MatchType.All, 25, 0);
+    expect(vi.spyOn(client, "getPlayerMatches")).toHaveBeenCalledWith("1111111111", MatchType.All, 25, 0);
     const page = await condensedMatchHistoryPageContract.fromResponse(response);
     expect(page.matches.map((match) => match.matchId)).toEqual(["first", "missing", "mismatched"]);
     expect(page.matches[0]).toMatchObject({
@@ -123,7 +123,7 @@ describe("GET arbitrary player match history", () => {
     });
     expect(page.matches[2]).toMatchObject({ score: null, detailStatus: "mismatched" });
     expect(JSON.stringify(page)).not.toContain("rawMatchStats");
-    expect(client.getSpecificAssetVersion).toHaveBeenCalledTimes(3);
+    expect(vi.spyOn(client, "getSpecificAssetVersion")).toHaveBeenCalledTimes(3);
     expect(warn).toHaveBeenCalledTimes(2);
   });
 
@@ -221,7 +221,7 @@ describe("GET arbitrary player match history", () => {
     expect(calls).toEqual(expected);
     expect(page.matches.map((match) => match.matchId)).toEqual(["first", "missing", "last"]);
     expect(page.matches[1]).toMatchObject({ teams: [], score: null, trackedPlayerSummary: null });
-    expect(client.getSpecificAssetVersion).toHaveBeenCalledTimes(4);
+    expect(vi.spyOn(client, "getSpecificAssetVersion")).toHaveBeenCalledTimes(4);
   });
 
   it("fails when history or required metadata cannot be fetched", async () => {
@@ -251,7 +251,7 @@ describe("GET arbitrary player match history", () => {
         category: "all",
       }),
     ).rejects.toThrow("Invalid match history page");
-    expect(client.getPlayerMatches).not.toHaveBeenCalled();
+    expect(vi.spyOn(client, "getPlayerMatches")).not.toHaveBeenCalled();
   });
 
   it("uses the owner client without a session and falls back to bot on lookup failure", async () => {
@@ -263,10 +263,10 @@ describe("GET arbitrary player match history", () => {
       .mockRejectedValueOnce(new Error("database down"));
     vi.spyOn(services.userTokenProvider, "getClientForUser").mockResolvedValue(owner);
     expect((await fetchHistory("?gamertag=Owner")).status).toBe(200);
-    expect(owner.getPlayerMatches).toHaveBeenCalledOnce();
-    expect(client.getPlayerMatches).not.toHaveBeenCalled();
+    expect(vi.spyOn(owner, "getPlayerMatches")).toHaveBeenCalledOnce();
+    expect(vi.spyOn(client, "getPlayerMatches")).not.toHaveBeenCalled();
     expect((await fetchHistory("?gamertag=Owner")).status).toBe(200);
-    expect(client.getPlayerMatches).toHaveBeenCalledOnce();
+    expect(vi.spyOn(client, "getPlayerMatches")).toHaveBeenCalledOnce();
   });
 
   it("uses owner credentials for history, details and assets while names use the proxy cache service", async () => {
@@ -285,9 +285,9 @@ describe("GET arbitrary player match history", () => {
     const page = await condensedMatchHistoryPageContract.fromResponse(response);
     expect(page.matches).toHaveLength(1);
     expect(page.matches[0]?.matchId).toBe("owner-match");
-    expect(owner.getMatchStats).toHaveBeenCalledWith("owner-match");
-    expect(owner.getSpecificAssetVersion).toHaveBeenCalled();
-    expect(client.getMatchStats).not.toHaveBeenCalled();
+    expect(vi.spyOn(owner, "getMatchStats")).toHaveBeenCalledWith("owner-match");
+    expect(vi.spyOn(owner, "getSpecificAssetVersion")).toHaveBeenCalled();
+    expect(vi.spyOn(client, "getMatchStats")).not.toHaveBeenCalled();
     expect(users).toHaveBeenCalledOnce();
   });
 
@@ -315,7 +315,7 @@ describe("GET arbitrary player match history", () => {
     const lookup = vi.spyOn(services.databaseService, "findActiveXboxIdentityByGamertag");
     const response = await fetchHistory("?gamertag=Owner");
     expect(response.status).toBe(200);
-    expect(sessionClient.getPlayerMatches).toHaveBeenCalledOnce();
+    expect(vi.spyOn(sessionClient, "getPlayerMatches")).toHaveBeenCalledOnce();
     expect(lookup).not.toHaveBeenCalled();
     expect(await response.text()).not.toContain("secret");
   });
@@ -336,6 +336,6 @@ describe("GET arbitrary player match history", () => {
     vi.spyOn(services.authService, "refreshSession").mockResolvedValue(null);
     const response = await fetchHistory();
     expect(response.status).toBe(401);
-    expect(client.getPlayerMatches).not.toHaveBeenCalled();
+    expect(vi.spyOn(client, "getPlayerMatches")).not.toHaveBeenCalled();
   });
 });

@@ -178,7 +178,7 @@ describe("statsHighlights", () => {
 
     await individualTrackerDO.alarm();
 
-    expect(ownerClient.getMatchStats).not.toHaveBeenCalled();
+    expect(vi.spyOn(ownerClient, "getMatchStats")).not.toHaveBeenCalled();
     const persisted = lastPersistedState(storagePutSpy);
     expect(persisted.accumulatedPlayerTotals?.kills).toBe(10);
   });
