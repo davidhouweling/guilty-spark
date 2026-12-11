@@ -244,10 +244,11 @@ describe("RealIndividualTrackerService", () => {
 
   describe("searchGamertag", () => {
     it("returns null for an empty query", async () => {
+      const haloInfiniteClientGetUserSpy = vi.spyOn(haloInfiniteClient, "getUser");
       const result = await service.searchGamertag("   ");
 
       expect(result).toBeNull();
-      expect(vi.spyOn(haloInfiniteClient, "getUser")).not.toHaveBeenCalled();
+      expect(haloInfiniteClientGetUserSpy).not.toHaveBeenCalled();
     });
 
     it("returns null when getUser throws (gamertag not found)", async () => {

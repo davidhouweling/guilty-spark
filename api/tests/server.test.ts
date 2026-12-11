@@ -445,6 +445,7 @@ describe("Server", () => {
 
     it("uses the owner's client when a known gamertag resolves to an active xbox identity", async () => {
       const ownerClient = aFakeHaloInfiniteClient();
+      const ownerClientGetUserSpy = vi.spyOn(ownerClient, "getUser");
       let getClientForUserSpy!: MockInstance;
       const localInstallServices = vi.fn<typeof installFakeServicesWith>(() => {
         const services = installFakeServicesWith({ env });
@@ -470,7 +471,7 @@ describe("Server", () => {
       const body = await res.json();
 
       expect(getClientForUserSpy).toHaveBeenCalledWith("owner-user-1");
-      expect(vi.spyOn(ownerClient, "getUser")).toHaveBeenCalledWith("discord_user_01");
+      expect(ownerClientGetUserSpy).toHaveBeenCalledWith("discord_user_01");
       // The owner's spartan/XSTS/access token is never returned to the browser; only the Halo result is.
       expect(JSON.stringify(body)).not.toContain("xsts");
       expect(JSON.stringify(body)).not.toContain("token");
