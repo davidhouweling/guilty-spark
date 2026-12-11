@@ -206,6 +206,46 @@ describe("IndividualTrackerService", () => {
 
       expect(tracker.TrackerId).toBe("t1");
     });
+
+    it("does not count series trackers against the personal tracker limit", async () => {
+      vi.spyOn(databaseService, "findIndividualTrackersByUserId").mockResolvedValue(
+        Array.from({ length: MAX_TRACKERS_PER_USER }, (_value, index) =>
+          aFakeIndividualTrackersRow({ Xuid: "", TrackerId: `series-${index.toString()}` }),
+        ),
+      );
+      vi.spyOn(databaseService, "upsertIndividualTracker").mockResolvedValue();
+
+      const tracker = await service.createTracker({ userId: "user-1", gamertag: "Foo", xuid: "xuid-1" });
+
+      expect(tracker.Xuid).toBe("xuid-1");
+    });
+  });
+
+  describe("createSeriesTracker", () => {
+    it("returns an existing source tracker without replacing it", async () => {
+      const existing = aFakeIndividualTrackersRow({ TrackerId: "existing", Xuid: "" });
+      vi.spyOn(databaseService, "createIndividualSeriesTracker").mockResolvedValue({
+        tracker: existing,
+        created: false,
+      });
+
+      const result = await service.createSeriesTracker({
+        userId: "user-1",
+        guildId: "guild-1",
+        queueNumber: 5,
+        label: "Queue #5",
+      });
+
+      expect(result).toEqual({ tracker: existing, created: false });
+    });
+
+    it("reports the tracker limit when a new source cannot be created", async () => {
+      vi.spyOn(databaseService, "createIndividualSeriesTracker").mockResolvedValue(null);
+
+      await expect(
+        service.createSeriesTracker({ userId: "user-1", guildId: "guild-1", queueNumber: 5, label: "Queue #5" }),
+      ).rejects.toThrow(TrackerLimitReachedError);
+    });
   });
 
   describe("getOwnedTracker", () => {

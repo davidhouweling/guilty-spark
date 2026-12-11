@@ -3436,6 +3436,63 @@ export class DatabaseService {
     await stmt.run();
   }
 
+  async createIndividualSeriesTracker(
+    tracker: IndividualTrackersRow,
+    guildId: string,
+    queueNumber: number,
+    limit: number,
+  ): Promise<{ tracker: IndividualTrackersRow; created: boolean } | null> {
+    const insertTracker = this.DB.prepare(
+      `
+      INSERT INTO IndividualTrackers (TrackerId, UserId, Gamertag, Xuid, Status, IsLive, CreatedAt, UpdatedAt)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?
+      WHERE NOT EXISTS (
+        SELECT 1 FROM IndividualTrackerSeriesSources WHERE UserId = ? AND GuildId = ? AND QueueNumber = ?
+      ) AND (SELECT COUNT(*) FROM IndividualTrackerSeriesSources WHERE UserId = ?) < ?
+    `,
+    ).bind(
+      tracker.TrackerId,
+      tracker.UserId,
+      tracker.Gamertag,
+      tracker.Xuid,
+      tracker.Status,
+      tracker.IsLive,
+      tracker.CreatedAt,
+      tracker.UpdatedAt,
+      tracker.UserId,
+      guildId,
+      queueNumber,
+      tracker.UserId,
+      limit,
+    );
+    const insertSource = this.DB.prepare(
+      `
+      INSERT INTO IndividualTrackerSeriesSources (TrackerId, UserId, GuildId, QueueNumber)
+      SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM IndividualTrackers WHERE TrackerId = ? AND UserId = ?)
+    `,
+    ).bind(tracker.TrackerId, tracker.UserId, guildId, queueNumber, tracker.TrackerId, tracker.UserId);
+    const selectTracker = this.DB.prepare(
+      `
+      SELECT t.* FROM IndividualTrackers t
+      JOIN IndividualTrackerSeriesSources s ON s.TrackerId = t.TrackerId AND s.UserId = t.UserId
+      WHERE s.UserId = ? AND s.GuildId = ? AND s.QueueNumber = ?
+    `,
+    ).bind(tracker.UserId, guildId, queueNumber);
+
+    const results = await this.DB.batch<IndividualTrackersRow>([insertTracker, insertSource, selectTracker]);
+    const insertResult = Preconditions.checkExists(results[0], "Missing series tracker insert result");
+    const selectResult = Preconditions.checkExists(results[2], "Missing series tracker lookup result");
+    const [stored] = selectResult.results;
+    if (stored == null) {
+      if (insertResult.meta.changes !== 0) {
+        throw new Error("Created series tracker could not be found");
+      }
+      return null;
+    }
+
+    return { tracker: stored, created: insertResult.meta.changes > 0 };
+  }
+
   async deleteIndividualTracker(trackerId: string): Promise<void> {
     const stmt = this.DB.prepare("DELETE FROM IndividualTrackers WHERE TrackerId = ?").bind(trackerId);
     await stmt.run();
