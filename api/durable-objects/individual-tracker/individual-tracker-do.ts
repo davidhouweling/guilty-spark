@@ -829,6 +829,10 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       new Set(incompleteIds.filter((id) => state.discoveredMatches[id]?.mapBackgroundUrl === "")),
     );
     for (const [id, summary] of summaries) {
+      const previousName = state.discoveredMatches[id]?.mapName;
+      if (summary.mapName === "" && previousName != null && previousName !== "") {
+        summary.mapName = previousName;
+      }
       const previousBackground = state.discoveredMatches[id]?.mapBackgroundUrl;
       if (summary.mapBackgroundUrl === "" && previousBackground != null && previousBackground !== "") {
         summary.mapBackgroundUrl = previousBackground;

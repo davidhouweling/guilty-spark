@@ -4681,7 +4681,7 @@ describe("IndividualTrackerDO", () => {
       },
     );
 
-    it("preserves an existing thumbnail when other summary details need repair", async () => {
+    it("preserves existing map metadata when other summary details need repair", async () => {
       const state = aFakeIndividualTrackerInternalStateWith({
         status: "paused",
         isPaused: true,
@@ -4690,6 +4690,7 @@ describe("IndividualTrackerDO", () => {
           "source-match": aFakeIndividualTrackerMatchSummaryWith({
             matchId: "source-match",
             score: "",
+            mapName: "Existing map",
             mapBackgroundUrl: "https://example.com/existing.jpg",
           }),
         },
@@ -4699,12 +4700,13 @@ describe("IndividualTrackerDO", () => {
       vi.spyOn(services.haloService, "getMatchDetails").mockResolvedValue([
         { ...aFakeWinMatchStats(), MatchId: "source-match" },
       ]);
-      vi.spyOn(services.haloService, "getMapName").mockResolvedValue("Recharge");
+      vi.spyOn(services.haloService, "getMapName").mockRejectedValue(new Error("unavailable"));
       vi.spyOn(services.haloService, "getMapThumbnailUrlStrict").mockRejectedValue(new Error("unavailable"));
       expect((await individualTrackerDO.fetch(followRequest())).status).toBe(200);
       await individualTrackerDO.alarm();
       expect(state.discoveredMatches["source-match"]).toMatchObject({
         score: "50:42",
+        mapName: "Existing map",
         mapBackgroundUrl: "https://example.com/existing.jpg",
       });
     });
