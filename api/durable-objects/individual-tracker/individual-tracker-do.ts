@@ -2535,7 +2535,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
     const payload = parsed.data;
 
-    const {activeSeries} = trackerState;
+    const { activeSeries } = trackerState;
     if (activeSeries?.followedSource != null) {
       if (
         payload.type !== "ended" ||
