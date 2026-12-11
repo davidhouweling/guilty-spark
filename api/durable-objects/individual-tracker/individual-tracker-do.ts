@@ -49,6 +49,7 @@ import type {
   SeriesQueueIdentity,
   SeriesSubstitutedPayload,
 } from "@guilty-spark/shared/contracts/durable-objects/individual-tracker/nudge";
+import type { LiveTrackerObserverSnapshot } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-snapshot";
 import {
   analyzeMatchGroupings,
   buildMatchScore,
@@ -91,6 +92,7 @@ import type { WebSocketHibernationAdapter } from "../../base/websocket-hibernati
 import type {
   IndividualTrackerInternalState,
   IndividualTrackerMatchSummary,
+  FollowedMatchHydration,
   IndividualTrackerSeriesGroup,
   IndividualTrackerSeriesGroupOverride,
   IndividualTrackerViewState,
@@ -800,6 +802,29 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     const series = Preconditions.checkExists(state.activeSeries);
     const followed = Preconditions.checkExists(series.followedSource);
     const queue = Preconditions.checkExists(series.queue);
+    const snapshot = await this.getFollowedSnapshot(queue);
+    const before = JSON.stringify([series, state.selectedMatchIds]);
+    const hydration = await this.hydrateFollowedMatches(state, snapshot.matchIds);
+    followed.matchIds = [...snapshot.matchIds];
+    this.updateFollowedSeriesContext(series, snapshot);
+    const { summaryChanged, newlyDiscovered } = this.mergeFollowedSummaries(
+      state,
+      series,
+      followed.matchIds,
+      hydration,
+    );
+    const totalsChanged = await this.recomputeFollowedTotals(state);
+    const changed = totalsChanged || summaryChanged || before !== JSON.stringify([series, state.selectedMatchIds]);
+    if (changed) {
+      state.lastUpdateTime = new Date().toISOString();
+    }
+    if (newlyDiscovered.length > 0) {
+      state.lastMatchDiscoveredAt = state.lastUpdateTime;
+    }
+    return changed;
+  }
+
+  private async getFollowedSnapshot(queue: SeriesQueueIdentity): Promise<LiveTrackerObserverSnapshot> {
     const snapshot = await this.services.liveTrackerService.getObserverSnapshot(queue.guildId, queue.queueNumber);
     if (snapshot == null) {
       throw new Error("Followed live tracker is unavailable");
@@ -807,9 +832,15 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     if (!isSameQueue(queue, snapshot)) {
       throw new Error("Live tracker snapshot does not match the followed queue");
     }
-    const before = JSON.stringify([series, state.selectedMatchIds]);
-    const missingIds = snapshot.matchIds.filter((id) => state.discoveredMatches[id] == null);
-    const incompleteIds = snapshot.matchIds.filter((id) => {
+    return snapshot;
+  }
+
+  private async hydrateFollowedMatches(
+    state: IndividualTrackerInternalState,
+    matchIds: readonly string[],
+  ): Promise<FollowedMatchHydration> {
+    const missingIds = matchIds.filter((id) => state.discoveredMatches[id] == null);
+    const incompleteIds = matchIds.filter((id) => {
       const summary = state.discoveredMatches[id];
       return (
         summary != null &&
@@ -828,6 +859,14 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       this.logService,
       new Set(incompleteIds.filter((id) => state.discoveredMatches[id]?.mapBackgroundUrl === "")),
     );
+    this.preserveFollowedMapMetadata(state, summaries);
+    return { missingIds, incompleteIds, summaries };
+  }
+
+  private preserveFollowedMapMetadata(
+    state: IndividualTrackerInternalState,
+    summaries: Map<string, IndividualTrackerMatchSummary>,
+  ): void {
     for (const [id, summary] of summaries) {
       const previousName = state.discoveredMatches[id]?.mapName;
       if (summary.mapName === "" && previousName != null && previousName !== "") {
@@ -838,18 +877,28 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
         summary.mapBackgroundUrl = previousBackground;
       }
     }
-    followed.matchIds = [...snapshot.matchIds];
+  }
+
+  private updateFollowedSeriesContext(series: ActiveSeries, snapshot: LiveTrackerObserverSnapshot): void {
     series.teams = snapshot.teams.map((team) => ({
       ...team,
       name: series.teams.find((existing) => existing.id === team.id)?.name ?? team.name,
       players: team.players.map((player) => ({ ...player, discordId: null, discordName: null })),
     }));
     series.plannedMaps = snapshot.plannedMaps;
+  }
+
+  private mergeFollowedSummaries(
+    state: IndividualTrackerInternalState,
+    series: ActiveSeries,
+    sourceMatchIds: readonly string[],
+    { summaries, missingIds, incompleteIds }: FollowedMatchHydration,
+  ): { summaryChanged: boolean; newlyDiscovered: string[] } {
     const summaryChanged = [...summaries].some(
       ([id, summary]) => JSON.stringify(summary) !== JSON.stringify(state.discoveredMatches[id]),
     );
     this.mergeHydratedMatches(state, summaries);
-    series.matchIds = followed.matchIds.filter((id) => state.discoveredMatches[id] != null);
+    series.matchIds = sourceMatchIds.filter((id) => state.discoveredMatches[id] != null);
     const newlyDiscovered = missingIds.filter((id) => summaries.has(id));
     state.selectedMatchIds = [...new Set([...state.selectedMatchIds, ...newlyDiscovered])].sort();
     if (summaryChanged && incompleteIds.some((id) => state.selectedMatchIds.includes(id) && summaries.has(id))) {
@@ -859,6 +908,10 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       this.cachedResolvedRosterCount = undefined;
       this.cachedStatsHighlights = undefined;
     }
+    return { summaryChanged, newlyDiscovered };
+  }
+
+  private async recomputeFollowedTotals(state: IndividualTrackerInternalState): Promise<boolean> {
     const totalsBefore = JSON.stringify([state.accumulatedPlayerTotals, state.accumulatedMatchIds]);
     try {
       await this.recomputeAccumulatedTotals(state);
@@ -869,14 +922,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     if (totalsChanged) {
       this.cachedStatsHighlights = undefined;
     }
-    const changed = totalsChanged || summaryChanged || before !== JSON.stringify([series, state.selectedMatchIds]);
-    if (changed) {
-      state.lastUpdateTime = new Date().toISOString();
-    }
-    if (newlyDiscovered.length > 0) {
-      state.lastMatchDiscoveredAt = state.lastUpdateTime;
-    }
-    return changed;
+    return totalsChanged;
   }
 
   private async pollWithMarker(trackerState: IndividualTrackerInternalState): Promise<boolean> {
