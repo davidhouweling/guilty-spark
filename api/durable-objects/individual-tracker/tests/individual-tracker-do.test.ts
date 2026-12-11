@@ -4418,6 +4418,78 @@ describe("IndividualTrackerDO", () => {
       expect(response.status).toBe(200);
       expect(state.activeSeries).toEqual(followed);
     });
+
+    it("keeps a paused tracker synchronized without polling the owner or reselecting a deselected match", async () => {
+      const state = aFakeIndividualTrackerInternalStateWith();
+      storageGetSpy.mockResolvedValue(state);
+      const snapshotSpy = vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+      vi.spyOn(services.haloService, "getMatchDetails").mockResolvedValue([
+        { ...aFakeWinMatchStats(), MatchId: "source-match" },
+      ]);
+      vi.spyOn(services.haloService, "getMapName").mockResolvedValue("Recharge");
+      vi.spyOn(services.haloService, "getMapThumbnailUrl").mockResolvedValue(null);
+      expect((await individualTrackerDO.fetch(followRequest())).status).toBe(200);
+      expect((await individualTrackerDO.fetch(new Request("http://do/pause", { method: "POST" }))).status).toBe(200);
+      expect(storageSetAlarmSpy).toHaveBeenLastCalledWith(Date.now());
+      getClientForUser.mockClear();
+      snapshotSpy.mockResolvedValue({
+        ...source,
+        teams: [{ id: 0, name: "Source name", players: [{ xboxId: "456", gamertag: "Substitute" }] }],
+        plannedMaps: [{ mode: "Oddball", map: "Streets" }],
+      });
+
+      await individualTrackerDO.alarm();
+
+      expect(getClientForUser).not.toHaveBeenCalled();
+      expect(state.activeSeries).toMatchObject({
+        matchIds: ["source-match"],
+        teams: [{ id: 0, name: "Eagle", players: [{ xboxId: "456", discordId: null, discordName: null }] }],
+        plannedMaps: [{ mode: "Oddball", map: "Streets" }],
+      });
+      expect(state.selectedMatchIds).toContain("source-match");
+      expect(state.discoveredMatches["source-match"]).toMatchObject({ outcome: "Unknown" });
+      expect(
+        (
+          await individualTrackerDO.fetch(
+            new Request("http://do/select-matches", {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ matchIds: [], seriesGroups: [], mergeExisting: false }),
+            }),
+          )
+        ).status,
+      ).toBe(200);
+      await individualTrackerDO.alarm();
+      expect(state.selectedMatchIds).toEqual([]);
+      expect(storageSetAlarmSpy).toHaveBeenCalledTimes(4);
+    });
+
+    it("retries missing source matches and does not treat an unavailable source as completion", async () => {
+      const state = aFakeIndividualTrackerInternalStateWith({ isPaused: true, status: "paused" });
+      storageGetSpy.mockResolvedValue(state);
+      const snapshotSpy = vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+      const matchSpy = vi
+        .spyOn(services.haloService, "getMatchDetails")
+        .mockRejectedValueOnce(new RequestError(new URL("https://example.com"), new Response("", { status: 404 })))
+        .mockResolvedValue([{ ...aFakeWinMatchStats(), MatchId: "source-match" }]);
+      vi.spyOn(services.haloService, "getMapName").mockResolvedValue("Recharge");
+      vi.spyOn(services.haloService, "getMapThumbnailUrl").mockResolvedValue(null);
+      expect((await individualTrackerDO.fetch(followRequest())).status).toBe(200);
+
+      await individualTrackerDO.alarm();
+      expect(state.activeSeries?.matchIds).toEqual([]);
+      expect(state.activeSeries?.followedSource?.matchIds).toEqual(["source-match"]);
+      await individualTrackerDO.alarm();
+      expect(state.activeSeries?.matchIds).toEqual(["source-match"]);
+      expect(matchSpy).toHaveBeenCalledWith(["source-match"], undefined, { bypassCache: true });
+
+      snapshotSpy.mockResolvedValueOnce(null);
+      await individualTrackerDO.alarm();
+      expect(state.activeSeries?.matchIds).toEqual(["source-match"]);
+      expect(state.errorState.consecutiveErrors).toBe(1);
+      await individualTrackerDO.alarm();
+      expect(state.errorState.consecutiveErrors).toBe(0);
+    });
   });
 
   describe("handleEndSeries()", () => {

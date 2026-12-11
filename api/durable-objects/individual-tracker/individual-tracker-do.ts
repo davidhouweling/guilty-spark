@@ -101,6 +101,7 @@ import type {
 } from "./types";
 import { accumulatePlayerStats, computeStatsHighlights, getActiveMatchIds } from "./stats-highlights";
 import { buildTrackerMatchSummary } from "./match-summary";
+import { hydrateFollowedMatchSummaries } from "./followed-match-summaries";
 
 // Unlike the live tracker (service account), this polls using the tracker owner's personal
 // token, so a much shorter interval is acceptable here.
@@ -674,7 +675,13 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       Sentry.setTag("method", "alarm");
 
       const trackerState = await this.getState();
-      if (trackerState == null || trackerState.isPaused) {
+      if (trackerState == null) {
+        return;
+      }
+      if (trackerState.isPaused) {
+        if (trackerState.activeSeries?.followedSource != null) {
+          await this.pollFollowedAndPersist(trackerState);
+        }
         return;
       }
 
@@ -748,6 +755,14 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       this.logService.error(error, new Map([["context", errorContext]]));
       this.handleError(trackerState, error);
     }
+    if (trackerState.activeSeries?.followedSource != null) {
+      try {
+        discoveredNewMatch = (await this.syncFollowedSeries(trackerState)) || discoveredNewMatch;
+      } catch (error) {
+        this.logService.error(error, new Map([["context", "IndividualTracker followed series sync failed"]]));
+        this.handleError(trackerState, error);
+      }
+    }
 
     const shouldNotifyUserTracker = broadcastWhenUnchanged || discoveredNewMatch;
 
@@ -759,6 +774,66 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       await this.broadcastViewState(trackerState);
     }
     await this.state.storage.setAlarm(addMilliseconds(new Date(), this.getNextAlarmInterval(trackerState)).getTime());
+  }
+
+  private async pollFollowedAndPersist(state: IndividualTrackerInternalState): Promise<void> {
+    let changed = false;
+    try {
+      changed = await this.syncFollowedSeries(state);
+      state.errorState.consecutiveErrors = 0;
+      state.errorState.backoffMinutes = NORMAL_INTERVAL_MINUTES;
+      state.errorState.lastSuccessTime = new Date().toISOString();
+      state.errorState.lastErrorMessage = undefined;
+    } catch (error) {
+      this.logService.error(error, new Map([["context", "IndividualTracker followed series sync failed"]]));
+      this.handleError(state, error);
+    }
+    await this.setState(state);
+    if (changed) {
+      this.notifyUserTracker(state);
+      await this.broadcastViewState(state);
+    }
+    await this.state.storage.setAlarm(addMilliseconds(new Date(), this.getNextAlarmInterval(state)).getTime());
+  }
+
+  private async syncFollowedSeries(state: IndividualTrackerInternalState): Promise<boolean> {
+    const series = Preconditions.checkExists(state.activeSeries);
+    const followed = Preconditions.checkExists(series.followedSource);
+    const queue = Preconditions.checkExists(series.queue);
+    const snapshot = await this.services.liveTrackerService.getObserverSnapshot(queue.guildId, queue.queueNumber);
+    if (snapshot == null) {
+      throw new Error("Followed live tracker is unavailable");
+    }
+    if (!isSameQueue(queue, snapshot)) {
+      throw new Error("Live tracker snapshot does not match the followed queue");
+    }
+    const before = JSON.stringify([series, state.selectedMatchIds]);
+    const missingIds = snapshot.matchIds.filter((id) => state.discoveredMatches[id] == null);
+    const summaries = await hydrateFollowedMatchSummaries(
+      missingIds,
+      state.xuid,
+      this.env,
+      this.services.haloService,
+      this.logService,
+    );
+    followed.matchIds = [...snapshot.matchIds];
+    series.teams = snapshot.teams.map((team) => ({
+      ...team,
+      name: series.teams.find((existing) => existing.id === team.id)?.name ?? team.name,
+      players: team.players.map((player) => ({ ...player, discordId: null, discordName: null })),
+    }));
+    series.plannedMaps = snapshot.plannedMaps;
+    this.mergeHydratedMatches(state, summaries);
+    series.matchIds = followed.matchIds.filter((id) => state.discoveredMatches[id] != null);
+    state.selectedMatchIds = [...new Set([...state.selectedMatchIds, ...summaries.keys()])].sort();
+    const changed = before !== JSON.stringify([series, state.selectedMatchIds]);
+    if (changed) {
+      state.lastUpdateTime = new Date().toISOString();
+    }
+    if (summaries.size > 0) {
+      state.lastMatchDiscoveredAt = state.lastUpdateTime;
+    }
+    return changed;
   }
 
   private async pollWithMarker(trackerState: IndividualTrackerInternalState): Promise<boolean> {
@@ -1263,6 +1338,14 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     trackerState.accumulatedMatchIds = [];
 
     for (const matchId of trackerState.selectedMatchIds) {
+      if (
+        trackerState.activeSeries?.followedSource?.matchIds.includes(matchId) === true &&
+        trackerState.discoveredMatches[matchId]?.outcome === "Unknown" &&
+        trackerState.discoveredMatches[matchId].kills == null
+      ) {
+        trackerState.accumulatedMatchIds.push(matchId);
+        continue;
+      }
       let matchStats: MatchStats;
       try {
         matchStats = Preconditions.checkExists((await this.haloService.getMatchDetails([matchId]))[0]);
@@ -1635,8 +1718,12 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     trackerState.isPaused = true;
     trackerState.status = "paused";
     trackerState.lastUpdateTime = new Date().toISOString();
-    await this.state.storage.deleteAlarm();
     await this.setState(trackerState);
+    if (trackerState.activeSeries?.followedSource == null) {
+      await this.state.storage.deleteAlarm();
+    } else {
+      await this.state.storage.setAlarm(Date.now());
+    }
     await this.broadcastViewState(trackerState);
 
     this.logService.info(
@@ -2424,6 +2511,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     };
     state.lastUpdateTime = new Date().toISOString();
     await this.setState(state);
+    await this.state.storage.setAlarm(Date.now());
     this.notifyUserTracker(state);
     await this.broadcastViewState(state);
     return followSeriesContract.toResponse({ success: true });

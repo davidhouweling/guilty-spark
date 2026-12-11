@@ -1894,6 +1894,12 @@ describe("Halo service", () => {
   });
 
   describe("getMatchDetails()", () => {
+    it("bypasses previously cached missing responses when requested", async () => {
+      const matchId = "d81554d7-ddfe-44da-a6cb-000000000ctf";
+      await haloService.getMatchDetails([matchId], undefined, { bypassCache: true });
+      expect(infiniteClient.getMatchStats).toHaveBeenCalledWith(matchId, { cache: "no-store" });
+    });
+
     it("returns the match details", async () => {
       const matchDetails = await haloService.getMatchDetails(["d81554d7-ddfe-44da-a6cb-000000000ctf"]);
 

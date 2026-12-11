@@ -171,14 +171,20 @@ export class HaloService {
   async getMatchDetails(
     matchIDs: string[],
     filter?: (match: MatchStats, index: number) => boolean,
+    options?: { bypassCache?: boolean | undefined },
   ): Promise<MatchStats[]> {
     const matchStats = await Promise.all(
       matchIDs.map(async (matchID) =>
-        this.infiniteClient.getMatchStats(matchID, {
-          cf: {
-            cacheTtlByStatus: { "200-299": TimeInSeconds["1_WEEK"], 404: TimeInSeconds["1_WEEK"], "500-599": 0 },
-          },
-        }),
+        this.infiniteClient.getMatchStats(
+          matchID,
+          options?.bypassCache === true
+            ? { cache: "no-store" }
+            : {
+                cf: {
+                  cacheTtlByStatus: { "200-299": TimeInSeconds["1_WEEK"], 404: TimeInSeconds["1_WEEK"], "500-599": 0 },
+                },
+              },
+        ),
       ),
     );
     const filteredMatches = filter ? matchStats.filter((match, index) => filter(match, index)) : matchStats;
