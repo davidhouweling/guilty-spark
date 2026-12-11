@@ -53,6 +53,27 @@ async function getFollowedMapThumbnail(
   }
 }
 
+async function getFollowedMapName(
+  assetId: string,
+  versionId: string,
+  haloService: HaloService,
+  logService: LogService,
+): Promise<string> {
+  try {
+    return await haloService.getMapName(assetId, versionId);
+  } catch (error) {
+    logService.warn(
+      error,
+      new Map([
+        ["context", "IndividualTracker: followed map name lookup failed"],
+        ["assetId", assetId],
+        ["versionId", versionId],
+      ]),
+    );
+    return "";
+  }
+}
+
 export async function hydrateFollowedMatchSummaries(
   matchIds: readonly string[],
   trackerXuid: string,
@@ -71,7 +92,7 @@ export async function hydrateFollowedMatchSummaries(
       throw new Error(`Unexpected match identity for ${matchId}`);
     }
     const { AssetId, VersionId } = match.MatchInfo.MapVariant;
-    const mapName = await haloService.getMapName(AssetId, VersionId);
+    const mapName = await getFollowedMapName(AssetId, VersionId, haloService, logService);
     const mapBackgroundUrl = await getFollowedMapThumbnail(
       AssetId,
       VersionId,

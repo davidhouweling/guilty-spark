@@ -4640,6 +4640,47 @@ describe("IndividualTrackerDO", () => {
       expect(thumbnail).toHaveBeenCalledOnce();
     });
 
+    it.each(["active", "paused"] as const)(
+      "repairs map name and thumbnail after a %s tracker is recreated",
+      async (status) => {
+        const state = aFakeIndividualTrackerInternalStateWith({ status, isPaused: status === "paused" });
+        storageGetSpy.mockResolvedValue(state);
+        vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+        vi.spyOn(services.haloService, "getMatchDetails").mockResolvedValue([
+          { ...aFakeWinMatchStats(), MatchId: "source-match" },
+        ]);
+        vi.spyOn(services.haloService, "getMapName")
+          .mockRejectedValueOnce(new Error("name unavailable"))
+          .mockResolvedValue("Recharge");
+        vi.spyOn(services.haloService, "getMapThumbnailUrlStrict")
+          .mockRejectedValueOnce(new Error("thumbnail unavailable"))
+          .mockResolvedValue("https://example.com/map.jpg");
+        const warning = vi.spyOn(services.logService, "warn");
+        expect((await individualTrackerDO.fetch(followRequest())).status).toBe(200);
+        await individualTrackerDO.alarm();
+        expect(state.activeSeries?.matchIds).toEqual(["source-match"]);
+        expect(state.discoveredMatches["source-match"]).toMatchObject({
+          score: "50:42",
+          mapName: "",
+          mapBackgroundUrl: "",
+        });
+        expect(warning).toHaveBeenCalledWith(expect.objectContaining({ message: "name unavailable" }), expect.any(Map));
+        expect(warning).toHaveBeenCalledWith(
+          expect.objectContaining({ message: "thumbnail unavailable" }),
+          expect.any(Map),
+        );
+
+        const socket = aFakeWebSocketHibernationAdapter();
+        const recreated = new IndividualTrackerDO(mockState, env, () => services, socket);
+        await recreated.alarm();
+        expect(state.discoveredMatches["source-match"]).toMatchObject({
+          mapName: "Recharge",
+          mapBackgroundUrl: "https://example.com/map.jpg",
+        });
+        expect(socket.broadcasts).toHaveLength(1);
+      },
+    );
+
     it("preserves an existing thumbnail when other summary details need repair", async () => {
       const state = aFakeIndividualTrackerInternalStateWith({
         status: "paused",

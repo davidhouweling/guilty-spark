@@ -1080,7 +1080,10 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
         }
       }
 
-      if (newlyDiscovered.has(matchId)) {
+      if (
+        newlyDiscovered.has(matchId) ||
+        trackerState.activeSeries?.followedSource?.matchIds.includes(matchId) === true
+      ) {
         continue;
       }
       if (summary.mapName === "") {
@@ -1091,10 +1094,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
         }
       }
 
-      if (
-        summary.mapBackgroundUrl === "" &&
-        trackerState.activeSeries?.followedSource?.matchIds.includes(matchId) !== true
-      ) {
+      if (summary.mapBackgroundUrl === "") {
         const mapBackgroundUrl = await this.resolveMapBackgroundUrl(summary.mapAssetId, summary.mapVersionId);
         if (mapBackgroundUrl !== "") {
           summary.mapBackgroundUrl = mapBackgroundUrl;
