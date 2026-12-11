@@ -7,10 +7,9 @@ import type { IndividualTrackerProfilesRow } from "../database/types/individual_
 import type { IndividualTrackerStatus, IndividualTrackersRow } from "../database/types/individual_trackers";
 import type { LogService } from "../log/types";
 import { IdentityNotOwnedError, ProfileNotFoundError, TrackerLimitReachedError, TrackerNotFoundError } from "./errors";
-import type { CreateSeriesTrackerOptions, CreateTrackerOptions, UpdateProfileOptions } from "./types";
+import type { CreateTrackerOptions, UpdateProfileOptions } from "./types";
 
 export const MAX_TRACKERS_PER_USER = 5;
-export const MAX_SERIES_TRACKERS_PER_USER = 5;
 
 export interface IndividualTrackerServiceOpts {
   env: Env;
@@ -82,7 +81,7 @@ export class IndividualTrackerService {
     const existing = await this.databaseService.findIndividualTrackersByUserId(options.userId);
     const alreadyTracked = existing.find((tracker) => tracker.Xuid === options.xuid);
 
-    if (alreadyTracked == null && existing.filter((tracker) => tracker.Xuid !== "").length >= MAX_TRACKERS_PER_USER) {
+    if (alreadyTracked == null && existing.length >= MAX_TRACKERS_PER_USER) {
       throw new TrackerLimitReachedError();
     }
 
@@ -100,31 +99,6 @@ export class IndividualTrackerService {
     };
     await this.databaseService.upsertIndividualTracker(tracker);
     return tracker;
-  }
-
-  async createSeriesTracker(
-    options: CreateSeriesTrackerOptions,
-  ): Promise<{ tracker: IndividualTrackersRow; created: boolean }> {
-    const nowEpoch = Math.floor(Date.now() / 1000);
-    const result = await this.databaseService.createIndividualSeriesTracker(
-      {
-        TrackerId: crypto.randomUUID(),
-        UserId: options.userId,
-        Gamertag: options.label,
-        Xuid: "",
-        Status: "active",
-        IsLive: 0,
-        CreatedAt: nowEpoch,
-        UpdatedAt: nowEpoch,
-      },
-      options.guildId,
-      options.queueNumber,
-      MAX_SERIES_TRACKERS_PER_USER,
-    );
-    if (result == null) {
-      throw new TrackerLimitReachedError();
-    }
-    return result;
   }
 
   async getOwnedTracker(userId: string, trackerId: string): Promise<IndividualTrackersRow> {
