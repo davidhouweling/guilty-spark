@@ -40,6 +40,7 @@ import {
 import type { LiveTrackerMap } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/maps";
 import type { LiveTrackerRefreshRequest } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/management";
 import { liveTrackerSeriesDataContract } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/series-data";
+import { liveTrackerObserverSnapshotContract } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-snapshot";
 import { livePreSeriesContract } from "@guilty-spark/shared/contracts/stats/pre-series";
 import type { LivePreSeriesPlayer } from "@guilty-spark/shared/contracts/stats/pre-series";
 import { parseJsonBody } from "@guilty-spark/shared/base/request-parsing";
@@ -154,6 +155,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
           case "series-data": {
             return await this.handleGetSeriesData();
           }
+          case "observer-snapshot": {
+            return await this.handleGetObserverSnapshot(request);
+          }
           case "pre-series": {
             return await this.handleGetPreSeries(request);
           }
@@ -172,7 +176,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
         Sentry.captureException(error);
         return new Response("Internal Server Error", {
           status: 500,
-          headers: action === "pre-series" ? { "Cache-Control": "no-store" } : {},
+          headers: action === "pre-series" || action === "observer-snapshot" ? { "Cache-Control": "no-store" } : {},
         });
       }
     });
@@ -892,6 +896,40 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     );
 
     return liveTrackerSeriesDataContract.toResponse(seriesData);
+  }
+
+  private async handleGetObserverSnapshot(request: Request): Promise<Response> {
+    if (request.method !== "GET") {
+      return new Response("Method Not Allowed", { status: 405, headers: { "Cache-Control": "no-store" } });
+    }
+    const snapshot = await this.state.storage.transaction(async (txn) => {
+      const state = await txn.get<LiveTrackerState>("trackerState");
+      if (state == null || state.status === "stopped") {
+        return null;
+      }
+      const saved = await txn.get<LiveTrackerMap[] | { maps: LiveTrackerMap[]; token: string }>("plannedMaps");
+      return {
+        guildId: state.guildId,
+        queueNumber: state.queueNumber,
+        status: state.isPaused ? "paused" : state.status,
+        startedAt: state.startTime,
+        lastUpdateTime: state.lastUpdateTime,
+        teams: this.getDisplayState(state).teams.map((team, id) => ({
+          id,
+          name: team.name,
+          players: team.playerIds.map((playerId) => ({
+            gamertag: state.playersAssociationData[playerId]?.gamertag ?? null,
+            xboxId: state.playersAssociationData[playerId]?.xboxId ?? null,
+          })),
+        })),
+        matchIds: state.matchIds,
+        plannedMaps: saved == null ? [] : Array.isArray(saved) ? saved : saved.maps,
+      };
+    });
+    if (snapshot == null) {
+      return new Response("Not Found", { status: 404, headers: { "Cache-Control": "no-store" } });
+    }
+    return liveTrackerObserverSnapshotContract.toResponse(snapshot, { noStore: true });
   }
 
   private async getState(): Promise<LiveTrackerState | null> {
