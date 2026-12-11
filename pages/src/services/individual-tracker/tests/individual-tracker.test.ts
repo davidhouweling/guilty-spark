@@ -244,14 +244,15 @@ describe("RealIndividualTrackerService", () => {
 
   describe("searchGamertag", () => {
     it("returns null for an empty query", async () => {
+      const haloInfiniteClientGetUserSpy = vi.spyOn(haloInfiniteClient, "getUser");
       const result = await service.searchGamertag("   ");
 
       expect(result).toBeNull();
-      expect(haloInfiniteClient.getUser).not.toHaveBeenCalled();
+      expect(haloInfiniteClientGetUserSpy).not.toHaveBeenCalled();
     });
 
     it("returns null when getUser throws (gamertag not found)", async () => {
-      vi.mocked(haloInfiniteClient.getUser).mockRejectedValueOnce(new Error("Not found"));
+      vi.spyOn(haloInfiniteClient, "getUser").mockRejectedValueOnce(new Error("Not found"));
 
       const result = await service.searchGamertag("UnknownSpartan");
 
@@ -259,13 +260,13 @@ describe("RealIndividualTrackerService", () => {
     });
 
     it("returns result with rank fields when CSR call succeeds", async () => {
-      vi.mocked(haloInfiniteClient.getUser).mockResolvedValueOnce({
+      vi.spyOn(haloInfiniteClient, "getUser").mockResolvedValueOnce({
         gamertag: "Master Chief",
         xuid: "2533274800000001",
       } as unknown as Awaited<ReturnType<HaloInfiniteClient["getUser"]>>);
       const csrContainer = aFakePlaylistCsrContainer();
-      vi.mocked(haloInfiniteClient.getPlaylistCsr).mockResolvedValueOnce(aFakeCsrResult(csrContainer));
-      vi.mocked(haloInfiniteClient.getPlayerMatchCount).mockResolvedValueOnce({
+      vi.spyOn(haloInfiniteClient, "getPlaylistCsr").mockResolvedValueOnce(aFakeCsrResult(csrContainer));
+      vi.spyOn(haloInfiniteClient, "getPlayerMatchCount").mockResolvedValueOnce({
         MatchmadeMatchesPlayedCount: 50,
         CustomMatchesPlayedCount: 5,
       } as unknown as Awaited<ReturnType<HaloInfiniteClient["getPlayerMatchCount"]>>);
@@ -283,12 +284,12 @@ describe("RealIndividualTrackerService", () => {
     });
 
     it("returns result with null rank fields when CSR call fails", async () => {
-      vi.mocked(haloInfiniteClient.getUser).mockResolvedValueOnce({
+      vi.spyOn(haloInfiniteClient, "getUser").mockResolvedValueOnce({
         gamertag: "Master Chief",
         xuid: "2533274800000001",
       } as unknown as Awaited<ReturnType<HaloInfiniteClient["getUser"]>>);
-      vi.mocked(haloInfiniteClient.getPlaylistCsr).mockRejectedValueOnce(new Error("CSR unavailable"));
-      vi.mocked(haloInfiniteClient.getPlayerMatchCount).mockResolvedValueOnce({
+      vi.spyOn(haloInfiniteClient, "getPlaylistCsr").mockRejectedValueOnce(new Error("CSR unavailable"));
+      vi.spyOn(haloInfiniteClient, "getPlayerMatchCount").mockResolvedValueOnce({
         MatchmadeMatchesPlayedCount: 10,
         CustomMatchesPlayedCount: 2,
       } as unknown as Awaited<ReturnType<HaloInfiniteClient["getPlayerMatchCount"]>>);
@@ -303,12 +304,12 @@ describe("RealIndividualTrackerService", () => {
     });
 
     it("returns result with null match counts when count call fails", async () => {
-      vi.mocked(haloInfiniteClient.getUser).mockResolvedValueOnce({
+      vi.spyOn(haloInfiniteClient, "getUser").mockResolvedValueOnce({
         gamertag: "Master Chief",
         xuid: "2533274800000001",
       } as unknown as Awaited<ReturnType<HaloInfiniteClient["getUser"]>>);
-      vi.mocked(haloInfiniteClient.getPlaylistCsr).mockResolvedValueOnce(aFakeCsrResult(aFakePlaylistCsrContainer()));
-      vi.mocked(haloInfiniteClient.getPlayerMatchCount).mockRejectedValueOnce(new Error("Count unavailable"));
+      vi.spyOn(haloInfiniteClient, "getPlaylistCsr").mockResolvedValueOnce(aFakeCsrResult(aFakePlaylistCsrContainer()));
+      vi.spyOn(haloInfiniteClient, "getPlayerMatchCount").mockRejectedValueOnce(new Error("Count unavailable"));
 
       const result = await service.searchGamertag("Master Chief");
 

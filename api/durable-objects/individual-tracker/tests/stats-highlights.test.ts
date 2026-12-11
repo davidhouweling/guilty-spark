@@ -149,6 +149,7 @@ describe("statsHighlights", () => {
   });
 
   it("skips recompute when selectedMatchIds equals accumulatedMatchIds", async () => {
+    const ownerClientGetMatchStatsSpy = vi.spyOn(ownerClient, "getMatchStats");
     ownerClient.getPlayerMatches.mockResolvedValue([]);
     storageGetSpy.mockResolvedValue(
       aFakeIndividualTrackerInternalStateWith({
@@ -178,7 +179,7 @@ describe("statsHighlights", () => {
 
     await individualTrackerDO.alarm();
 
-    expect(ownerClient.getMatchStats).not.toHaveBeenCalled();
+    expect(ownerClientGetMatchStatsSpy).not.toHaveBeenCalled();
     const persisted = lastPersistedState(storagePutSpy);
     expect(persisted.accumulatedPlayerTotals?.kills).toBe(10);
   });

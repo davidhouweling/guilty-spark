@@ -121,7 +121,7 @@ function callHaloProxyOperation(
   operation: HaloProxyOperationName,
   args: unknown[],
 ): unknown {
-  const method: (...callArgs: never[]) => unknown = client[operation];
+  const method: (...callArgs: never[]) => unknown = client[operation].bind(client);
   return Reflect.apply(method, client, args);
 }
 

@@ -266,6 +266,7 @@ describe("IndividualTrackerDO", () => {
     });
 
     it("imports selected IDs and groups under the start lock before another write", async () => {
+      const ownerClientGetMatchStatsSpy = vi.spyOn(ownerClient, "getMatchStats");
       expect.assertions(5);
       storageGetSpy.mockImplementation(async () => Promise.resolve(structuredClone(lastPersistedState(storagePutSpy))));
       ownerClient.getMatchStats.mockImplementation(async (matchId) =>
@@ -297,7 +298,7 @@ describe("IndividualTrackerDO", () => {
         seriesGroupOverrides: selection.seriesGroups,
       });
       expect(storagePutSpy.mock.calls.map(([, state]) => state.status)).toEqual(["active", "active", "paused"]);
-      expect(ownerClient.getMatchStats).toHaveBeenCalledTimes(2);
+      expect(ownerClientGetMatchStatsSpy).toHaveBeenCalledTimes(2);
     });
 
     it("initializes state to active and returns sanitized state", async () => {
@@ -1993,6 +1994,7 @@ describe("IndividualTrackerDO", () => {
     });
 
     it("polls getPlayerMatches and appends only genuinely-new matches at/after searchStartTime", async () => {
+      const ownerClientGetPlayerMatchesSpy = vi.spyOn(ownerClient, "getPlayerMatches");
       const searchStartTime = "2024-11-26T11:00:00.000Z";
       // Initial poll (no marker set): fetch page 0 with matches, then page 1 (empty) to end pagination
       ownerClient.getPlayerMatches
@@ -2026,7 +2028,7 @@ describe("IndividualTrackerDO", () => {
 
       await individualTrackerDO.alarm();
 
-      expect(ownerClient.getPlayerMatches).toHaveBeenCalledWith("fake-xuid", MatchType.All, 25, 0, expect.anything());
+      expect(ownerClientGetPlayerMatchesSpy).toHaveBeenCalledWith("fake-xuid", MatchType.All, 25, 0, expect.anything());
       const persisted = lastPersistedState(storagePutSpy);
       expect(persisted.matchIds).toEqual(["match-existing", "match-new"]);
       expect(persisted.discoveredMatches["match-new"]).toMatchObject({
@@ -2042,6 +2044,7 @@ describe("IndividualTrackerDO", () => {
     });
 
     it("stops polling when marker is found and only processes matches before it", async () => {
+      const ownerClientGetPlayerMatchesSpy = vi.spyOn(ownerClient, "getPlayerMatches");
       const searchStartTime = "2024-11-26T11:00:00.000Z";
       // Marker-based poll: page 0 and 1 have matches, page 1 contains marker, should stop polling
       ownerClient.getPlayerMatches
@@ -2065,7 +2068,7 @@ describe("IndividualTrackerDO", () => {
       await individualTrackerDO.alarm();
 
       // Should find marker on page 1 and stop polling (no page 2 fetched)
-      expect(ownerClient.getPlayerMatches).toHaveBeenCalledTimes(2);
+      expect(ownerClientGetPlayerMatchesSpy).toHaveBeenCalledTimes(2);
       const persisted = lastPersistedState(storagePutSpy);
       // Should only process matches before marker in time order (oldest to newest)
       expect(persisted.matchIds).toEqual(["match-new-2", "match-new-1"]);
@@ -2075,6 +2078,7 @@ describe("IndividualTrackerDO", () => {
     });
 
     it("falls back to searchStartTime filter when marker is not found after pagination", async () => {
+      const ownerClientGetPlayerMatchesSpy = vi.spyOn(ownerClient, "getPlayerMatches");
       const searchStartTime = "2024-11-26T11:00:00.000Z";
       // Marker not found: fetch pages until empty or max cap
       ownerClient.getPlayerMatches
@@ -2096,7 +2100,7 @@ describe("IndividualTrackerDO", () => {
       await individualTrackerDO.alarm();
 
       // Should fetch multiple pages looking for marker
-      expect(ownerClient.getPlayerMatches).toHaveBeenCalledTimes(3);
+      expect(ownerClientGetPlayerMatchesSpy).toHaveBeenCalledTimes(3);
       const persisted = lastPersistedState(storagePutSpy);
       // Should process all matches since marker not found (fallback to searchStartTime)
       expect(persisted.matchIds).toContain("match-new-1");
@@ -2105,6 +2109,7 @@ describe("IndividualTrackerDO", () => {
     });
 
     it("processes no matches when marker is found at index 0 (marker is newest)", async () => {
+      const ownerClientGetPlayerMatchesSpy = vi.spyOn(ownerClient, "getPlayerMatches");
       const searchStartTime = "2024-11-26T11:00:00.000Z";
       // Edge case: marker is the newest match
       ownerClient.getPlayerMatches.mockResolvedValueOnce([
@@ -2123,7 +2128,7 @@ describe("IndividualTrackerDO", () => {
       await individualTrackerDO.alarm();
 
       // Should find marker at index 0 and process zero matches
-      expect(ownerClient.getPlayerMatches).toHaveBeenCalledTimes(1);
+      expect(ownerClientGetPlayerMatchesSpy).toHaveBeenCalledTimes(1);
       const persisted = lastPersistedState(storagePutSpy);
       // No new matches added (slice(0, 0) is empty)
       expect(persisted.matchIds).toEqual([]);
@@ -2460,10 +2465,13 @@ describe("IndividualTrackerDO", () => {
     });
 
     it("stores outcome, score, and the resolved map name for a newly discovered match", async () => {
+      const ownerClientGetMatchStatsSpy = vi.spyOn(ownerClient, "getMatchStats");
       ownerClient.getPlayerMatches
         .mockResolvedValueOnce([aFakePlayerMatch("match-new", "2024-11-26T11:30:00.000Z", 3)])
         .mockResolvedValueOnce([]);
-      ownerClient.getSpecificAssetVersion.mockResolvedValue(aFakeMapAssetWith({ PublicName: "Aquarius" }));
+      const ownerClientGetSpecificAssetVersionSpy = ownerClient.getSpecificAssetVersion.mockResolvedValue(
+        aFakeMapAssetWith({ PublicName: "Aquarius" }),
+      );
       storageGetSpy.mockResolvedValue(
         aFakeIndividualTrackerInternalStateWith({
           startTime: now.toISOString(),
@@ -2479,13 +2487,13 @@ describe("IndividualTrackerDO", () => {
       expect(persisted.discoveredMatches["match-new"]?.outcome).toBe("Loss");
       expect(persisted.discoveredMatches["match-new"]?.score).toBe("50:42");
       expect(persisted.discoveredMatches["match-new"]?.mapName).toBe("Aquarius");
-      expect(ownerClient.getSpecificAssetVersion).toHaveBeenCalledWith(
+      expect(ownerClientGetSpecificAssetVersionSpy).toHaveBeenCalledWith(
         AssetKind.Map,
         "map-asset",
         "v1",
         expect.anything(),
       );
-      expect(ownerClient.getMatchStats).toHaveBeenCalledWith("match-new", expect.anything());
+      expect(ownerClientGetMatchStatsSpy).toHaveBeenCalledWith("match-new", expect.anything());
     });
 
     it("uses LastTeamId to select tracked-player stats when multiple team stat entries are present", async () => {
@@ -3379,6 +3387,7 @@ describe("IndividualTrackerDO", () => {
     });
 
     it("does not re-fetch stats every poll for an enriched match whose stats have no teams", async () => {
+      const ownerClientGetMatchStatsSpy = vi.spyOn(ownerClient, "getMatchStats");
       ownerClient.getPlayerMatches
         .mockResolvedValueOnce([aFakePlayerMatch("match-new", "2024-11-26T11:30:00.000Z", 2)])
         .mockResolvedValueOnce([]);
@@ -3405,7 +3414,7 @@ describe("IndividualTrackerDO", () => {
 
       expect(state.discoveredMatches["match-new"]?.score).toBe("");
       expect(state.discoveredMatches["match-new"]?.teamOutcomes).toEqual([]);
-      expect(ownerClient.getMatchStats).not.toHaveBeenCalled();
+      expect(ownerClientGetMatchStatsSpy).not.toHaveBeenCalled();
     });
 
     it("retries map-name resolution on a later poll when it initially fails", async () => {
@@ -3557,6 +3566,7 @@ describe("IndividualTrackerDO", () => {
     });
 
     it("auto-stops after one hour even when persisted state has a longer legacy timeout", async () => {
+      const ownerClientGetPlayerMatchesSpy = vi.spyOn(ownerClient, "getPlayerMatches");
       const lastActivity = new Date(Date.now() - 61 * 60 * 1000).toISOString();
       storageGetSpy.mockResolvedValue(
         aFakeIndividualTrackerInternalStateWith({
@@ -3572,7 +3582,7 @@ describe("IndividualTrackerDO", () => {
       expect(lastPersistedState(storagePutSpy).status).toBe("stopped");
       expect(storageDeleteAlarmSpy).toHaveBeenCalled();
       expect(storageSetAlarmSpy).not.toHaveBeenCalled();
-      expect(ownerClient.getPlayerMatches).not.toHaveBeenCalled();
+      expect(ownerClientGetPlayerMatchesSpy).not.toHaveBeenCalled();
     });
 
     it("does not auto-stop before one hour of inactivity", async () => {
@@ -3755,13 +3765,14 @@ describe("IndividualTrackerDO", () => {
     });
 
     it("reuses the cached client across polls (getClientForUser not called every alarm)", async () => {
+      const ownerClientGetPlayerMatchesSpy = vi.spyOn(ownerClient, "getPlayerMatches");
       storageGetSpy.mockResolvedValue(aFakeIndividualTrackerInternalStateWith({ startTime: now.toISOString() }));
 
       await individualTrackerDO.alarm();
       await individualTrackerDO.alarm();
 
       expect(getClientForUser).toHaveBeenCalledTimes(1);
-      expect(ownerClient.getPlayerMatches).toHaveBeenCalledTimes(2);
+      expect(ownerClientGetPlayerMatchesSpy).toHaveBeenCalledTimes(2);
     });
 
     it("clears the cached client on auth failure so the next poll re-mints", async () => {

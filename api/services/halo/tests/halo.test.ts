@@ -144,6 +144,7 @@ describe("Halo service", () => {
     it.each([false, true])(
       "discards a lone bot warm-up with bot PresentAtBeginning=%s",
       async (botPresentAtBeginning) => {
+        const infiniteClientGetMatchStatsSpy = vi.spyOn(infiniteClient, "getMatchStats");
         const match = Preconditions.checkExists(getMatchStats("d81554d7-ddfe-44da-a6cb-000000000ctf"));
         infiniteClient.getPlayerMatches.mockImplementation(async (_xuid, _type, _count, start) =>
           Promise.resolve(start === 0 ? getPlayerMatches().filter((entry) => entry.MatchId === match.MatchId) : []),
@@ -166,7 +167,7 @@ describe("Halo service", () => {
         const series = await haloService.getSeriesFromDiscordQueue(getNeatQueueSeriesData());
 
         expect(series).toEqual([]);
-        expect(infiniteClient.getMatchStats).toHaveBeenCalledOnce();
+        expect(infiniteClientGetMatchStatsSpy).toHaveBeenCalledOnce();
       },
     );
 
@@ -211,6 +212,7 @@ describe("Halo service", () => {
     });
 
     it("retries display name search when previous search was unsuccessful and display name has changed", async () => {
+      const infiniteClientGetUserSpy = vi.spyOn(infiniteClient, "getUser");
       const getDiscordAssociationsSpy = vi.spyOn(databaseService, "getDiscordAssociations");
 
       getDiscordAssociationsSpy.mockImplementation(async (discordIds) => {
@@ -235,7 +237,7 @@ describe("Halo service", () => {
 
       await haloService.getSeriesFromDiscordQueue(getNeatQueueSeriesData());
 
-      expect(infiniteClient.getUser).toHaveBeenCalledWith("gamertag0000000000004", {
+      expect(infiniteClientGetUserSpy).toHaveBeenCalledWith("gamertag0000000000004", {
         cf: {
           cacheTtlByStatus: { "200-299": 86400, 404: 60, "500-599": 0 },
         },
@@ -243,6 +245,7 @@ describe("Halo service", () => {
     });
 
     it("searches for matches across all possible users", async () => {
+      const infiniteClientGetPlayerMatchesSpy = vi.spyOn(infiniteClient, "getPlayerMatches");
       const getDiscordAssociationsSpy = vi.spyOn(databaseService, "getDiscordAssociations");
 
       getDiscordAssociationsSpy.mockImplementation(async (discordIds) => {
@@ -271,7 +274,7 @@ describe("Halo service", () => {
 
       await haloService.getSeriesFromDiscordQueue(getNeatQueueSeriesData());
 
-      expect(infiniteClient.getPlayerMatches).toHaveBeenCalledTimes(5);
+      expect(infiniteClientGetPlayerMatchesSpy).toHaveBeenCalledTimes(5);
       expect(infiniteClient.getPlayerMatches.mock.calls).toMatchInlineSnapshot(`
         [
           [
@@ -1934,15 +1937,16 @@ describe("Halo service", () => {
     });
 
     it("caches the asset data for the map and game type", async () => {
+      const infiniteClientGetSpecificAssetVersionSpy = vi.spyOn(infiniteClient, "getSpecificAssetVersion");
       const match = Preconditions.checkExists(getMatchStats("d81554d7-ddfe-44da-a6cb-000000000ctf"));
       await haloService.getGameTypeAndMap(match.MatchInfo);
       await haloService.getGameTypeAndMap(match.MatchInfo);
 
       // Should be called once for map and once for game type
-      expect(infiniteClient.getSpecificAssetVersion).toHaveBeenCalledTimes(2);
+      expect(infiniteClientGetSpecificAssetVersionSpy).toHaveBeenCalledTimes(2);
       // Should not call again on repeated invocation (cache hit)
       await haloService.getGameTypeAndMap(match.MatchInfo);
-      expect(infiniteClient.getSpecificAssetVersion).toHaveBeenCalledTimes(2);
+      expect(infiniteClientGetSpecificAssetVersionSpy).toHaveBeenCalledTimes(2);
     });
   });
 
@@ -2405,23 +2409,25 @@ describe("Halo service", () => {
     });
 
     it("caches xuids and does not call infiniteClient.getUsers if all users are cache hits", async () => {
+      const infiniteClientGetUsersSpy = vi.spyOn(infiniteClient, "getUsers");
       const match = Preconditions.checkExists(getMatchStats("d81554d7-ddfe-44da-a6cb-000000000ctf"));
 
       await haloService.getPlayerXuidsToGametags(match);
       await haloService.getPlayerXuidsToGametags(match);
 
-      expect(infiniteClient.getUsers).toHaveBeenCalledTimes(1);
+      expect(infiniteClientGetUsersSpy).toHaveBeenCalledTimes(1);
     });
 
     it("only calls infiniteClient.getUsers for cache misses", async () => {
+      const infiniteClientGetUsersSpy = vi.spyOn(infiniteClient, "getUsers");
       const match1 = Preconditions.checkExists(getMatchStats("d81554d7-ddfe-44da-a6cb-000000000ctf"));
       const match2 = Preconditions.checkExists(getMatchStats("cf0fb794-2df1-4ba1-9415-00000oddball"));
 
       await haloService.getPlayerXuidsToGametags(match1);
       await haloService.getPlayerXuidsToGametags(match2);
 
-      expect(infiniteClient.getUsers).toHaveBeenCalledTimes(2);
-      expect(infiniteClient.getUsers).toHaveBeenNthCalledWith(
+      expect(infiniteClientGetUsersSpy).toHaveBeenCalledTimes(2);
+      expect(infiniteClientGetUsersSpy).toHaveBeenNthCalledWith(
         1,
         [
           "0100000000000000",
@@ -2439,7 +2445,7 @@ describe("Halo service", () => {
           },
         },
       );
-      expect(infiniteClient.getUsers).toHaveBeenNthCalledWith(
+      expect(infiniteClientGetUsersSpy).toHaveBeenNthCalledWith(
         2,
         ["0600000000000000", "0300000000000000", "0700000000000000"],
         {
@@ -2524,11 +2530,12 @@ describe("Halo service", () => {
     });
 
     it("calls infiniteClient.getUsers and returns the UserInfo for the given xuids", async () => {
+      const infiniteClientGetUsersSpy = vi.spyOn(infiniteClient, "getUsers");
       const xuids = ["0100000000000000", "0200000000000000", "0500000000000000"];
       const result = await haloService.getUsersByXuids(xuids);
 
-      expect(infiniteClient.getUsers).toHaveBeenCalledTimes(1);
-      expect(infiniteClient.getUsers).toHaveBeenCalledWith(xuids, {
+      expect(infiniteClientGetUsersSpy).toHaveBeenCalledTimes(1);
+      expect(infiniteClientGetUsersSpy).toHaveBeenCalledWith(xuids, {
         cf: {
           cacheTtlByStatus: { "200-299": 3600, 404: 3600, "500-599": 0 },
         },
@@ -2651,10 +2658,11 @@ describe("Halo service", () => {
     });
 
     it("returns empty array when no xuids provided", async () => {
+      const infiniteClientGetUsersSpy = vi.spyOn(infiniteClient, "getUsers");
       const result = await haloService.getUsersByXuids([]);
 
       expect(result).toEqual([]);
-      expect(infiniteClient.getUsers).not.toHaveBeenCalled();
+      expect(infiniteClientGetUsersSpy).not.toHaveBeenCalled();
     });
 
     it("combines cached and fetched users in correct order", async () => {
@@ -2870,6 +2878,7 @@ describe("Halo service", () => {
       });
 
       it("refreshes stale cached users in the background and updates the KV cache", async () => {
+        const infiniteClientGetUsersSpy = vi.spyOn(infiniteClient, "getUsers");
         const freshUsers: UserInfo[] = [
           {
             xuid: "stale1",
@@ -2882,7 +2891,7 @@ describe("Halo service", () => {
 
         await haloService.getUsersByXuids(["stale1", "stale2"]);
 
-        expect(infiniteClient.getUsers).toHaveBeenCalledWith(["stale1", "stale2"], {
+        expect(infiniteClientGetUsersSpy).toHaveBeenCalledWith(["stale1", "stale2"], {
           cf: {
             cacheTtlByStatus: { "200-299": 3600, 404: 3600, "500-599": 0 },
           },
@@ -2897,12 +2906,13 @@ describe("Halo service", () => {
       });
 
       it("does not refresh the same stale users again while a refresh is in flight", async () => {
+        const infiniteClientGetUsersSpy = vi.spyOn(infiniteClient, "getUsers");
         infiniteClient.getUsers.mockReturnValueOnce(new Promise(() => undefined));
 
         await haloService.getUsersByXuids(["stale1", "stale2"]);
         await haloService.getUsersByXuids(["stale1", "stale2"]);
 
-        expect(infiniteClient.getUsers).toHaveBeenCalledTimes(1);
+        expect(infiniteClientGetUsersSpy).toHaveBeenCalledTimes(1);
       });
 
       it("logs and keeps stale cached users when the background refresh fails", async () => {
@@ -2928,6 +2938,7 @@ describe("Halo service", () => {
       });
 
       it("fetches missing users while refreshing stale users in the background", async () => {
+        const infiniteClientGetUsersSpy = vi.spyOn(infiniteClient, "getUsers");
         const missingUser: UserInfo = {
           xuid: "missing1",
           gamertag: "MissingUser1",
@@ -2940,8 +2951,8 @@ describe("Halo service", () => {
         const result = await haloService.getUsersByXuids(["stale1", "missing1"]);
 
         expect(result).toEqual([staleUsers[0], missingUser]);
-        expect(infiniteClient.getUsers).toHaveBeenCalledWith(["stale1"], expect.any(Object));
-        expect(infiniteClient.getUsers).toHaveBeenCalledWith(["missing1"], expect.any(Object));
+        expect(infiniteClientGetUsersSpy).toHaveBeenCalledWith(["stale1"], expect.any(Object));
+        expect(infiniteClientGetUsersSpy).toHaveBeenCalledWith(["missing1"], expect.any(Object));
       });
     });
   });
@@ -3288,6 +3299,8 @@ describe("Halo service", () => {
 
   describe("getEnrichedMatchHistoryForUser()", () => {
     it("fetches history by the known xuid without resolving a possibly renamed gamertag", async () => {
+      const infiniteClientGetUserSpy = vi.spyOn(infiniteClient, "getUser");
+      const infiniteClientGetPlayerMatchesSpy = vi.spyOn(infiniteClient, "getPlayerMatches");
       const result = await haloService.getEnrichedMatchHistoryForUser(
         { xuid: "0000000000001", gamertag: "OldGamertag" },
         "en-US",
@@ -3295,8 +3308,8 @@ describe("Halo service", () => {
         25,
       );
 
-      expect(infiniteClient.getUser).not.toHaveBeenCalled();
-      expect(infiniteClient.getPlayerMatches).toHaveBeenCalledWith(
+      expect(infiniteClientGetUserSpy).not.toHaveBeenCalled();
+      expect(infiniteClientGetPlayerMatchesSpy).toHaveBeenCalledWith(
         "0000000000001",
         MatchType.Custom,
         25,
@@ -3508,11 +3521,12 @@ describe("Halo service", () => {
         Ties: 20,
       });
 
-      infiniteClient.getUserServiceRecord.mockResolvedValue(mockServiceRecord);
+      const infiniteClientGetUserServiceRecordSpy =
+        infiniteClient.getUserServiceRecord.mockResolvedValue(mockServiceRecord);
 
       const result = await haloService.getServiceRecord(xuid);
 
-      expect(infiniteClient.getUserServiceRecord).toHaveBeenCalledWith(
+      expect(infiniteClientGetUserServiceRecordSpy).toHaveBeenCalledWith(
         `xuid(${xuid})`,
         {},
         {
@@ -3554,10 +3568,11 @@ describe("Halo service", () => {
     });
 
     it("returns available map modes for Ranked Arena playlist", async () => {
+      const infiniteClientGetPlaylistSpy = vi.spyOn(infiniteClient, "getPlaylist");
       const result = await haloService.getMapModesForPlaylist(MapsPlaylistType.RANKED_ARENA);
 
       expect(result.length).toBeGreaterThan(0);
-      expect(infiniteClient.getPlaylist).toHaveBeenCalledWith(FetchablePlaylist.RANKED_ARENA, {
+      expect(infiniteClientGetPlaylistSpy).toHaveBeenCalledWith(FetchablePlaylist.RANKED_ARENA, {
         cf: { cacheTtlByStatus: { "200-299": 86400, 404: 60, "500-599": 0 } },
       });
     });
@@ -3715,6 +3730,7 @@ describe("Halo service", () => {
     });
 
     it("generates maps for Ranked Arena playlist", async () => {
+      const infiniteClientGetPlaylistSpy = vi.spyOn(infiniteClient, "getPlaylist");
       const result = await serviceWithMockRoundRobin.generateMaps({
         count: 5,
         playlist: MapsPlaylistType.RANKED_ARENA,
@@ -3723,7 +3739,7 @@ describe("Halo service", () => {
 
       expect(result).toHaveLength(3);
       expect(mockRoundRobinFn).toHaveBeenCalledOnce();
-      expect(infiniteClient.getPlaylist).toHaveBeenCalledWith(FetchablePlaylist.RANKED_ARENA, {
+      expect(infiniteClientGetPlaylistSpy).toHaveBeenCalledWith(FetchablePlaylist.RANKED_ARENA, {
         cf: { cacheTtlByStatus: { "200-299": 86400, 404: 60, "500-599": 0 } },
       });
     });
@@ -4159,6 +4175,7 @@ describe("Halo service", () => {
 
   describe("validateDiscordAssociationsFromMatches()", () => {
     it("validates discord associations from matches and updates cache", async () => {
+      const infiniteClientGetPlayerMatchesSpy = vi.spyOn(infiniteClient, "getPlayerMatches");
       const playerXuid = "1234567890123456";
       const gamertag = "Spartan117";
       const discordId = "discord123";
@@ -4218,7 +4235,7 @@ describe("Halo service", () => {
       await haloService.validateDiscordAssociationsFromMatches(players, matches, playerXuidToGametag);
       await haloService.updateDiscordAssociations();
 
-      expect(infiniteClient.getPlayerMatches).toHaveBeenCalledWith(
+      expect(infiniteClientGetPlayerMatchesSpy).toHaveBeenCalledWith(
         playerXuid,
         MatchType.All,
         undefined,
@@ -4307,6 +4324,7 @@ describe("Halo service", () => {
     });
 
     it("attempts to discover new associations via display name search", async () => {
+      const infiniteClientGetPlayerMatchesSpy = vi.spyOn(infiniteClient, "getPlayerMatches");
       const playerXuid = "1234567890123456";
       const gamertag = "UniqueName";
       const discordId = "discord123";
@@ -4360,7 +4378,7 @@ describe("Halo service", () => {
       await haloService.validateDiscordAssociationsFromMatches(players, matches, playerXuidToGametag);
       await haloService.updateDiscordAssociations();
 
-      expect(infiniteClient.getPlayerMatches).toHaveBeenCalledWith(
+      expect(infiniteClientGetPlayerMatchesSpy).toHaveBeenCalledWith(
         playerXuid,
         MatchType.All,
         undefined,
