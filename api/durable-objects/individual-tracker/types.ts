@@ -91,6 +91,7 @@ export interface SeriesTeam {
 
 export interface ActiveSeries {
   queue?: SeriesQueueIdentity | undefined;
+  followedSource?: { matchIds: string[] } | undefined;
   title: string;
   subtitle: string | null;
   guildIconUrl: string | null;
