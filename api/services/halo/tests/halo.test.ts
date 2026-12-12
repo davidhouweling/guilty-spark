@@ -193,6 +193,15 @@ describe("Halo service", () => {
       ]);
     });
 
+    it("bypasses the match-detail edge cache when requested for series discovery", async () => {
+      const getMatchStatsSpy = vi.spyOn(infiniteClient, "getMatchStats");
+
+      await haloService.getSeriesFromDiscordQueue(getNeatQueueSeriesData(), true, { bypassMatchDetailsCache: true });
+
+      expect(getMatchStatsSpy).toHaveBeenCalled();
+      expect(getMatchStatsSpy.mock.calls.every(([, options]) => options?.cache === "no-store")).toBe(true);
+    });
+
     it("fetches possible users from database service", async () => {
       const getDiscordAssociationsSpy = vi.spyOn(databaseService, "getDiscordAssociations");
 

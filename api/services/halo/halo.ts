@@ -117,9 +117,14 @@ export class HaloService {
     });
   }
 
+  withFreshCaches(): HaloService {
+    return this.withUserClient(this.infiniteClient);
+  }
+
   async getSeriesFromDiscordQueue(
     queueData: SeriesData,
     doNotUpdateDiscordAssociations = false,
+    options?: { bypassMatchDetailsCache?: boolean | undefined },
   ): Promise<MatchStats[]> {
     const shouldUpdateDiscordAssociations =
       !doNotUpdateDiscordAssociations && differenceInMinutes(queueData.endDateTime, queueData.startDateTime) > 10;
@@ -154,11 +159,15 @@ export class HaloService {
       throw noMatchError;
     }
 
-    const matchDetails = await this.getMatchDetails(matchesForUsers, (match) => {
-      const parsedDuration = tinyduration.parse(match.MatchInfo.Duration);
-      // we want at least 2 minutes of game play, otherwise assume that the match was chalked
-      return (parsedDuration.days ?? 0) > 0 || (parsedDuration.hours ?? 0) > 0 || (parsedDuration.minutes ?? 0) >= 2;
-    });
+    const matchDetails = await this.getMatchDetails(
+      matchesForUsers,
+      (match) => {
+        const parsedDuration = tinyduration.parse(match.MatchInfo.Duration);
+        // we want at least 2 minutes of game play, otherwise assume that the match was chalked
+        return (parsedDuration.days ?? 0) > 0 || (parsedDuration.hours ?? 0) > 0 || (parsedDuration.minutes ?? 0) >= 2;
+      },
+      { bypassCache: options?.bypassMatchDetailsCache },
+    );
     const eligibleMatches = matchDetails.filter((match) => this.hasTwoHumanTeams(match));
     const seriesMatches = this.filterMatchesToMatchingTeams(eligibleMatches);
 

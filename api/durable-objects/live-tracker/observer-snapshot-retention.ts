@@ -7,6 +7,18 @@ import type { LiveTrackerState } from "./types";
 const SNAPSHOT_PREFIX = "observerTerminal:";
 const COMPLETION_PREFIX = "observerCompletion:";
 const TRACKER_ALARM_KEY = "observerTrackerAlarm";
+const COMPLETION_RETRY_INTERVAL_MS = 60 * 1000;
+const FOLLOWER_WINDOW_MS = 60 * 1000;
+
+export interface ObserverCompletionWork {
+  state: LiveTrackerState;
+  completedAt: string;
+  nextAttemptAt: number;
+}
+
+function completionKey(startedAt: string): string {
+  return `${COMPLETION_PREFIX}${startedAt}`;
+}
 
 export function terminalSnapshotKey(startedAt: string): string {
   return `${SNAPSHOT_PREFIX}${startedAt}`;
@@ -19,6 +31,10 @@ function snapshotExpiry(snapshot: LiveTrackerTerminalObserverSnapshot): number {
 
 function nextExpiry(snapshots: Map<string, LiveTrackerTerminalObserverSnapshot>): number {
   return Math.min(...[...snapshots.values()].map(snapshotExpiry));
+}
+
+function nextCompletion(works: Map<string, ObserverCompletionWork>): number {
+  return Math.min(...[...works.values()].map((work) => work.nextAttemptAt));
 }
 
 export async function retainTerminalSnapshot(
@@ -37,12 +53,18 @@ export async function retainTerminalSnapshot(
   };
   await transaction.put(terminalSnapshotKey(terminal.startedAt), terminal);
   if (completed) {
-    await transaction.put(`${COMPLETION_PREFIX}${terminal.startedAt}`, { state, completedAt: completion.completedAt });
+    const work: ObserverCompletionWork = {
+      state,
+      completedAt: completion.completedAt,
+      nextAttemptAt: Date.now() + COMPLETION_RETRY_INTERVAL_MS,
+    };
+    await transaction.put(completionKey(terminal.startedAt), work);
   }
   const snapshots = await transaction.list<LiveTrackerTerminalObserverSnapshot>({ prefix: SNAPSHOT_PREFIX });
+  const works = await transaction.list<ObserverCompletionWork>({ prefix: COMPLETION_PREFIX });
   await transaction.delete(TRACKER_ALARM_KEY);
   const expiry = new Date(terminal.expiresAt).getTime();
-  await transaction.setAlarm(snapshots.size > 0 ? Math.min(expiry, nextExpiry(snapshots)) : expiry);
+  await transaction.setAlarm(Math.min(expiry, nextExpiry(snapshots), nextCompletion(works)));
 }
 
 export async function scheduleTrackerAlarm(storage: DurableObjectStorage, time: number): Promise<void> {
@@ -53,23 +75,44 @@ export async function scheduleTrackerAlarm(storage: DurableObjectStorage, time: 
       return;
     }
     await transaction.put(TRACKER_ALARM_KEY, time);
-    await transaction.setAlarm(Math.min(time, nextExpiry(snapshots)));
+    const works = await transaction.list<ObserverCompletionWork>({ prefix: COMPLETION_PREFIX });
+    await transaction.setAlarm(Math.min(time, nextExpiry(snapshots), nextCompletion(works)));
   });
 }
 
-export async function processTerminalAlarms(storage: DurableObjectStorage): Promise<boolean> {
+export async function processTerminalAlarms(
+  storage: DurableObjectStorage,
+): Promise<{ runTracker: boolean; due: ObserverCompletionWork[] }> {
   return await storage.transaction(async (transaction) => {
     const snapshots = await transaction.list<LiveTrackerTerminalObserverSnapshot>({ prefix: SNAPSHOT_PREFIX });
     if (snapshots.size === 0) {
-      return true;
+      return { runTracker: true, due: [] };
     }
+    const works = await transaction.list<ObserverCompletionWork>({ prefix: COMPLETION_PREFIX });
     const now = Date.now();
     const expired: string[] = [];
+    const due: ObserverCompletionWork[] = [];
     for (const [key, snapshot] of snapshots) {
+      const workKey = completionKey(snapshot.startedAt);
+      const work = works.get(workKey);
       if (snapshotExpiry(snapshot) <= now) {
         expired.push(key);
-        expired.push(`${COMPLETION_PREFIX}${snapshot.startedAt}`);
+        expired.push(workKey);
         snapshots.delete(key);
+        works.delete(workKey);
+      } else if (work != null && snapshotExpiry(snapshot) - FOLLOWER_WINDOW_MS <= now) {
+        await transaction.put(key, { ...snapshot, matchDiscoveryPending: false });
+        expired.push(workKey);
+        works.delete(workKey);
+      } else if (work != null && work.nextAttemptAt <= now) {
+        due.push(work);
+        const nextAttemptAt = Math.min(
+          now + COMPLETION_RETRY_INTERVAL_MS,
+          snapshotExpiry(snapshot) - FOLLOWER_WINDOW_MS,
+        );
+        const next = { ...work, nextAttemptAt };
+        await transaction.put(workKey, next);
+        works.set(workKey, next);
       }
     }
     if (expired.length > 0) {
@@ -80,10 +123,30 @@ export async function processTerminalAlarms(storage: DurableObjectStorage): Prom
       await transaction.delete(TRACKER_ALARM_KEY);
     }
     const expiry = snapshots.size > 0 ? nextExpiry(snapshots) : Infinity;
-    const next = trackerAlarm != null && trackerAlarm > now ? Math.min(trackerAlarm, expiry) : expiry;
+    const trackerTime = trackerAlarm != null && trackerAlarm > now ? trackerAlarm : Infinity;
+    const next = Math.min(trackerTime, expiry, nextCompletion(works));
     if (Number.isFinite(next)) {
       await transaction.setAlarm(next);
     }
-    return trackerAlarm == null || trackerAlarm <= now;
+    return { runTracker: trackerAlarm == null || trackerAlarm <= now, due };
+  });
+}
+
+export async function mergeDiscoveredMatches(
+  storage: DurableObjectStorage,
+  startedAt: string,
+  matchIds: string[],
+): Promise<void> {
+  await storage.transaction(async (transaction) => {
+    const key = terminalSnapshotKey(startedAt);
+    const snapshot = await transaction.get<LiveTrackerTerminalObserverSnapshot>(key);
+    if (
+      snapshot == null ||
+      !snapshot.matchDiscoveryPending ||
+      Date.now() >= snapshotExpiry(snapshot) - FOLLOWER_WINDOW_MS
+    ) {
+      return;
+    }
+    await transaction.put(key, { ...snapshot, matchIds: [...new Set([...snapshot.matchIds, ...matchIds])] });
   });
 }

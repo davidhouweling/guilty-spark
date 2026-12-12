@@ -20,7 +20,7 @@ export const liveTrackerObserverSnapshotContract = defineContract(
 );
 export type LiveTrackerObserverSnapshot = z.infer<typeof liveTrackerObserverSnapshotContract.schema>;
 
-// A completed event does not guarantee that all final matches are available yet.
+// Pending means source discovery is still retrying; false does not guarantee all matches were found.
 // Internal, session-keyed snapshots expire after ten minutes; absence is not a terminal signal.
 export const liveTrackerTerminalObserverSnapshotContract = defineContract(
   observerSnapshotSchema.extend({

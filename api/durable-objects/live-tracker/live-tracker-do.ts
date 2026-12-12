@@ -68,11 +68,13 @@ import type { LiveTrackerState } from "./types";
 import { getConfiguredScores } from "./configured-scores";
 import { hydrateMissingPlayerIdentities } from "./player-identities";
 import {
+  mergeDiscoveredMatches,
   processTerminalAlarms,
   retainTerminalSnapshot,
   scheduleTrackerAlarm,
   terminalSnapshotKey,
 } from "./observer-snapshot-retention";
+import type { ObserverCompletionWork } from "./observer-snapshot-retention";
 
 // Production: 3 minutes for live tracking (user-facing display)
 const DISPLAY_INTERVAL_MS = 3 * 60 * 1000; // 3 minutes shown to users
@@ -209,7 +211,11 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       Sentry.setTag("durableObject", "LiveTrackerDO");
       Sentry.setTag("method", "alarm");
 
-      if (!(await processTerminalAlarms(this.state.storage))) {
+      const { runTracker, due } = await processTerminalAlarms(this.state.storage);
+      for (const work of due) {
+        await this.retryObserverCompletion(work);
+      }
+      if (!runTracker) {
         return;
       }
       const trackerState = await this.getState();
@@ -330,6 +336,51 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
         });
       }
     });
+  }
+
+  private async retryObserverCompletion(work: ObserverCompletionWork): Promise<void> {
+    try {
+      const { state, completedAt } = work;
+      const teams: SeriesData["teams"] = state.teams.map((team) =>
+        team.playerIds.map((playerId) => {
+          const player = Preconditions.checkExists(state.players[playerId]);
+          return {
+            id: playerId,
+            username: player.user.username,
+            globalName: player.user.global_name ?? null,
+            guildNickname: player.nick ?? null,
+          };
+        }),
+      );
+      const haloService = this.haloService.withFreshCaches();
+      const matches = await haloService.getSeriesFromDiscordQueue(
+        { teams, startDateTime: new Date(state.searchStartTime), endDateTime: new Date(completedAt) },
+        true,
+        { bypassMatchDetailsCache: true },
+      );
+      const playerCount = state.teams.flatMap((team) => team.playerIds).length;
+      const eligible = matches.filter(
+        (match) =>
+          match.Teams.length === state.teams.length &&
+          match.Players.filter((player) => player.ParticipationInfo.PresentAtBeginning).length === playerCount,
+      );
+      for (const match of eligible) {
+        await this.saveMatchToKV(match.MatchId, match);
+      }
+      await mergeDiscoveredMatches(
+        this.state.storage,
+        state.startTime,
+        eligible.map((match) => match.MatchId),
+      );
+    } catch (error) {
+      this.logService.warn(
+        "Failed to discover final observer matches",
+        new Map([
+          ["startedAt", work.state.startTime],
+          ["error", String(error)],
+        ]),
+      );
+    }
   }
 
   private async handleStart(request: Request): Promise<Response> {
