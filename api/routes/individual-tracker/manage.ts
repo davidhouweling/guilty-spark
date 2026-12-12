@@ -79,6 +79,8 @@ class RefreshTrackerConflictError extends Error {
   }
 }
 
+class InvalidSeriesEditError extends Error {}
+
 function userTrackerDoStub(env: Env, userId: string): DurableObjectStub {
   const doId = env.USER_TRACKER_DO.idFromName(userId);
   return env.USER_TRACKER_DO.get(doId);
@@ -213,6 +215,9 @@ async function editSeriesDo(env: Env, userId: string, trackerId: string, body: E
   });
   if (response.status === 409) {
     throw new NoActiveSeriesError();
+  }
+  if (response.status === 400) {
+    throw new InvalidSeriesEditError(await response.text());
   }
   assertDoOkWith404(response);
   await editSeriesContract.fromResponse(response);
@@ -794,6 +799,9 @@ export const trackerManageRoutesRegisterHandler: RoutesRegisterHandler = (router
         if (parsed.data.teams !== undefined) {
           editBody.teams = parsed.data.teams.map((team) => ({ name: team.name, members: Array.from(team.members) }));
         }
+        if (parsed.data.teamNames !== undefined) {
+          editBody.teamNames = parsed.data.teamNames;
+        }
         await editSeriesDo(env, auth.session.userId, trackerId, editBody);
       } catch (error) {
         if (error instanceof TrackerNotFoundError) {
@@ -801,6 +809,9 @@ export const trackerManageRoutesRegisterHandler: RoutesRegisterHandler = (router
         }
         if (error instanceof NoActiveSeriesError) {
           return errorContract.toResponse({ error: "No active series" }, { status: 409, noStore: true });
+        }
+        if (error instanceof InvalidSeriesEditError) {
+          return errorContract.toResponse({ error: error.message }, { status: 400, noStore: true });
         }
         throw error;
       }

@@ -942,9 +942,11 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     series: ActiveSeries,
     snapshot: LiveTrackerObserverSnapshot | LiveTrackerTerminalObserverSnapshot,
   ): void {
+    const followed = Preconditions.checkExists(series.followedSource);
+    followed.sourceTeamNames = snapshot.teams.map(({ id, name }) => ({ id, name }));
     series.teams = snapshot.teams.map((team) => ({
       ...team,
-      name: series.teams.find((existing) => existing.id === team.id)?.name ?? team.name,
+      name: followed.teamNameOverrides.find((override) => override.id === team.id)?.name ?? team.name,
       players: team.players.map((player) => ({ ...player, discordId: null, discordName: null })),
     }));
     series.plannedMaps = snapshot.plannedMaps;
@@ -2669,7 +2671,13 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     this.retireActiveSeries(state);
     state.activeSeries = {
       queue,
-      followedSource: { matchIds: [...source.matchIds] },
+      followedSource: {
+        matchIds: [...source.matchIds],
+        sourceTitle: title,
+        sourceSubtitle: subtitle,
+        sourceTeamNames: source.teams.map(({ id, name }) => ({ id, name })),
+        teamNameOverrides: [],
+      },
       title,
       subtitle,
       guildIconUrl,
@@ -2729,11 +2737,25 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       return parsed.response;
     }
     const body = parsed.data;
+    const series = trackerState.activeSeries;
+    const followed = series.followedSource;
+    if (followed != null && body.teams !== undefined) {
+      return new Response("A followed series roster cannot be edited", { status: 400 });
+    }
+    if (body.teamNames !== undefined) {
+      if (followed == null) {
+        return new Response("Team name overrides require a followed series", { status: 400 });
+      }
+      if (body.teamNames.some((team) => !followed.sourceTeamNames.some((source) => source.id === team.id))) {
+        return new Response("Unknown source team", { status: 400 });
+      }
+      this.updateFollowedTeamNames(series, body.teamNames);
+    }
     if (body.titleOverride !== undefined) {
-      trackerState.activeSeries.title = body.titleOverride ?? getDefaultSeriesGroupTitle();
+      series.title = body.titleOverride ?? (followed == null ? getDefaultSeriesGroupTitle() : followed.sourceTitle);
     }
     if (body.subtitleOverride !== undefined) {
-      trackerState.activeSeries.subtitle = body.subtitleOverride;
+      series.subtitle = body.subtitleOverride ?? (followed == null ? null : followed.sourceSubtitle);
     }
     if (body.teams !== undefined) {
       const teams = await this.buildManualSeriesTeams(trackerState, body.teams);
@@ -2747,6 +2769,27 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     await this.broadcastViewState(trackerState);
 
     return editSeriesContract.toResponse({ success: true });
+  }
+
+  private updateFollowedTeamNames(series: ActiveSeries, names: { id: number; name: string | null }[]): void {
+    const followed = Preconditions.checkExists(series.followedSource);
+    const sourceNames = followed.sourceTeamNames;
+    const overrides = [...followed.teamNameOverrides];
+    for (const { id, name } of names) {
+      const index = overrides.findIndex((override) => override.id === id);
+      if (index >= 0) {
+        overrides.splice(index, 1);
+      }
+      if (name != null) {
+        overrides.push({ id, name });
+      }
+      const team = Preconditions.checkExists(
+        series.teams.find((entry) => entry.id === id),
+        "Missing source team",
+      );
+      team.name = name ?? Preconditions.checkExists(sourceNames.find((entry) => entry.id === id)).name;
+    }
+    followed.teamNameOverrides = overrides;
   }
 
   private async handleResumeSeries(): Promise<Response> {
