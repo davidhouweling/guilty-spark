@@ -91,7 +91,8 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
   private readonly haloService: HaloService;
   private readonly databaseService: DatabaseService;
   private readonly webSocketAdapter: WebSocketHibernationAdapter;
-  private disposed = false;
+  private readonly disposedSessions = new Set<string>();
+  private disposal: Promise<void> | null = null;
 
   constructor(
     state: DurableObjectState,
@@ -283,6 +284,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
           this.handleError(trackerState, `Discord update failed: ${String(error)}`);
         }
 
+        if (this.disposedSessions.has(trackerState.startTime)) {
+          return;
+        }
         const nextAlarmInterval = this.getNextAlarmInterval(trackerState);
         await this.state.storage.setAlarm(addMilliseconds(new Date(), nextAlarmInterval).getTime());
       } catch (error) {
@@ -310,6 +314,17 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       return parsed.response;
     }
     const startRequest = parsed.data;
+    const startTime = new Date().toISOString();
+    if (this.disposedSessions.has(startTime)) {
+      return new Response("Tracker stopped at this time; retry shortly", { status: 409 });
+    }
+    const previousState = await this.getState();
+    if (this.disposal != null) {
+      return new Response("Tracker is stopping; retry shortly", { status: 409 });
+    }
+    if (previousState?.startTime === startTime || this.disposedSessions.has(startTime)) {
+      return new Response("Tracker started at this time; retry shortly", { status: 409 });
+    }
 
     const trackerState: LiveTrackerState = {
       userId: startRequest.userId,
@@ -319,7 +334,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       isPaused: false,
       status: "active",
       liveMessageId: startRequest.liveMessageId,
-      startTime: new Date().toISOString(),
+      startTime,
       lastUpdateTime: new Date().toISOString(),
       searchStartTime: startRequest.queueStartTime,
       checkCount: 0,
@@ -345,12 +360,26 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       playersAssociationData: startRequest.playersAssociationData as Record<string, PlayerAssociationData>,
     };
 
-    await this.setState(trackerState);
+    // The storage input gate prevents old events resuming before the session is invalidated.
+    await this.state.storage.put("trackerState", trackerState);
+    if (previousState != null) {
+      this.disposedSessions.add(previousState.startTime);
+    }
+    await this.broadcastStateUpdate(trackerState);
+    if (this.disposedSessions.has(startTime)) {
+      return new Response("Tracker was stopped or replaced during startup", { status: 409 });
+    }
 
     try {
       const loadingMessage = await this.createInitialMessage(startRequest);
+      if (this.disposedSessions.has(startTime)) {
+        return new Response("Tracker was stopped or replaced during startup", { status: 409 });
+      }
       trackerState.liveMessageId = loadingMessage.id;
       await this.setState(trackerState);
+      if (this.disposedSessions.has(startTime)) {
+        return new Response("Tracker was stopped or replaced during startup", { status: 409 });
+      }
 
       const currentTime = new Date();
       const nextCheckTime = addMinutes(currentTime, 3);
@@ -372,6 +401,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
         trackerState.teams.length === 2,
       );
       await this.updateChannelName(trackerState, initialChannelSeriesScore, true);
+      if (this.disposedSessions.has(startTime)) {
+        return new Response("Tracker was stopped or replaced during startup", { status: 409 });
+      }
       await this.discordService.editMessage(
         startRequest.channelId,
         loadingMessage.id,
@@ -403,6 +435,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     }
 
     await this.setState(trackerState);
+    if (this.disposedSessions.has(startTime)) {
+      return new Response("Tracker was stopped or replaced during startup", { status: 409 });
+    }
     await this.state.storage.setAlarm(addMilliseconds(new Date(), ALARM_INTERVAL_MS).getTime());
     return this.createStartSuccessResponse(trackerState);
   }
@@ -467,6 +502,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     await this.setState(trackerState);
     const stateSnapshot = this.serializeStateSnapshot(trackerState);
 
+    if (this.disposedSessions.has(trackerState.startTime)) {
+      return new Response("Tracker was stopped or replaced during resume", { status: 409 });
+    }
     await this.state.storage.setAlarm(addMilliseconds(new Date(), ALARM_INTERVAL_MS).getTime());
 
     if (Object.keys(trackerState.discoveredMatches).length > 0) {
@@ -956,7 +994,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
   }
 
   private async setState(state: LiveTrackerState): Promise<void> {
-    if (this.disposed) {
+    if (this.disposedSessions.has(state.startTime)) {
       return;
     }
     await this.state.storage.put("trackerState", state);
@@ -969,7 +1007,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
   }
 
   private async persistStateIfUnchanged(expectedSnapshot: string, state: LiveTrackerState): Promise<void> {
-    if (this.disposed) {
+    if (this.disposedSessions.has(state.startTime)) {
       return;
     }
 
@@ -1311,8 +1349,14 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
 
     try {
       enrichedMatches = await this.fetchAndMergeSeriesData(trackerState);
+      if (this.disposedSessions.has(trackerState.startTime)) {
+        return;
+      }
       this.handleSuccess(trackerState);
     } catch (error) {
+      if (this.disposedSessions.has(trackerState.startTime)) {
+        return;
+      }
       this.logService.warn("Failed to fetch series data, using empty data", new Map([["error", String(error)]]));
       this.handleError(trackerState, String(error));
 
@@ -1339,6 +1383,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     const previousSeriesScore = trackerState.seriesScore;
     const { seriesScore, seriesScoreWithEmoji, completedGameCount } =
       await this.computeAndUpdateSeriesScore(trackerState);
+    if (this.disposedSessions.has(trackerState.startTime)) {
+      return;
+    }
     if (enrichedMatches.length > 0) {
       enrichedMatches = Object.values(trackerState.discoveredMatches);
     }
@@ -1579,6 +1626,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     trackerState: LiveTrackerState,
     liveTrackerEmbed: LiveTrackerEmbed,
   ): Promise<void> {
+    if (this.disposedSessions.has(trackerState.startTime)) {
+      return;
+    }
     if (
       this.hasNewMatchesOrSubstitutions(trackerState) ||
       trackerState.liveMessageId == null ||
@@ -1589,6 +1639,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
         liveTrackerEmbed.toMessageData(),
       );
 
+      if (this.disposedSessions.has(trackerState.startTime)) {
+        return;
+      }
       if (trackerState.liveMessageId != null && trackerState.liveMessageId !== "") {
         try {
           await this.discordService.deleteMessage(
@@ -1734,7 +1787,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
         seriesScore == null
           ? baseChannelName
           : `${baseChannelName}┊${seriesScore.replace(":", "﹕").replaceAll(" ", "")}`;
-      if (name !== newChannelName) {
+      if (name !== newChannelName && !this.disposedSessions.has(trackerState.startTime)) {
         await this.discordService.updateChannel(trackerState.channelId, {
           name: newChannelName,
           reason:
@@ -1885,7 +1938,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
 
     try {
       const data = await this.stateToContractData(trackerState, !isCondensed);
-      if (this.disposed) {
+      if (this.disposedSessions.has(trackerState.startTime)) {
         return new Response("Tracker stopped", { status: 404 });
       }
       const initialMessage = JSON.stringify({
@@ -1961,6 +2014,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     recipients: readonly WebSocket[],
   ): Promise<void> {
     const message = await this.stateMessage(state, includeRawMatches);
+    if (state.status !== "stopped" && this.disposedSessions.has(state.startTime)) {
+      return;
+    }
     this.webSocketAdapter.broadcast(this.state, message, recipients);
   }
 
@@ -2055,6 +2111,24 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
    * Ensures WebSocket clients are notified, resources are cleaned up, and storage is deleted.
    */
   private async dispose(trackerState: LiveTrackerState, reason: string): Promise<void> {
+    if (this.disposal != null) {
+      await this.disposal;
+      return;
+    }
+    const disposal = this.disposeSession(trackerState, reason);
+    this.disposal = disposal;
+    try {
+      await disposal;
+    } finally {
+      this.disposal = null;
+    }
+  }
+
+  private async disposeSession(trackerState: LiveTrackerState, reason: string): Promise<void> {
+    const current = await this.getState();
+    if (current?.startTime !== trackerState.startTime) {
+      return;
+    }
     this.logService.info(
       "LiveTracker: Disposing tracker",
       new Map([
@@ -2064,7 +2138,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     );
 
     trackerState.status = "stopped";
-    this.disposed = true;
+    this.disposedSessions.add(trackerState.startTime);
     await this.broadcastStopMessage(trackerState);
 
     try {
@@ -2076,9 +2150,14 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       );
     }
 
-    // Delete alarm and all storage
-    await this.state.storage.deleteAlarm();
-    await this.state.storage.deleteAll();
+    await this.state.storage.transaction(async (transaction) => {
+      const currentState = await transaction.get<LiveTrackerState>("trackerState");
+      if (currentState?.startTime !== trackerState.startTime) {
+        return;
+      }
+      await transaction.delete(["trackerState", "plannedMaps", "mapsCleared"]);
+      await transaction.deleteAlarm();
+    });
   }
 
   private async broadcastStopMessage(state: LiveTrackerState): Promise<void> {
