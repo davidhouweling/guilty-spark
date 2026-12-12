@@ -61,7 +61,7 @@ interface PreSeriesRankInfo {
 }
 
 interface TickerFilterOptions {
-  readonly trackedGamertag: string;
+  readonly trackedGamertag: string | null;
   readonly includeOnlyTrackedPlayer: boolean;
   readonly applyPlayerPerspectiveTickerColors: boolean;
   readonly selectedSlayerStats: readonly string[];
@@ -520,7 +520,8 @@ export class IndividualTrackerOverlayPresenter {
     const trimmedTabs = this.trimTabsToMaxPreviousGames(tabs, this.getMaxPreviousGamesToShow(streamerSettings));
     const tickerFilterOptions: TickerFilterOptions = {
       trackedGamertag: renderModel.gamertag,
-      includeOnlyTrackedPlayer: this.getIncludeOnlyTrackedPlayer(streamerSettings, activeSeries),
+      includeOnlyTrackedPlayer:
+        renderModel.gamertag != null && this.getIncludeOnlyTrackedPlayer(streamerSettings, activeSeries),
       applyPlayerPerspectiveTickerColors: activeSeries == null,
       selectedSlayerStats: this.getSelectedSlayerStats(streamerSettings),
       showObjectiveStats: this.getShowObjectiveStats(streamerSettings),
@@ -536,15 +537,17 @@ export class IndividualTrackerOverlayPresenter {
     const tickerMatchGroups =
       loadedTickerGroups.length > 0
         ? loadedTickerGroups
-        : this.buildPreSeriesTickerGroup({
-            showTicker,
-            showPreSeriesInfo: streamerSettings?.styleFlags?.showPreSeriesInfo ?? true,
-            activeSeries,
-            playerName: displaySettings.showXboxNames ? renderModel.gamertag : null,
-            discordName: null,
-            gamertag: displaySettings.showXboxNames ? renderModel.gamertag : null,
-            preSeriesPlayerInfo: renderModel.preSeriesPlayerInfo,
-          });
+        : renderModel.gamertag == null && (activeSeries == null || activeSeries.teams.length === 0)
+          ? []
+          : this.buildPreSeriesTickerGroup({
+              showTicker,
+              showPreSeriesInfo: streamerSettings?.styleFlags?.showPreSeriesInfo ?? true,
+              activeSeries,
+              playerName: displaySettings.showXboxNames ? renderModel.gamertag : null,
+              discordName: null,
+              gamertag: displaySettings.showXboxNames ? renderModel.gamertag : null,
+              preSeriesPlayerInfo: renderModel.preSeriesPlayerInfo,
+            });
 
     return {
       pinTopSection: activeSeries != null,
@@ -675,9 +678,11 @@ export class IndividualTrackerOverlayPresenter {
     }
 
     // Find which team the tracked player is on
-    const trackedPlayerTeamId = activeSeries.teams.find((team) =>
-      team.players.some((player) => player.gamertag === renderModel.gamertag),
-    )?.id;
+    const trackedPlayerTeamId =
+      renderModel.gamertag == null
+        ? undefined
+        : activeSeries.teams.find((team) => team.players.some((player) => player.gamertag === renderModel.gamertag))
+            ?.id;
 
     // If player not found in series, use colors as-is
     if (trackedPlayerTeamId == null) {
@@ -908,7 +913,7 @@ export class IndividualTrackerOverlayPresenter {
       return rows;
     }
 
-    const trackedGamertag = filterOptions.trackedGamertag.trim().toLowerCase();
+    const trackedGamertag = filterOptions.trackedGamertag?.trim().toLowerCase() ?? "";
     if (trackedGamertag === "") {
       return rows;
     }
@@ -937,7 +942,7 @@ export class IndividualTrackerOverlayPresenter {
       return rows;
     }
 
-    const trackedGamertag = filterOptions.trackedGamertag.trim().toLowerCase();
+    const trackedGamertag = filterOptions.trackedGamertag?.trim().toLowerCase() ?? "";
     if (trackedGamertag === "") {
       return rows;
     }

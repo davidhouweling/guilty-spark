@@ -115,9 +115,9 @@ export class CapabilityPreviewPresenter {
           : !options.isAuthenticated;
     const gamertag =
       activeTab === "live"
-        ? (liveTracker?.gamertag ?? options.gamertag ?? OVERLAY_SETUP_DEMO_GAMERTAG)
+        ? (liveTracker?.displayName ?? options.gamertag ?? OVERLAY_SETUP_DEMO_GAMERTAG)
         : sourceState.status === "loaded"
-          ? sourceState.data.view.gamertag
+          ? sourceState.data.view.displayName
           : options.isAuthenticated
             ? (options.gamertag ?? OVERLAY_SETUP_DEMO_GAMERTAG)
             : OVERLAY_SETUP_DEMO_GAMERTAG;
@@ -151,16 +151,21 @@ export class CapabilityPreviewPresenter {
       return {
         type: "live-empty",
         isPaused:
+          options.gamertag != null &&
           live.directory?.trackers.some(
-            (entry) => entry.status === "paused" && entry.gamertag.toLowerCase() === options.gamertag?.toLowerCase(),
-          ) ?? false,
+            (entry) => entry.status === "paused" && entry.gamertag?.toLowerCase() === options.gamertag?.toLowerCase(),
+          ) === true,
         isStarting: live.isStarting,
         startError: live.startError,
       };
     }
+    const ownerGamertag = options.gamertag ?? tracker.gamertag;
+    if (ownerGamertag == null) {
+      return { type: "live-error", message: "Unable to identify the tracker owner" };
+    }
     return {
       type: "live-overlay",
-      gamertag: options.gamertag ?? tracker.gamertag,
+      gamertag: ownerGamertag,
       previewMode: live.directory?.streamerSettings.styleFlags?.colorMode ?? options.previewMode,
     };
   }

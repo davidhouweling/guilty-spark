@@ -153,6 +153,7 @@ export function toTrackerView(
   const status = doState?.status ?? row.Status;
   return {
     trackerId: row.TrackerId,
+    displayName: row.Gamertag,
     gamertag: row.Gamertag,
     status,
     isLive: row.IsLive === 1 && status !== "stopped",

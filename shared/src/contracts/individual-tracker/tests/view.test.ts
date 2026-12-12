@@ -7,6 +7,7 @@ describe("trackerViewContract", () => {
   const validResponse: TrackerViewResponse = {
     view: {
       trackerId: "t1",
+      displayName: "MyTag",
       gamertag: "MyTag",
       status: "active",
       isLive: true,
@@ -44,6 +45,14 @@ describe("trackerViewContract", () => {
     },
   };
 
+  it("accepts a view without a player identity", () => {
+    const response = {
+      view: { ...validResponse.view, displayName: "Tournament Series", gamertag: null },
+    };
+
+    expect(trackerViewContract.parse(response)).toEqual(response);
+  });
+
   it("parses a valid view response", () => {
     expect(trackerViewContract.parse(validResponse)).toEqual(validResponse);
   });
@@ -73,6 +82,7 @@ describe("trackerViewContract", () => {
     const result = trackerViewContract.safeParse({
       view: {
         trackerId: "t2",
+        displayName: "StoppedTag",
         gamertag: "StoppedTag",
         status: "stopped",
         isLive: false,
@@ -91,6 +101,7 @@ describe("trackerViewContract", () => {
     const result = trackerViewContract.safeParse({
       view: {
         trackerId: "t3",
+        displayName: "RankedTag",
         gamertag: "RankedTag",
         status: "active",
         isLive: true,
@@ -122,6 +133,7 @@ describe("trackerViewContract", () => {
     const result = trackerViewContract.safeParse({
       view: {
         trackerId: "t4",
+        displayName: "ProfileTag",
         gamertag: "ProfileTag",
         status: "active",
         isLive: true,
@@ -151,6 +163,7 @@ describe("trackerViewContract", () => {
     const result = trackerViewContract.safeParse({
       view: {
         trackerId: "t5",
+        displayName: "IconTag",
         gamertag: "IconTag",
         status: "active",
         isLive: true,
@@ -235,6 +248,7 @@ describe("trackerViewMessageSchema", () => {
     type: "view",
     view: {
       trackerId: "t1",
+      displayName: "MyTag",
       gamertag: "MyTag",
       status: "active",
       matches: [
@@ -304,6 +318,7 @@ describe("trackerViewMessageContract", () => {
     type: "view",
     view: {
       trackerId: "t1",
+      displayName: "MyTag",
       gamertag: "MyTag",
       status: "active",
       matches: [],

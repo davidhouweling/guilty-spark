@@ -3463,6 +3463,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
 
     return {
       trackerId: state.trackerId,
+      displayName: state.gamertag,
       gamertag: state.gamertag,
       status: state.status,
       matches: summaries.map((summary) => ({
