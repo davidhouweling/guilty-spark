@@ -12,6 +12,7 @@ import { seriesQueueIdentitySchema } from "./nudge";
 // hasActiveSeries is optional here because old persisted DO state may predate the field.
 // trackerStateSchema marks it required (suitable for fresh API responses).
 export const individualTrackerStateSchema = trackerStateSchema.extend({
+  type: z.literal("user"),
   hasActiveSeries: z.boolean().optional(),
 });
 export type IndividualTrackerDoState = z.infer<typeof individualTrackerStateSchema>;

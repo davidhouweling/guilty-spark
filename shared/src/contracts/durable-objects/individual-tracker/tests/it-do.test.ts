@@ -16,6 +16,7 @@ import {
 } from "../../../individual-tracker/tracker";
 
 const validState = {
+  type: "user" as const,
   userId: "u1",
   trackerId: "t1",
   xuid: "x1",

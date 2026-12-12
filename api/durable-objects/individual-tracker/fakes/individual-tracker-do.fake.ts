@@ -82,6 +82,7 @@ export function aFakeIndividualTrackerInternalStateWith(
   opts: Partial<IndividualTrackerInternalState> = {},
 ): IndividualTrackerInternalState {
   return {
+    type: "user",
     userId: "fake-user-id",
     trackerId: "fake-tracker-id",
     xuid: "fake-xuid",
@@ -108,6 +109,7 @@ export function aFakeIndividualTrackerInternalStateWith(
 
 export function aFakeIndividualTrackerStateWith(opts: Partial<IndividualTrackerState> = {}): IndividualTrackerState {
   return {
+    type: "user",
     userId: "fake-user-id",
     trackerId: "fake-tracker-id",
     xuid: "fake-xuid",

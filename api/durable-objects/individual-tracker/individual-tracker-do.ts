@@ -1776,6 +1776,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     const now = new Date().toISOString();
 
     const trackerState: IndividualTrackerInternalState = {
+      type: "user",
       userId: body.userId,
       trackerId: body.trackerId,
       xuid: body.xuid,
@@ -3354,6 +3355,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
 
   private sanitizeState(state: IndividualTrackerInternalState): IndividualTrackerDoState {
     return {
+      type: state.type,
       userId: state.userId,
       trackerId: state.trackerId,
       xuid: state.xuid,
