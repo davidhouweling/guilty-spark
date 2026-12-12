@@ -979,6 +979,119 @@ describe("LiveTrackerDO", () => {
   });
 
   describe("handleStart()", () => {
+    it.each([
+      ["loading message", "replacement"],
+      ["loading message", "stop and restart"],
+      ["initial edit", "replacement"],
+      ["initial edit", "stop and restart"],
+    ])("does not finish an old %s after %s", async (stage, scenario) => {
+      let persisted: LiveTrackerState | null = null;
+      storageGetSpy.mockImplementation(async (key) =>
+        Promise.resolve(key === "trackerState" ? structuredClone(persisted) : null),
+      );
+      storagePutSpy.mockImplementation(async (key, value) => {
+        if (key === "trackerState") {
+          persisted = structuredClone(value);
+        }
+        await Promise.resolve();
+      });
+      trackerDeleteSpy.mockImplementation(async () => {
+        persisted = null;
+        return await Promise.resolve(3);
+      });
+      const started = Promise.withResolvers<boolean>();
+      const release = Promise.withResolvers<boolean>();
+      const loadingSpy = vi.spyOn(services.discordService, "updateDeferredReply").mockResolvedValue(apiMessage);
+      const editMessageSpy = vi.spyOn(services.discordService, "editMessage").mockResolvedValue(apiMessage);
+      const blockMessage = async (): Promise<typeof apiMessage> => {
+        started.resolve(true);
+        await release.promise;
+        return apiMessage;
+      };
+      if (stage === "loading message") {
+        loadingSpy.mockImplementationOnce(blockMessage);
+      } else {
+        editMessageSpy.mockImplementationOnce(blockMessage);
+      }
+      vi.spyOn(services.haloService, "getSeriesFromDiscordQueue").mockResolvedValue([]);
+      vi.spyOn(services.haloService, "getSeriesScore").mockReturnValue("0:0");
+
+      const firstStart = liveTrackerDO.fetch(
+        new Request("http://do/start", { method: "POST", body: JSON.stringify(createMockStartData()) }),
+      );
+      await Promise.race([started.promise, firstStart]);
+      if (scenario === "stop and restart") {
+        expect((await liveTrackerDO.fetch(new Request("http://do/stop", { method: "POST" }))).status).toBe(200);
+      }
+      vi.advanceTimersByTime(1);
+      const secondStart = await liveTrackerDO.fetch(
+        new Request("http://do/start", { method: "POST", body: JSON.stringify(createMockStartData()) }),
+      );
+      expect(secondStart.status).toBe(200);
+      const replacement = structuredClone(persisted);
+      const editCalls = editMessageSpy.mock.calls.length;
+      const alarmCalls = storageSetAlarmSpy.mock.calls.length;
+      release.resolve(true);
+
+      expect((await firstStart).status).toBe(409);
+      expect(persisted).toEqual(replacement);
+      expect(editMessageSpy).toHaveBeenCalledTimes(editCalls);
+      expect(storageSetAlarmSpy).toHaveBeenCalledTimes(alarmCalls);
+    });
+
+    it.each(["success", "404"])(
+      "does not let an old alarm overwrite an active replacement after a late Discord %s",
+      async (result) => {
+        let persisted: LiveTrackerState | null = createAlarmTestTrackerState();
+        storageGetSpy.mockImplementation(async (key) =>
+          Promise.resolve(key === "trackerState" ? structuredClone(persisted) : null),
+        );
+        storagePutSpy.mockImplementation(async (key, value) => {
+          if (key === "trackerState") {
+            persisted = structuredClone(value);
+          }
+          await Promise.resolve();
+        });
+        vi.spyOn(services.databaseService, "getGuildConfig").mockResolvedValue(
+          aFakeGuildConfigRow({ NeatQueueInformerLiveTrackingChannelName: "N" }),
+        );
+        vi.spyOn(services.discordService, "getGuild").mockResolvedValue(guild);
+        vi.spyOn(services.discordService, "updateDeferredReply").mockResolvedValue(apiMessage);
+        vi.spyOn(services.haloService, "getSeriesFromDiscordQueue").mockResolvedValue([]);
+        vi.spyOn(services.haloService, "getSeriesScore").mockReturnValue("0:0");
+        vi.spyOn(services.haloService, "getMatchScores").mockReturnValue([]);
+        const started = Promise.withResolvers<boolean>();
+        const release = Promise.withResolvers<boolean>();
+        const editMessageSpy = vi
+          .spyOn(services.discordService, "editMessage")
+          .mockImplementationOnce(async () => {
+            started.resolve(true);
+            await release.promise;
+            if (result === "404") {
+              throw new DiscordError(404, { message: "Unknown channel", code: 10003 });
+            }
+            return apiMessage;
+          })
+          .mockResolvedValue(apiMessage);
+
+        const alarm = liveTrackerDO.alarm();
+        await Promise.race([started.promise, alarm]);
+        expect(editMessageSpy).toHaveBeenCalledOnce();
+        vi.advanceTimersByTime(1);
+        const response = await liveTrackerDO.fetch(
+          new Request("http://do/start", { method: "POST", body: JSON.stringify(createMockStartData()) }),
+        );
+        expect(response.status).toBe(200);
+        const replacement = structuredClone(persisted);
+        const alarmCalls = storageSetAlarmSpy.mock.calls.length;
+        release.resolve(true);
+        await alarm;
+
+        expect(persisted).toEqual(replacement);
+        expect(storageSetAlarmSpy).toHaveBeenCalledTimes(alarmCalls);
+      },
+    );
+
     it("includes a confirmed pre-start plan in the initial live message", async () => {
       const plannedMaps: LiveTrackerMap[] = [{ mode: "Slayer", map: "Live Fire" }];
       storageGetSpy.mockImplementation(async (key) =>

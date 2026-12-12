@@ -313,13 +313,17 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     if (!parsed.success) {
       return parsed.response;
     }
-    if (this.disposal != null) {
-      return new Response("Tracker is stopping; retry shortly", { status: 409 });
-    }
     const startRequest = parsed.data;
     const startTime = new Date().toISOString();
     if (this.disposedSessions.has(startTime)) {
       return new Response("Tracker stopped at this time; retry shortly", { status: 409 });
+    }
+    const previousState = await this.getState();
+    if (this.disposal != null) {
+      return new Response("Tracker is stopping; retry shortly", { status: 409 });
+    }
+    if (previousState?.startTime === startTime || this.disposedSessions.has(startTime)) {
+      return new Response("Tracker started at this time; retry shortly", { status: 409 });
     }
 
     const trackerState: LiveTrackerState = {
@@ -356,12 +360,26 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       playersAssociationData: startRequest.playersAssociationData as Record<string, PlayerAssociationData>,
     };
 
-    await this.setState(trackerState);
+    // The storage input gate prevents old events resuming before the session is invalidated.
+    await this.state.storage.put("trackerState", trackerState);
+    if (previousState != null) {
+      this.disposedSessions.add(previousState.startTime);
+    }
+    await this.broadcastStateUpdate(trackerState);
+    if (this.disposedSessions.has(startTime)) {
+      return new Response("Tracker was stopped or replaced during startup", { status: 409 });
+    }
 
     try {
       const loadingMessage = await this.createInitialMessage(startRequest);
+      if (this.disposedSessions.has(startTime)) {
+        return new Response("Tracker was stopped or replaced during startup", { status: 409 });
+      }
       trackerState.liveMessageId = loadingMessage.id;
       await this.setState(trackerState);
+      if (this.disposedSessions.has(startTime)) {
+        return new Response("Tracker was stopped or replaced during startup", { status: 409 });
+      }
 
       const currentTime = new Date();
       const nextCheckTime = addMinutes(currentTime, 3);
@@ -383,6 +401,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
         trackerState.teams.length === 2,
       );
       await this.updateChannelName(trackerState, initialChannelSeriesScore, true);
+      if (this.disposedSessions.has(startTime)) {
+        return new Response("Tracker was stopped or replaced during startup", { status: 409 });
+      }
       await this.discordService.editMessage(
         startRequest.channelId,
         loadingMessage.id,
@@ -414,6 +435,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     }
 
     await this.setState(trackerState);
+    if (this.disposedSessions.has(startTime)) {
+      return new Response("Tracker was stopped or replaced during startup", { status: 409 });
+    }
     await this.state.storage.setAlarm(addMilliseconds(new Date(), ALARM_INTERVAL_MS).getTime());
     return this.createStartSuccessResponse(trackerState);
   }
