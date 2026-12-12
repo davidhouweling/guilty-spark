@@ -699,6 +699,35 @@ describe("LiveTrackerService", () => {
       expect(fetch).toHaveBeenCalledWith("http://do/observer-snapshot", { method: "GET" });
     });
 
+    describe("getTerminalObserverSnapshot", () => {
+      it("uses the source session and distinguishes missing from failed lookups", async () => {
+        const snapshot = {
+          guildId: "guild",
+          queueNumber: 42,
+          status: "stopped",
+          startedAt: "2024-01-01T00:00:00.000Z",
+          lastUpdateTime: "2024-01-01T00:01:00.000Z",
+          teams: [],
+          matchIds: [],
+          plannedMaps: [],
+          matchDiscoveryPending: false,
+          expiresAt: "2024-01-01T00:10:00.000Z",
+        };
+        fetch.mockResolvedValueOnce(aFakeResponseWith({ json: vi.fn().mockResolvedValue(snapshot) }));
+        fetch.mockResolvedValueOnce(aFakeResponseWith({ ok: false, status: 404 }));
+        fetch.mockResolvedValueOnce(aFakeResponseWith({ ok: false, status: 500 }));
+        await expect(service.getTerminalObserverSnapshot("guild", 42, snapshot.startedAt)).resolves.toEqual(snapshot);
+        expect(fetch).toHaveBeenCalledWith(
+          `http://do/observer-terminal-snapshot?startedAt=${encodeURIComponent(snapshot.startedAt)}`,
+          { method: "GET" },
+        );
+        await expect(service.getTerminalObserverSnapshot("guild", 42, snapshot.startedAt)).resolves.toBeNull();
+        await expect(service.getTerminalObserverSnapshot("guild", 42, snapshot.startedAt)).rejects.toThrow(
+          "Failed to get terminal observer snapshot: 500",
+        );
+      });
+    });
+
     it("distinguishes a missing source from an upstream failure", async () => {
       fetch.mockResolvedValueOnce(aFakeResponseWith({ ok: false, status: 404 }));
       fetch.mockResolvedValueOnce(aFakeResponseWith({ ok: false, status: 500 }));
