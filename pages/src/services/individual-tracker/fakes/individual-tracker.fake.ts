@@ -13,6 +13,8 @@ import type {
   StartTrackerRequest,
   StartTrackerResponse,
   Tracker,
+  NeatQueueTracker,
+  UserTracker,
   TrackerResponse,
   TrackersResponse,
 } from "@guilty-spark/shared/contracts/individual-tracker/tracker";
@@ -55,10 +57,10 @@ interface FakeTrackerOverrides {
   readonly xuid?: string;
   readonly status?: Tracker["status"];
   readonly isLive?: boolean;
-  readonly state?: Tracker["state"];
+  readonly state?: UserTracker["state"];
 }
 
-export function aFakeTrackerWith(overrides: FakeTrackerOverrides = {}): Tracker {
+export function aFakeTrackerWith(overrides: FakeTrackerOverrides = {}): UserTracker {
   const trackerId = overrides.trackerId ?? "fake-tracker-id";
   const gamertag = overrides.gamertag ?? "Fake Spartan";
   const xuid = overrides.xuid ?? "2533274800000001";
@@ -82,6 +84,31 @@ export function aFakeTrackerWith(overrides: FakeTrackerOverrides = {}): Tracker 
       idleTimeoutHours: 1,
       hasActiveSeries: false,
     },
+  };
+}
+
+export function aFakeNeatQueueTrackerWith(overrides: Partial<NeatQueueTracker> = {}): NeatQueueTracker {
+  const trackerId = overrides.trackerId ?? "neatqueue-tracker";
+  return {
+    type: "neatqueue",
+    trackerId,
+    title: "Test server",
+    subtitle: "Queue #1",
+    guildIconUrl: null,
+    source: { guildId: "guild-1", queueNumber: 1, startedAt: "2100-01-01T00:00:00.000Z" },
+    status: "active",
+    isLive: false,
+    state: {
+      userId: "fake-user-id",
+      trackerId,
+      status: "active",
+      isPaused: false,
+      startTime: "2100-01-01T00:00:00.000Z",
+      lastUpdateTime: "2100-01-01T00:00:00.000Z",
+      idleTimeoutHours: 1,
+      hasActiveSeries: true,
+    },
+    ...overrides,
   };
 }
 
@@ -358,7 +385,7 @@ export class FakeIndividualTrackerService implements IndividualTrackerService {
   public async getTrackers(): Promise<TrackerListResponse> {
     const { trackers } = await this.listTrackers();
     return {
-      trackers: trackers.map((t) => ({ type: t.type, trackerId: t.trackerId, gamertag: t.gamertag, xuid: t.xuid })),
+      trackers,
       statuses: Object.fromEntries(trackers.map((t) => [t.trackerId, t.state ?? null])),
     };
   }
@@ -420,6 +447,15 @@ export class FakeIndividualTrackerService implements IndividualTrackerService {
 
   private mutateTrackerStatus(trackerId: string, status: Tracker["status"]): Tracker {
     const existing = this.trackers.find((tracker) => tracker.trackerId === trackerId);
+    if (existing?.type === "neatqueue") {
+      const updated: Tracker = {
+        ...existing,
+        status,
+        state: existing.state == null ? null : { ...existing.state, status, isPaused: status === "paused" },
+      };
+      this.trackers = this.trackers.map((tracker) => (tracker.trackerId === trackerId ? updated : tracker));
+      return updated;
+    }
     const updated = aFakeTrackerWith({
       trackerId,
       gamertag: existing?.gamertag ?? "Fake Spartan",

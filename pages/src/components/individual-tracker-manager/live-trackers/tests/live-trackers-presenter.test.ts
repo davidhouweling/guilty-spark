@@ -5,6 +5,7 @@ import { waitFor } from "@testing-library/react";
 import type { FakeIndividualTrackerService } from "../../../../services/individual-tracker/fakes/individual-tracker.fake";
 import {
   aFakeTrackerWith,
+  aFakeNeatQueueTrackerWith,
   aFakeIndividualTrackerServiceWith,
 } from "../../../../services/individual-tracker/fakes/individual-tracker.fake";
 import { LiveTrackersPresenter } from "../live-trackers-presenter";
@@ -64,6 +65,26 @@ afterEach(() => {
 });
 
 describe("LiveTrackersPresenter", () => {
+  it("lists a NeatQueue tracker without treating it as the linked player", async () => {
+    const source = aFakeNeatQueueTrackerWith({ title: "Chief", isLive: true });
+    const { presenter } = aHarness({ trackers: [source], xboxGamertag: "Chief", xboxXuid: "xuid-1" });
+    presenter.start();
+    presenter.setSessionContext("u1", "Chief", "xuid-1");
+    await presenter.refresh();
+
+    const items = presenter.getTrackerItems();
+    expect(items).toMatchObject([
+      { type: "user", trackerId: null, label: "Chief", status: "not-started", isPinned: true },
+      { type: "neatqueue", trackerId: "neatqueue-tracker", label: "Chief", status: "active", isLive: true },
+    ]);
+    const [, sourceItem] = items;
+    const actions = presenter.getActions(sourceItem).map((action) => action.label);
+    expect(actions).not.toContain("Match selection");
+    expect(actions).not.toContain("Edit series");
+    expect(actions).not.toContain("End series");
+    presenter.dispose();
+  });
+
   it("refresh populates trackerItems from the service tracker list", async () => {
     const tracker = aFakeTrackerWith({
       trackerId: "t1",
@@ -80,7 +101,7 @@ describe("LiveTrackersPresenter", () => {
 
     const items = presenter.getTrackerItems();
     expect(items).toHaveLength(1);
-    expect(items[0]).toMatchObject({ trackerId: "t1", gamertag: "Chief", status: "active" });
+    expect(items[0]).toMatchObject({ type: "user", trackerId: "t1", label: "Chief", status: "active" });
 
     presenter.dispose();
   });
@@ -111,14 +132,14 @@ describe("LiveTrackersPresenter", () => {
     expect(items).toHaveLength(2);
     expect(items[0]).toMatchObject({
       trackerId: "t1",
-      gamertag: "Chief",
+      label: "Chief",
       status: "paused",
       isLive: false,
       isPinned: true,
     });
     expect(items[1]).toMatchObject({
       trackerId: "t2",
-      gamertag: "Other",
+      label: "Other",
       status: "active",
       isLive: true,
       isPinned: false,
@@ -524,7 +545,7 @@ describe("LiveTrackersPresenter", () => {
     const selectActiveSpy = vi.spyOn(service, "selectActive");
 
     const items = presenter.getTrackerItems();
-    const stoppedItem = items.find((i) => i.gamertag === "Chief");
+    const stoppedItem = items.find((i) => i.label === "Chief");
     expect(stoppedItem).toBeDefined();
     if (stoppedItem == null) {
       return;
@@ -538,7 +559,9 @@ describe("LiveTrackersPresenter", () => {
 
     startAction.onClick();
     await vi.waitFor(() => {
-      expect(presenter.getSnapshot().runningTrackers.some((t) => t.gamertag === "Chief")).toBe(true);
+      expect(presenter.getSnapshot().runningTrackers.some((t) => t.type === "user" && t.gamertag === "Chief")).toBe(
+        true,
+      );
     });
 
     expect(selectActiveSpy).not.toHaveBeenCalled();

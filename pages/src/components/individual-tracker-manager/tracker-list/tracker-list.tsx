@@ -10,8 +10,9 @@ import styles from "./tracker-list.module.css";
 export type TrackerDisplayStatus = "active" | "paused" | "stopped" | "not-started";
 
 export interface TrackerListItem {
+  readonly type: "user" | "neatqueue";
   readonly trackerId: string | null;
-  readonly gamertag: string;
+  readonly label: string;
   readonly xuid: string | null;
   readonly status: TrackerDisplayStatus;
   readonly isLive: boolean;
@@ -94,7 +95,7 @@ function TrackerRow({ item, actions }: TrackerRowProps): React.ReactElement {
     <div className={styles.row} data-testid="tracker-row">
       <div className={styles.rowMain}>
         <span className={styles.rowGamertag}>
-          {item.gamertag}
+          {item.label}
           {item.isPinned && <span className={styles.pinnedLabel}>(your account)</span>}
         </span>
 
@@ -120,7 +121,7 @@ function TrackerRow({ item, actions }: TrackerRowProps): React.ReactElement {
         {secondaryActions.length > 0 && (
           <Dropdown
             trigger={<EllipsisIcon />}
-            ariaLabel={`Options for ${item.gamertag}`}
+            ariaLabel={`Options for ${item.label}`}
             dropdownWidth={200}
             dropdownHeight={220}
           >
@@ -191,7 +192,7 @@ export function TrackerList({ items, onAddTracker, getActions }: TrackerListProp
       ) : (
         <div className={styles.list}>
           {items.map((item) => (
-            <TrackerRow key={item.trackerId ?? `pinned-${item.gamertag}`} item={item} actions={getActions(item)} />
+            <TrackerRow key={item.trackerId ?? `pinned-${item.label}`} item={item} actions={getActions(item)} />
           ))}
         </div>
       )}

@@ -404,7 +404,7 @@ export class RealIndividualTrackerService implements IndividualTrackerService {
   public async getTrackers(): Promise<TrackerListResponse> {
     const { trackers } = await this.listTrackers();
     return {
-      trackers: trackers.map((t) => ({ type: t.type, trackerId: t.trackerId, gamertag: t.gamertag, xuid: t.xuid })),
+      trackers,
       statuses: Object.fromEntries(trackers.map((t) => [t.trackerId, t.state ?? null])),
     };
   }
