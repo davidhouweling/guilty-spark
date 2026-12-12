@@ -23,6 +23,7 @@ export const trackerStateSchema = z.object({
 export type TrackerState = z.infer<typeof trackerStateSchema>;
 
 export const trackerSchema = z.object({
+  type: z.literal("user"),
   trackerId: z.string(),
   gamertag: z.string(),
   xuid: z.string(),

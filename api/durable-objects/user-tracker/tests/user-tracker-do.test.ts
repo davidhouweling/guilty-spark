@@ -155,6 +155,7 @@ describe("UserTrackerDO", () => {
     expect(findTrackersByUserIdSpy).toHaveBeenCalledWith("user-1");
     expect(parsed.state?.directory.liveTrackerId).toBe("t1");
     expect(parsed.state?.directory.trackers).toHaveLength(1);
+    expect(parsed.state?.directory.trackers[0]?.type).toBe("user");
   });
 
   it("returns an error when the initial directory build fails", async () => {

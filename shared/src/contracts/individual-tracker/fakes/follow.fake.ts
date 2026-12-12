@@ -25,6 +25,7 @@ export function aMatchWith(overrides: Partial<TrackerMatchSummary> = {}): Tracke
 
 export function aTrackerWith(overrides: Partial<TrackerDirectoryEntry> = {}): TrackerDirectoryEntry {
   return {
+    type: "user",
     trackerId: "tracker-1",
     gamertag: "Spartan One",
     status: "active",

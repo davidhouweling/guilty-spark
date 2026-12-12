@@ -3,6 +3,7 @@ import { trackerDirectoryContract, trackerDirectoryMessageContract } from "../fo
 import type { TrackerDirectoryResponse } from "../follow";
 
 const validEntry = {
+  type: "user" as const,
   trackerId: "t1",
   gamertag: "Spartan",
   status: "active" as const,
