@@ -1049,6 +1049,35 @@ describe("IndividualTrackerDO", () => {
       });
     });
 
+    it("keeps empty followed outcomes distinct in the view", async () => {
+      const empty: ActiveSeries = {
+        title: "Series",
+        subtitle: null,
+        guildIconUrl: null,
+        teams: [],
+        matchIds: [],
+        followedSource: { matchIds: [] },
+        endReason: "stopped",
+        startedAt: "2024-11-26T11:00:00.000Z",
+        isActive: false,
+        queue: { guildId: "guild", queueNumber: 1 },
+      };
+      storageGetSpy.mockResolvedValue(
+        aFakeIndividualTrackerInternalStateWith({
+          completedSeries: [empty, { ...empty, queue: { guildId: "guild", queueNumber: 2 } }],
+        }),
+      );
+      const response = await individualTrackerDO.fetch(new Request("http://do/view-state", { method: "GET" }));
+      const body: IndividualTrackerViewStateResponse = await response.json();
+      expect(body.state?.series).toHaveLength(2);
+      expect(new Set(body.state?.series.map((series) => series.id)).size).toBe(2);
+      expect(body.state?.series[0]).toMatchObject({
+        sourceOutcome: "stopped",
+        sourceStartedAt: empty.startedAt,
+        matchIds: [],
+      });
+    });
+
     it("exposes a followed series outcome and known missing results", async () => {
       storageGetSpy.mockResolvedValue(
         aFakeIndividualTrackerInternalStateWith({

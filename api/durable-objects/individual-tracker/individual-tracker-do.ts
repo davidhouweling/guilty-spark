@@ -479,7 +479,11 @@ function buildSeriesGroupings(
     const matchIds = seriesContext.matchIds.filter(
       (matchId) => visibleMatchIds.has(matchId) && !claimedMatchIds.has(matchId),
     );
-    if (seriesContext !== state.activeSeries && matchIds.length === 0) {
+    if (
+      seriesContext !== state.activeSeries &&
+      matchIds.length === 0 &&
+      !(seriesContext.endReason != null && seriesContext.matchIds.length === 0)
+    ) {
       continue;
     }
     for (const matchId of matchIds) {
@@ -3374,9 +3378,14 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       const title = seriesContext?.title ?? seriesGroupOverride?.titleOverride ?? defaultTitle;
       const subtitle = seriesContext?.subtitle ?? seriesGroupOverride?.subtitleOverride ?? defaultSubtitle;
       const guildIconUrl = seriesContext?.guildIconUrl ?? null;
+      let seriesId = `series:${buildSeriesGroupKey(matchIds)}`;
+      if (matchIds.length === 0 && seriesContext?.endReason != null) {
+        const queue = Preconditions.checkExists(seriesContext.queue);
+        seriesId = `series:source:${queue.guildId}:${queue.queueNumber.toString()}:${seriesContext.startedAt}`;
+      }
 
       return {
-        id: `series:${buildSeriesGroupKey(matchIds)}`,
+        id: seriesId,
         matchIds: seriesSummariesForSeriesList.map((summary) => summary.matchId),
         matchBackgroundUrls: seriesSummariesForSeriesList.map((summary) => summary.mapBackgroundUrl || "data:,"),
         score: teamWins.length === 0 ? "0:0" : teamWins.join(":"),
@@ -3390,6 +3399,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
         ...(seriesContext?.endReason != null
           ? {
               sourceOutcome: seriesContext.endReason,
+              sourceStartedAt: seriesContext.startedAt,
               knownResultsIncomplete:
                 seriesContext.followedSource?.terminalSnapshot?.matchDiscoveryPending === true ||
                 (seriesContext.followedSource?.matchIds.some((id) => state.discoveredMatches[id] == null) ?? false),

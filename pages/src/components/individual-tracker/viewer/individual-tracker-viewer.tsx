@@ -643,7 +643,9 @@ export function IndividualTrackerViewer({
                         {series.matches.length === 0 ? (
                           <>
                             <Container className={styles.preSeriesNotice}>
-                              <Alert variant="info">{preSeriesStatusMessage(renderModel.accumulated.total)}</Alert>
+                              <Alert variant="info">
+                                {series.emptyMessage ?? preSeriesStatusMessage(renderModel.accumulated.total)}
+                              </Alert>
                             </Container>
                             {series.preSeriesTableData != null && series.teams.length > 0 && (
                               <PlayerPreSeriesInfo
