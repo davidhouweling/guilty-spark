@@ -58,6 +58,7 @@ import type { SeriesPlayer, SeriesTeam } from "../../durable-objects/individual-
 import type { IndividualTrackerService } from "../individual-tracker/individual-tracker";
 import type {
   ActiveSeriesForPlayer,
+  ActiveSeriesForObserver,
   VerifyNeatQueueResponse,
   NeatQueueRequest,
   NeatQueueMatchCompletedRequest,
@@ -898,9 +899,9 @@ export class NeatQueueService {
     return latest;
   }
 
-  async listActiveSeries(): Promise<ActiveSeriesForPlayer[]> {
+  async listActiveSeries(): Promise<ActiveSeriesForObserver[]> {
     const stateKeys = await this.listQueueStateKeys();
-    const candidates: ActiveSeriesForPlayer[] = [];
+    const candidates: ActiveSeriesForObserver[] = [];
 
     for (const stateKey of stateKeys) {
       const candidate = await this.getActiveSeriesFromKey(stateKey);
@@ -908,9 +909,12 @@ export class NeatQueueService {
         continue;
       }
 
-      const status = await this.liveTrackerService.getTrackerStatusByQueue(candidate.guildId, candidate.queueNumber);
-      if (status != null && status.state.status !== "stopped") {
-        candidates.push(candidate);
+      const snapshot = await this.liveTrackerService.getObserverSnapshot(candidate.guildId, candidate.queueNumber);
+      if (snapshot != null) {
+        if (snapshot.guildId !== candidate.guildId || snapshot.queueNumber !== candidate.queueNumber) {
+          throw new Error("Live tracker snapshot does not match the discovered queue");
+        }
+        candidates.push({ ...candidate, snapshot });
       }
     }
 

@@ -51,6 +51,16 @@ describe("GET /api/neatqueue/active-series", () => {
         {
           guildId: "guild-1",
           queueNumber: 5,
+          snapshot: {
+            guildId: "guild-1",
+            queueNumber: 5,
+            status: "active",
+            startedAt: "source-session",
+            lastUpdateTime: "2026-08-01T10:00:00.000Z",
+            teams: [{ id: 0, name: "Team A", players: [{ gamertag: "Chief", xboxId: "xuid-1" }] }],
+            matchIds: [],
+            plannedMaps: [],
+          },
           seriesContext: aSeriesContextWith({
             teams: [
               {
@@ -90,6 +100,7 @@ describe("GET /api/neatqueue/active-series", () => {
           subtitle: "Queue #5",
           guildIconUrl: null,
           startedAt: "2026-08-01T10:00:00.000Z",
+          trackerStartedAt: "source-session",
           teams: [{ id: 0, name: "Team A", players: [{ gamertag: "Chief", xboxId: "xuid-1" }] }],
         },
       ],

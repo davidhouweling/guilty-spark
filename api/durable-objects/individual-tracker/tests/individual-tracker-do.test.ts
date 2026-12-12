@@ -4396,7 +4396,13 @@ describe("IndividualTrackerDO", () => {
     const followRequest = (): Request =>
       new Request("http://do/follow-series", {
         method: "POST",
-        body: JSON.stringify({ ...queue, title: "Series", subtitle: "Guild", guildIconUrl: null }),
+        body: JSON.stringify({
+          ...queue,
+          title: "Series",
+          subtitle: "Guild",
+          guildIconUrl: null,
+          trackerStartedAt: source.startedAt,
+        }),
       });
 
     it("reconciles a paused follower until completion discovery settles", async () => {
@@ -4577,6 +4583,31 @@ describe("IndividualTrackerDO", () => {
       expect((await individualTrackerDO.fetch(followRequest())).status).toBe(404);
       expect((await individualTrackerDO.fetch(followRequest())).status).toBe(500);
       expect(storagePutSpy).not.toHaveBeenCalled();
+    });
+
+    it("rejects a stale session selection without replacing the current series", async () => {
+      const state = aFakeIndividualTrackerInternalStateWith();
+      storageGetSpy.mockResolvedValue(state);
+      const snapshotSpy = vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+      expect((await individualTrackerDO.fetch(followRequest())).status).toBe(200);
+      const original = structuredClone(state.activeSeries);
+      snapshotSpy.mockResolvedValue({ ...source, startedAt: "new-session" });
+      const response = await individualTrackerDO.fetch(
+        new Request("http://do/follow-series", {
+          method: "POST",
+          body: JSON.stringify({
+            ...queue,
+            title: "Series",
+            subtitle: "Guild",
+            guildIconUrl: null,
+            trackerStartedAt: "other-session",
+          }),
+        }),
+      );
+
+      expect(response.status).toBe(409);
+      expect(state.activeSeries).toEqual(original);
+      expect(storagePutSpy).toHaveBeenCalledOnce();
     });
 
     it("does not let the observer's matches or personal nudges alter the followed series", async () => {

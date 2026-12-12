@@ -2654,10 +2654,10 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     if (!parsed.success) {
       return parsed.response;
     }
-    const { guildId, queueNumber, title, subtitle, guildIconUrl } = parsed.data;
+    const { guildId, queueNumber, title, subtitle, guildIconUrl, trackerStartedAt } = parsed.data;
     const queue = { guildId, queueNumber };
     if (state.activeSeries?.followedSource != null && state.activeSeries.queue != null) {
-      if (isSameQueue(state.activeSeries.queue, queue)) {
+      if (isSameQueue(state.activeSeries.queue, queue) && state.activeSeries.startedAt === trackerStartedAt) {
         return followSeriesContract.toResponse({ success: true });
       }
     }
@@ -2667,6 +2667,9 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
     if (source.guildId !== guildId || source.queueNumber !== queueNumber) {
       throw new Error("Live tracker snapshot does not match the requested queue");
+    }
+    if (source.startedAt !== trackerStartedAt) {
+      return new Response("Live tracker session changed", { status: 409 });
     }
     this.retireActiveSeries(state);
     state.activeSeries = {
