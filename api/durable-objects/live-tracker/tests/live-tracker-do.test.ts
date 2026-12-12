@@ -17,6 +17,7 @@ import {
 import type { LiveTrackerMap } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/maps";
 import { liveTrackerTerminalObserverSnapshotContract } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-snapshot";
 import { LiveTrackerDO } from "../live-tracker-do";
+import { mergeDiscoveredMatches } from "../observer-snapshot-retention";
 import { installFakeServicesWith } from "../../../services/fakes/services";
 import { aFakeEnvWith } from "../../../base/fakes/env.fake";
 import type { Services } from "../../../services/install";
@@ -2292,6 +2293,113 @@ describe("LiveTrackerDO", () => {
     });
 
     describe("observer snapshot", () => {
+      it("retries final discovery with a fixed cutoff and reserves the final minute for followers", async () => {
+        const source = createMockTrackerState();
+        const storage = aPersistentLiveTrackerState(source);
+        const tracker = new LiveTrackerDO(storage.state, env, () => services, fakeWebSocketAdapter);
+        vi.spyOn(services.discordService, "updateDeferredReply").mockResolvedValue(apiMessage);
+        const original = Preconditions.checkExists(getMatchStats("d81554d7-ddfe-44da-a6cb-000000000ctf"));
+        const match = {
+          ...original,
+          Players: original.Players.slice(0, 2).map((player) => ({
+            ...player,
+            ParticipationInfo: { ...player.ParticipationInfo, PresentAtBeginning: true },
+          })),
+        };
+        const search = vi
+          .spyOn(services.haloService, "getSeriesFromDiscordQueue")
+          .mockRejectedValueOnce(new Error("not available"))
+          .mockResolvedValue([match]);
+        vi.spyOn(services.haloService, "withFreshCaches").mockReturnValue(services.haloService);
+        const completedAt = new Date().toISOString();
+        await tracker.fetch(
+          new Request("http://do/complete", {
+            method: "POST",
+            body: JSON.stringify({ startedAt: source.startTime, completedAt, matchIds: [], cancelled: false }),
+          }),
+        );
+        const terminalUrl = `http://do/observer-terminal-snapshot?startedAt=${encodeURIComponent(source.startTime)}`;
+        expect(storage.alarm()).toBe(Date.now() + 60_000);
+        vi.advanceTimersByTime(60_000);
+        await tracker.alarm();
+        expect((await (await tracker.fetch(new Request(terminalUrl))).json<{ matchIds: string[] }>()).matchIds).toEqual(
+          [],
+        );
+        vi.advanceTimersByTime(60_000);
+        await tracker.alarm();
+        expect(search).toHaveBeenLastCalledWith(expect.objectContaining({ endDateTime: new Date(completedAt) }), true, {
+          bypassMatchDetailsCache: true,
+        });
+        expect(await (await tracker.fetch(new Request(terminalUrl))).json()).toMatchObject({
+          matchIds: [match.MatchId],
+          matchDiscoveryPending: true,
+        });
+
+        vi.advanceTimersByTime(7 * 60_000);
+        await tracker.alarm();
+        expect(await (await tracker.fetch(new Request(terminalUrl))).json()).toMatchObject({
+          matchIds: [match.MatchId],
+          matchDiscoveryPending: false,
+        });
+        expect(storage.values.has(`observerCompletion:${source.startTime}`)).toBe(false);
+        expect(storage.alarm()).toBe(Date.now() + 60_000);
+      });
+
+      it("does not publish a discovery that finishes during the reserved follower window", async () => {
+        const source = createMockTrackerState();
+        const storage = aPersistentLiveTrackerState(source);
+        const tracker = new LiveTrackerDO(storage.state, env, () => services, fakeWebSocketAdapter);
+        vi.spyOn(services.discordService, "updateDeferredReply").mockResolvedValue(apiMessage);
+        await tracker.fetch(
+          new Request("http://do/complete", {
+            method: "POST",
+            body: JSON.stringify({
+              startedAt: source.startTime,
+              completedAt: new Date().toISOString(),
+              matchIds: [],
+              cancelled: false,
+            }),
+          }),
+        );
+        vi.advanceTimersByTime(9 * 60_000);
+        await mergeDiscoveredMatches(storage.state.storage, source.startTime, ["too-late"]);
+        const response = await tracker.fetch(
+          new Request(`http://do/observer-terminal-snapshot?startedAt=${encodeURIComponent(source.startTime)}`),
+        );
+        expect(await response.json()).toMatchObject({ matchIds: [] });
+      });
+
+      it("retries a completed session without changing a restarted source", async () => {
+        const source = createMockTrackerState();
+        const storage = aPersistentLiveTrackerState(source);
+        const tracker = new LiveTrackerDO(storage.state, env, () => services, fakeWebSocketAdapter);
+        vi.spyOn(services.discordService, "updateDeferredReply").mockResolvedValue(apiMessage);
+        vi.spyOn(services.haloService, "withFreshCaches").mockReturnValue(services.haloService);
+        const search = vi.spyOn(services.haloService, "getSeriesFromDiscordQueue").mockResolvedValue([]);
+        const completedAt = new Date().toISOString();
+        await tracker.fetch(
+          new Request("http://do/complete", {
+            method: "POST",
+            body: JSON.stringify({ startedAt: source.startTime, completedAt, matchIds: [], cancelled: false }),
+          }),
+        );
+        vi.advanceTimersByTime(1000);
+        expect(
+          (
+            await tracker.fetch(
+              new Request("http://do/start", { method: "POST", body: JSON.stringify(createMockStartData()) }),
+            )
+          ).status,
+        ).toBe(200);
+        const current = structuredClone(storage.values.get("trackerState"));
+        vi.advanceTimersByTime(59_000);
+        await tracker.alarm();
+        expect(search).toHaveBeenCalledWith(expect.objectContaining({ endDateTime: new Date(completedAt) }), true, {
+          bypassMatchDetailsCache: true,
+        });
+        expect(storage.values.get("trackerState")).toEqual(current);
+      });
+
       it.each([
         { cancelled: false, status: "completed", pending: true },
         { cancelled: true, status: "stopped", pending: false },
