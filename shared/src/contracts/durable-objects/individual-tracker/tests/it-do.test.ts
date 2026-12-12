@@ -104,6 +104,7 @@ describe("individualTrackerViewStateContract", () => {
   it("accepts a valid view state", () => {
     const viewState = {
       trackerId: "t1",
+      displayName: "MyTag",
       gamertag: "MyTag",
       status: "active" as const,
       matches: [],
