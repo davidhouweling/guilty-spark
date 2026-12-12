@@ -75,12 +75,12 @@ function findActiveSeriesId(view: TrackerViewState): string | null {
   const activeSubtitle = view.activeSeriesContext.subtitle ?? "";
 
   for (const series of view.series) {
-    if (series.title === activeTitle && series.subtitle === activeSubtitle) {
+    if (series.sourceOutcome == null && series.title === activeTitle && series.subtitle === activeSubtitle) {
       return series.id;
     }
   }
 
-  const titleMatches = view.series.filter((series) => series.title === activeTitle);
+  const titleMatches = view.series.filter((series) => series.sourceOutcome == null && series.title === activeTitle);
   if (titleMatches.length === 1) {
     return titleMatches[0]?.id ?? null;
   }
@@ -278,6 +278,50 @@ function toPendingActiveSeriesTab(view: TrackerViewState, teamColorHexes: readon
   };
 }
 
+function sourceStatusLabel(series: TrackerSeriesGroup): string | undefined {
+  if (series.sourceOutcome == null) {
+    return undefined;
+  }
+  const outcome = series.sourceOutcome === "completed" ? "Completed" : "Stopped";
+  return series.knownResultsIncomplete === true ? `${outcome} (results may be incomplete)` : outcome;
+}
+
+function toEmptyTerminalSeriesTab(
+  series: TrackerSeriesGroup,
+  teamColorHexes: readonly string[],
+  fallbackTime: string,
+): ViewerSeriesTab {
+  const teams = (series.teams ?? []).map(toViewerSeriesTeam);
+  const plannedMatches = toViewerPlannedMatches(series.plannedMaps, []);
+  return {
+    id: series.id,
+    title: series.title,
+    subtitle: series.subtitle,
+    sourceStatusLabel: sourceStatusLabel(series),
+    emptyMessage: "No tracked matches are available for this series.",
+    guildIconUrl: series.guildIconUrl ?? null,
+    isActive: false,
+    teams,
+    seriesOverview: {
+      score: "0:0",
+      matches: toViewerSeriesOverviewMatches([], plannedMatches),
+      teams: toSeriesOverviewTeams(teams, teamColorHexes),
+    },
+    preSeriesTableData: toPreSeriesTableData(teams),
+    matchBackgroundUrls: [],
+    score: "0:0",
+    duration: "-",
+    killsDeathsAssistsKda: PENDING_SERIES_SUMMARY_DISPLAY,
+    damageDealtTakenRatio: PENDING_SERIES_SUMMARY_DISPLAY,
+    startTime: series.sourceStartedAt ?? fallbackTime,
+    endTime: "",
+    matches: [],
+    plannedMatches,
+    iconMatches: [],
+    colorHex: undefined,
+  };
+}
+
 function toIconMatches(
   seriesMatches: readonly ViewerMatchTab[],
   seriesSummaries: readonly TrackerMatchSummary[],
@@ -461,13 +505,7 @@ export function buildViewerRenderModel(options: BuildViewerRenderModelOptions): 
         id: anchoredSeries.id,
         title: anchoredSeries.title,
         subtitle: anchoredSeries.subtitle,
-        ...(anchoredSeries.sourceOutcome != null
-          ? {
-              sourceStatusLabel: `${anchoredSeries.sourceOutcome === "completed" ? "Completed" : "Stopped"}${
-                anchoredSeries.knownResultsIncomplete === true ? " (results may be incomplete)" : ""
-              }`,
-            }
-          : {}),
+        sourceStatusLabel: sourceStatusLabel(anchoredSeries),
         guildIconUrl: anchoredSeries.guildIconUrl ?? null,
         isActive: activeSeriesId != null ? anchoredSeries.id === activeSeriesId : false,
         teams,
@@ -492,7 +530,7 @@ export function buildViewerRenderModel(options: BuildViewerRenderModelOptions): 
       };
       const seriesWithPreSeriesData: ViewerSeriesTab =
         series.teams.length > 0 ? { ...series, preSeriesTableData: toPreSeriesTableData(series.teams) } : series;
-      if (activeSeriesId == null && view.hasActiveSeries) {
+      if (activeSeriesId == null && view.hasActiveSeries && anchoredSeries.sourceOutcome == null) {
         fallbackActiveSeriesId = anchoredSeries.id;
       }
       timeline.push({ type: "series", series: seriesWithPreSeriesData });
@@ -504,6 +542,17 @@ export function buildViewerRenderModel(options: BuildViewerRenderModelOptions): 
     }
 
     timeline.push({ type: "match", match: toMatchTab(match, teamHex, enemyHex) });
+  }
+
+  for (const series of view.series) {
+    if (series.sourceOutcome == null || series.matchIds.length !== 0) {
+      continue;
+    }
+    const empty = toEmptyTerminalSeriesTab(series, teamColorHexes, view.lastUpdateTime);
+    const index = timeline.findIndex(
+      (item) => (item.type === "series" ? item.series.startTime : item.match.startTime) > empty.startTime,
+    );
+    timeline.splice(index === -1 ? timeline.length : index, 0, { type: "series", series: empty });
   }
 
   const timelineWithFallback =

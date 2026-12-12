@@ -70,6 +70,7 @@ interface FakeSeriesOverrides {
   readonly guildIconUrl?: string | null;
   readonly plannedMaps?: TrackerSeriesGroup["plannedMaps"] | undefined;
   readonly sourceOutcome?: TrackerSeriesGroup["sourceOutcome"] | undefined;
+  readonly sourceStartedAt?: string | undefined;
   readonly knownResultsIncomplete?: boolean | undefined;
 }
 
@@ -86,6 +87,7 @@ export function aFakeTrackerSeriesGroupWith(overrides: FakeSeriesOverrides = {})
     guildIconUrl: overrides.guildIconUrl ?? null,
     ...(overrides.plannedMaps !== undefined ? { plannedMaps: overrides.plannedMaps } : {}),
     ...(overrides.sourceOutcome !== undefined ? { sourceOutcome: overrides.sourceOutcome } : {}),
+    ...(overrides.sourceStartedAt !== undefined ? { sourceStartedAt: overrides.sourceStartedAt } : {}),
     ...(overrides.knownResultsIncomplete !== undefined
       ? { knownResultsIncomplete: overrides.knownResultsIncomplete }
       : {}),

@@ -63,6 +63,7 @@ export const trackerSeriesGroupSchema = z.object({
   teams: z.array(trackerSeriesTeamSchema).optional(),
   plannedMaps: z.array(liveTrackerMapSchema).optional(),
   sourceOutcome: z.enum(["completed", "stopped"]).optional(),
+  sourceStartedAt: z.string().optional(),
   knownResultsIncomplete: z.boolean().optional(),
 });
 export type TrackerSeriesGroup = z.infer<typeof trackerSeriesGroupSchema>;
