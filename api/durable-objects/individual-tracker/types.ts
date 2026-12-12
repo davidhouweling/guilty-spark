@@ -99,7 +99,15 @@ export interface SeriesTeam {
 export interface ActiveSeries {
   queue?: SeriesQueueIdentity | undefined;
   followedSource?:
-    { matchIds: string[]; terminalSnapshot?: LiveTrackerTerminalObserverSnapshot | undefined } | undefined;
+    | {
+        matchIds: string[];
+        sourceTitle: string;
+        sourceSubtitle: string | null;
+        sourceTeamNames: { id: number; name: string }[];
+        teamNameOverrides: { id: number; name: string }[];
+        terminalSnapshot?: LiveTrackerTerminalObserverSnapshot | undefined;
+      }
+    | undefined;
   endReason?: "completed" | "stopped" | undefined;
   title: string;
   subtitle: string | null;

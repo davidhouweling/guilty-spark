@@ -1158,6 +1158,35 @@ describe("/api/individual-tracker manage routes", () => {
     expect(res.status).toBe(409);
   });
 
+  it("forwards followed team names and returns a rejected edit as a client error", async () => {
+    const doStub = aFakeIndividualTrackerDOWith();
+    const fetchSpy = vi.spyOn(doStub, "fetch").mockResolvedValue(new Response("Unknown source team", { status: 400 }));
+    const localEnv = aFakeEnvWith({ INDIVIDUAL_TRACKER_DO: aFakeDurableObjectNamespaceWith(doStub) });
+    const localInstallServices = vi.fn<typeof installFakeServicesWith>(() => {
+      const services = installFakeServicesWith({ env: localEnv });
+      vi.spyOn(services.authService, "validateSession").mockResolvedValue(aFakeAuthSessionWith({ userId: "user-123" }));
+      vi.spyOn(services.individualTrackerService, "getOwnedTracker").mockResolvedValue(
+        aFakeIndividualTrackersRow({ TrackerId: "t1", UserId: "user-123" }),
+      );
+      return services;
+    });
+    individualTrackerRoutesRegisterHandler(router, localInstallServices);
+    const req = new Request("http://localhost/api/individual-tracker/manage/t1/series", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ teamNames: [{ id: 1, name: null }] }),
+    });
+
+    const res = (await router.fetch(req, localEnv)) as Response;
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "Unknown source team" });
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "http://do/edit-series",
+      expect.objectContaining({ body: JSON.stringify({ teamNames: [{ id: 1, name: null }] }) }),
+    );
+  });
+
   it("returns 401 on resume-series when not authenticated", async () => {
     const localInstallServices = vi.fn<typeof installFakeServicesWith>(() => {
       const services = installFakeServicesWith({ env });

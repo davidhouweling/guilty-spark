@@ -53,6 +53,7 @@ import type {
 import {
   aFakeIndividualTrackerInternalStateWith,
   aFakeIndividualTrackerMatchSummaryWith,
+  aFakeFollowedSourceWith,
 } from "../fakes/individual-tracker-do.fake";
 import { aFakeIndividualTrackersRow } from "../../../services/database/fakes/database.fake";
 
@@ -1056,7 +1057,7 @@ describe("IndividualTrackerDO", () => {
         guildIconUrl: null,
         teams: [],
         matchIds: [],
-        followedSource: { matchIds: [] },
+        followedSource: aFakeFollowedSourceWith(),
         endReason: "stopped",
         startedAt: "2024-11-26T11:00:00.000Z",
         isActive: false,
@@ -1091,7 +1092,7 @@ describe("IndividualTrackerDO", () => {
               guildIconUrl: null,
               teams: [],
               matchIds: ["m1"],
-              followedSource: { matchIds: ["m1", "missing"] },
+              followedSource: aFakeFollowedSourceWith({ matchIds: ["m1", "missing"] }),
               endReason: "completed",
               startedAt: "2024-11-26T11:00:00.000Z",
               isActive: false,
@@ -4533,7 +4534,13 @@ describe("IndividualTrackerDO", () => {
         gamertag: "Observer",
         activeSeries: {
           queue,
-          followedSource: { matchIds: ["source-match"] },
+          followedSource: {
+            matchIds: ["source-match"],
+            sourceTitle: "Series",
+            sourceSubtitle: "Guild",
+            sourceTeamNames: [{ id: 0, name: "Eagle" }],
+            teamNameOverrides: [],
+          },
           title: "Series",
           startedAt: source.startedAt,
           matchIds: [],
@@ -4625,7 +4632,7 @@ describe("IndividualTrackerDO", () => {
       expect(getClientForUser).not.toHaveBeenCalled();
       expect(state.activeSeries).toMatchObject({
         matchIds: ["source-match"],
-        teams: [{ id: 0, name: "Eagle", players: [{ xboxId: "456", discordId: null, discordName: null }] }],
+        teams: [{ id: 0, name: "Source name", players: [{ xboxId: "456", discordId: null, discordName: null }] }],
         plannedMaps: [{ mode: "Oddball", map: "Streets" }],
       });
       expect(state.selectedMatchIds).toContain("source-match");
@@ -4644,6 +4651,80 @@ describe("IndividualTrackerDO", () => {
       await individualTrackerDO.alarm();
       expect(state.selectedMatchIds).toEqual([]);
       expect(storageSetAlarmSpy).toHaveBeenCalledTimes(4);
+    });
+
+    it("keeps local names across substitutions and resets them to the latest source values", async () => {
+      const state = aFakeIndividualTrackerInternalStateWith({ isPaused: true, status: "paused" });
+      storageGetSpy.mockResolvedValue(state);
+      const snapshot = vi
+        .spyOn(services.liveTrackerService, "getObserverSnapshot")
+        .mockResolvedValue({ ...source, matchIds: [] });
+      const edit = (body: object): Request =>
+        new Request("http://do/edit-series", { method: "PATCH", body: JSON.stringify(body) });
+      expect((await individualTrackerDO.fetch(followRequest())).status).toBe(200);
+      expect(
+        (
+          await individualTrackerDO.fetch(
+            edit({
+              titleOverride: "Caster title",
+              subtitleOverride: "Caster subtitle",
+              teamNames: [{ id: 0, name: "Custom" }],
+            }),
+          )
+        ).status,
+      ).toBe(200);
+      snapshot.mockResolvedValue({
+        ...source,
+        matchIds: [],
+        teams: [{ id: 0, name: "Updated source", players: [{ xboxId: "456", gamertag: "Substitute" }] }],
+      });
+
+      await individualTrackerDO.alarm();
+      expect(state.activeSeries).toMatchObject({
+        title: "Caster title",
+        subtitle: "Caster subtitle",
+        teams: [{ id: 0, name: "Custom", players: [{ xboxId: "456", gamertag: "Substitute" }] }],
+      });
+      expect(
+        (
+          await individualTrackerDO.fetch(
+            edit({ titleOverride: null, subtitleOverride: null, teamNames: [{ id: 0, name: null }] }),
+          )
+        ).status,
+      ).toBe(200);
+      expect(state.activeSeries).toMatchObject({
+        title: "Series",
+        subtitle: "Guild",
+        teams: [{ id: 0, name: "Updated source", players: [{ xboxId: "456", gamertag: "Substitute" }] }],
+      });
+      snapshot.mockResolvedValue({ ...source, matchIds: [], teams: [{ id: 0, name: "New name", players: [] }] });
+      await individualTrackerDO.alarm();
+      expect(state.activeSeries?.teams).toEqual([{ id: 0, name: "New name", players: [] }]);
+    });
+
+    it("rejects roster edits and unknown or duplicate source team IDs without changing the followed series", async () => {
+      expect.assertions(7);
+      const state = aFakeIndividualTrackerInternalStateWith();
+      storageGetSpy.mockResolvedValue(state);
+      vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+      expect((await individualTrackerDO.fetch(followRequest())).status).toBe(200);
+      const original = structuredClone(state.activeSeries);
+      for (const body of [
+        { titleOverride: "Changed", teams: [{ name: "A", members: [] }] },
+        { titleOverride: "Changed", teamNames: [{ id: 99, name: "A" }] },
+        {
+          teamNames: [
+            { id: 0, name: "A" },
+            { id: 0, name: null },
+          ],
+        },
+      ]) {
+        const response = await individualTrackerDO.fetch(
+          new Request("http://do/edit-series", { method: "PATCH", body: JSON.stringify(body) }),
+        );
+        expect(response.status).toBe(400);
+        expect(state.activeSeries).toEqual(original);
+      }
     });
 
     it("retries missing source matches and does not treat an unavailable source as completion", async () => {
@@ -5429,7 +5510,7 @@ describe("IndividualTrackerDO", () => {
       const followedQueue = { guildId: "guild-1", queueNumber: 2 };
       const followedSeries = anActiveSeries({
         queue: followedQueue,
-        followedSource: { matchIds: ["source-match"] },
+        followedSource: aFakeFollowedSourceWith({ matchIds: ["source-match"] }),
         matchIds: [],
       });
       storageGetSpy.mockResolvedValue(
@@ -5460,12 +5541,12 @@ describe("IndividualTrackerDO", () => {
           completedSeries: [
             anActiveSeries({
               queue: previousQueue,
-              followedSource: { matchIds: ["old-source-match"] },
+              followedSource: aFakeFollowedSourceWith({ matchIds: ["old-source-match"] }),
               matchIds: ["old-source-match"],
               isActive: false,
             }),
           ],
-          activeSeries: anActiveSeries({ queue: followedQueue, followedSource: { matchIds: [] } }),
+          activeSeries: anActiveSeries({ queue: followedQueue, followedSource: aFakeFollowedSourceWith() }),
         }),
       );
 
@@ -5485,7 +5566,7 @@ describe("IndividualTrackerDO", () => {
         aFakeIndividualTrackerInternalStateWith({
           activeSeries: anActiveSeries({
             queue: { guildId: "guild-1", queueNumber: 2 },
-            followedSource: { matchIds: [] },
+            followedSource: aFakeFollowedSourceWith(),
           }),
         }),
       );
@@ -6386,6 +6467,15 @@ describe("IndividualTrackerDO", () => {
       );
 
       expect(response.status).toBe(400);
+    });
+
+    it("rejects followed team name overrides for a manual series", async () => {
+      storageGetSpy.mockResolvedValue(aFakeIndividualTrackerInternalStateWith({ activeSeries: anActiveSeries() }));
+
+      const response = await individualTrackerDO.fetch(editSeriesRequest({ teamNames: [{ id: 0, name: "Custom" }] }));
+
+      expect(response.status).toBe(400);
+      expect(storagePutSpy).not.toHaveBeenCalled();
     });
 
     it("remaps teams in-place with null discord fields", async () => {

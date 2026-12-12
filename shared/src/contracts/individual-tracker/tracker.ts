@@ -124,6 +124,8 @@ export type StartSeriesResponse = z.infer<typeof startSeriesContract.schema>;
 export const endSeriesContract = defineContract(z.object({ success: z.literal(true) }));
 export type EndSeriesResponse = z.infer<typeof endSeriesContract.schema>;
 
+// For followed series, null title/subtitle and team names reset to source values.
+// The source owns its roster; `teams` is only valid for manual series.
 export const editSeriesRequestSchema = z
   .object({
     titleOverride: z.string().nullable().optional(),
@@ -137,9 +139,20 @@ export const editSeriesRequestSchema = z
       )
       .nonempty()
       .optional(),
+    teamNames: z
+      .array(z.object({ id: z.number().int().min(0), name: z.string().nullable() }))
+      .nonempty()
+      .refine((teams) => new Set(teams.map((team) => team.id)).size === teams.length, {
+        error: "Team IDs must be unique",
+      })
+      .optional(),
   })
   .refine(
-    (data) => data.titleOverride !== undefined || data.subtitleOverride !== undefined || data.teams !== undefined,
+    (data) =>
+      data.titleOverride !== undefined ||
+      data.subtitleOverride !== undefined ||
+      data.teams !== undefined ||
+      data.teamNames !== undefined,
     { error: "At least one field must be provided" },
   );
 export type EditSeriesRequest = z.infer<typeof editSeriesRequestSchema>;

@@ -15,6 +15,7 @@ import type {
   IndividualTrackerNudgeResponse,
   IndividualTrackerEditSeriesResponse,
   IndividualTrackerResumeSeriesResponse,
+  ActiveSeries,
 } from "../types";
 import type { IndividualTrackerDO } from "../individual-tracker-do";
 import { aFakeDurableObjectId } from "../../../base/fakes/do.fake";
@@ -38,6 +39,19 @@ export interface FakeIndividualTrackerDOOpts {
 }
 
 export type FakeIndividualTrackerDO = DurableObjectStub<IndividualTrackerDO> & Rpc.DurableObjectBranded;
+
+export function aFakeFollowedSourceWith(
+  opts: Partial<NonNullable<ActiveSeries["followedSource"]>> = {},
+): NonNullable<ActiveSeries["followedSource"]> {
+  return {
+    matchIds: [],
+    sourceTitle: "Source series",
+    sourceSubtitle: null,
+    sourceTeamNames: [],
+    teamNameOverrides: [],
+    ...opts,
+  };
+}
 
 export function aFakeIndividualTrackerMatchSummaryWith(
   opts: Partial<IndividualTrackerMatchSummary> = {},
