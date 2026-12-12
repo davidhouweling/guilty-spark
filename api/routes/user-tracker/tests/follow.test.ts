@@ -82,6 +82,7 @@ describe("/u/:gamertag follow routes", () => {
             directory: {
               trackers: [
                 {
+                  type: "user",
                   trackerId: "t1",
                   gamertag: "KnownTag",
                   status: "active",
@@ -116,6 +117,7 @@ describe("/u/:gamertag follow routes", () => {
       await expect(res.json<TrackerDirectoryResponse>()).resolves.toEqual({
         trackers: [
           {
+            type: "user",
             trackerId: "t1",
             gamertag: "KnownTag",
             status: "active",

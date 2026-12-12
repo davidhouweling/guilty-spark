@@ -64,6 +64,7 @@ export function aFakeTrackerWith(overrides: FakeTrackerOverrides = {}): Tracker 
   const xuid = overrides.xuid ?? "2533274800000001";
   const status = overrides.status ?? "active";
   return {
+    type: "user",
     trackerId,
     gamertag,
     xuid,
@@ -357,7 +358,7 @@ export class FakeIndividualTrackerService implements IndividualTrackerService {
   public async getTrackers(): Promise<TrackerListResponse> {
     const { trackers } = await this.listTrackers();
     return {
-      trackers: trackers.map((t) => ({ trackerId: t.trackerId, gamertag: t.gamertag, xuid: t.xuid })),
+      trackers: trackers.map((t) => ({ type: t.type, trackerId: t.trackerId, gamertag: t.gamertag, xuid: t.xuid })),
       statuses: Object.fromEntries(trackers.map((t) => [t.trackerId, t.state ?? null])),
     };
   }

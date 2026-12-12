@@ -135,6 +135,7 @@ function toTrackerActiveSeriesContext(context: TrackerActiveSeriesContext): Trac
 export function toTracker(row: IndividualTrackersRow, state: IndividualTrackerDoState | null): Tracker {
   const status = state?.status ?? row.Status;
   return {
+    type: "user",
     trackerId: row.TrackerId,
     gamertag: row.Gamertag,
     xuid: row.Xuid,
