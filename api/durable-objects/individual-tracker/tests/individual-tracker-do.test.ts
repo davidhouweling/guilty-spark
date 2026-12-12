@@ -1049,6 +1049,33 @@ describe("IndividualTrackerDO", () => {
       });
     });
 
+    it("exposes a followed series outcome and known missing results", async () => {
+      storageGetSpy.mockResolvedValue(
+        aFakeIndividualTrackerInternalStateWith({
+          matchIds: ["m1"],
+          selectedMatchIds: ["m1"],
+          discoveredMatches: { m1: aFakeIndividualTrackerMatchSummaryWith({ matchId: "m1" }) },
+          completedSeries: [
+            {
+              title: "Series",
+              subtitle: null,
+              guildIconUrl: null,
+              teams: [],
+              matchIds: ["m1"],
+              followedSource: { matchIds: ["m1", "missing"] },
+              endReason: "completed",
+              startedAt: "2024-11-26T11:00:00.000Z",
+              isActive: false,
+            },
+          ],
+        }),
+      );
+
+      const response = await individualTrackerDO.fetch(new Request("http://do/view-state", { method: "GET" }));
+      const body: IndividualTrackerViewStateResponse = await response.json();
+      expect(body.state?.series[0]).toMatchObject({ sourceOutcome: "completed", knownResultsIncomplete: true });
+    });
+
     it("orders matches chronologically and groups time-adjacent matches regardless of discovery order", async () => {
       storageGetSpy.mockResolvedValue(
         aFakeIndividualTrackerInternalStateWith({

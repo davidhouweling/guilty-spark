@@ -62,6 +62,8 @@ export const trackerSeriesGroupSchema = z.object({
   guildIconUrl: z.string().nullable().optional(),
   teams: z.array(trackerSeriesTeamSchema).optional(),
   plannedMaps: z.array(liveTrackerMapSchema).optional(),
+  sourceOutcome: z.enum(["completed", "stopped"]).optional(),
+  knownResultsIncomplete: z.boolean().optional(),
 });
 export type TrackerSeriesGroup = z.infer<typeof trackerSeriesGroupSchema>;
 

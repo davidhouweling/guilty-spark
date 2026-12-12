@@ -30,6 +30,7 @@ export function buildMatchHeaderMetadata(match: ViewerMatchTab): StatsHeaderItem
 export function buildSeriesHeaderMetadata(series: ViewerSeriesTab): StatsHeaderItem[] {
   return [
     { label: "Score", value: series.score },
+    ...(series.sourceStatusLabel != null ? [{ label: "Series status", value: series.sourceStatusLabel }] : []),
     { label: "Duration", value: series.duration },
     series.isActive
       ? { label: "Start time", value: formatDate(series.startTime) }

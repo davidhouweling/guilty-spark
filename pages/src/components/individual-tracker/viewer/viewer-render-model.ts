@@ -387,7 +387,8 @@ export function buildViewerRenderModel(options: BuildViewerRenderModelOptions): 
     const knownIds = series.matchIds.filter((id) => matchesById.has(id));
     const isCurrentActiveSeries = activeSeriesId != null && series.id === activeSeriesId;
     const hasPlannedMaps = (series.plannedMaps?.length ?? 0) > 0;
-    const canRenderSingleMatchSeries = knownIds.length === 1 && (isCurrentActiveSeries || hasPlannedMaps);
+    const canRenderSingleMatchSeries =
+      knownIds.length === 1 && (isCurrentActiveSeries || hasPlannedMaps || series.sourceOutcome != null);
     if (knownIds.length < 2 && !canRenderSingleMatchSeries) {
       continue;
     }
@@ -460,6 +461,13 @@ export function buildViewerRenderModel(options: BuildViewerRenderModelOptions): 
         id: anchoredSeries.id,
         title: anchoredSeries.title,
         subtitle: anchoredSeries.subtitle,
+        ...(anchoredSeries.sourceOutcome != null
+          ? {
+              sourceStatusLabel: `${anchoredSeries.sourceOutcome === "completed" ? "Completed" : "Stopped"}${
+                anchoredSeries.knownResultsIncomplete === true ? " (results may be incomplete)" : ""
+              }`,
+            }
+          : {}),
         guildIconUrl: anchoredSeries.guildIconUrl ?? null,
         isActive: activeSeriesId != null ? anchoredSeries.id === activeSeriesId : false,
         teams,
