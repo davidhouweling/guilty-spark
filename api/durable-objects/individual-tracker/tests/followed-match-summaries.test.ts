@@ -51,6 +51,18 @@ describe("hydrateFollowedMatchSummaries", () => {
     expect(typeof summaries.get("match-1")?.kills).toBe("number");
   });
 
+  it("hydrates a source match without choosing a player when no tracker XUID exists", async () => {
+    const match = aFakeMatchStatsWith({ MatchId: "match-1" });
+    vi.spyOn(halo, "getMatchDetails").mockResolvedValue([match]);
+
+    const summaries = await hydrateFollowedMatchSummaries(["match-1"], null, env, halo, log);
+    const summary = summaries.get("match-1");
+
+    expect(summary).toMatchObject({ matchId: "match-1", outcome: "Unknown", mapName: "Recharge" });
+    expect(summary?.kills).toBeUndefined();
+    expect(summary?.teamCount).toBe(match.Teams.length);
+  });
+
   it("propagates upstream errors other than a missing match", async () => {
     vi.spyOn(halo, "getMatchDetails").mockRejectedValue(
       new RequestError(new URL("https://example.com"), new Response("", { status: 500 })),
