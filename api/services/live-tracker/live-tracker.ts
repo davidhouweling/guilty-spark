@@ -7,6 +7,7 @@ import type {
   LiveTrackerResumeResponse,
   LiveTrackerStopResponse,
   LiveTrackerEmbedData,
+  LiveTrackerCompleteRequest,
 } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/lifecycle";
 import {
   liveTrackerStartContract,
@@ -249,6 +250,21 @@ export class LiveTrackerService {
     const result = await liveTrackerStopContract.fromResponse(response);
     this.logService.info("LiveTrackerService: Live tracker stopped successfully", this.createLogParams(context));
     return result;
+  }
+
+  async completeTracker(
+    context: LiveTrackerContext,
+    completion: LiveTrackerCompleteRequest,
+  ): Promise<LiveTrackerStopResponse> {
+    const response = await this.getDurableObjectStub(context).fetch("http://do/complete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(completion),
+    });
+    if (!response.ok) {
+      throw new Error(`Failed to complete live tracker: ${response.status.toString()}`);
+    }
+    return await liveTrackerStopContract.fromResponse(response);
   }
 
   /**

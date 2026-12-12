@@ -55,7 +55,7 @@ describe("NeatQueueService Live Tracker Integration", () => {
   let startTrackerSpy: MockInstance<LiveTrackerService["startTracker"]>;
   let getTrackerStatusSpy: MockInstance<LiveTrackerService["getTrackerStatus"]>;
   let recordSubstitutionSpy: MockInstance<LiveTrackerService["recordSubstitution"]>;
-  let stopTrackerSpy: MockInstance<LiveTrackerService["stopTracker"]>;
+  let completeTrackerSpy: MockInstance<LiveTrackerService["completeTracker"]>;
   let getGuildConfigSpy: MockInstance<DatabaseService["getGuildConfig"]>;
 
   beforeEach(() => {
@@ -85,7 +85,7 @@ describe("NeatQueueService Live Tracker Integration", () => {
     startTrackerSpy = vi.spyOn(liveTrackerService, "startTracker");
     getTrackerStatusSpy = vi.spyOn(liveTrackerService, "getTrackerStatus");
     recordSubstitutionSpy = vi.spyOn(liveTrackerService, "recordSubstitution");
-    stopTrackerSpy = vi.spyOn(liveTrackerService, "stopTracker");
+    completeTrackerSpy = vi.spyOn(liveTrackerService, "completeTracker");
 
     getGuildConfigSpy = vi.spyOn(databaseService, "getGuildConfig").mockResolvedValue(
       aFakeGuildConfigRow({
@@ -724,7 +724,7 @@ describe("NeatQueueService Live Tracker Integration", () => {
       };
 
       getTrackerStatusSpy.mockResolvedValue(mockStatusResponse);
-      stopTrackerSpy.mockResolvedValue(mockStopResponse);
+      completeTrackerSpy.mockResolvedValue(mockStopResponse);
 
       // Simulate match completion event processing
       await callMatchCompletedJob(mockMatchCompletedRequest);
@@ -735,12 +735,50 @@ describe("NeatQueueService Live Tracker Integration", () => {
         channelId: mockMatchCompletedRequest.channel,
         queueNumber: mockMatchCompletedRequest.match_number,
       });
-      expect(stopTrackerSpy).toHaveBeenCalledWith({
-        userId: "",
-        guildId: mockMatchCompletedRequest.guild,
-        channelId: mockMatchCompletedRequest.channel,
-        queueNumber: mockMatchCompletedRequest.match_number,
+      expect(completeTrackerSpy).toHaveBeenCalledWith(
+        {
+          userId: "",
+          guildId: mockMatchCompletedRequest.guild,
+          channelId: mockMatchCompletedRequest.channel,
+          queueNumber: mockMatchCompletedRequest.match_number,
+        },
+        {
+          startedAt: mockStatusResponse.state.startTime,
+          completedAt: new Date(now).toISOString(),
+          matchIds: expect.any(Array) as string[],
+          cancelled: false,
+        },
+      );
+    });
+
+    it("signals cancellation as stopped rather than completed", async () => {
+      const state = aFakeLiveTrackerStateWith({ status: "paused", startTime: new Date(now - 1000).toISOString() });
+      getTrackerStatusSpy.mockResolvedValue({ state });
+      completeTrackerSpy.mockResolvedValue({ success: true, state });
+
+      await callMatchCompletedJob({ ...mockMatchCompletedRequest, winning_team_index: -1 });
+
+      expect(completeTrackerSpy).toHaveBeenCalledWith(
+        expect.any(Object),
+        expect.objectContaining({ startedAt: state.startTime, cancelled: true }),
+      );
+    });
+
+    it("binds completion to the session observed before series resolution", async () => {
+      const first = aFakeLiveTrackerStateWith({ status: "active", startTime: new Date(now - 1000).toISOString() });
+      const replacement = aFakeLiveTrackerStateWith({
+        status: "active",
+        startTime: new Date(now + 1000).toISOString(),
       });
+      getTrackerStatusSpy.mockResolvedValueOnce({ state: first }).mockResolvedValue({ state: replacement });
+      completeTrackerSpy.mockRejectedValue(new Error("Tracker session changed"));
+
+      await callMatchCompletedJob(mockMatchCompletedRequest);
+
+      expect(completeTrackerSpy).toHaveBeenCalledWith(
+        expect.any(Object),
+        expect.objectContaining({ startedAt: first.startTime, completedAt: new Date(now).toISOString() }),
+      );
     });
 
     it("refreshes live tracker with matchCompleted flag when active", async () => {
@@ -766,7 +804,7 @@ describe("NeatQueueService Live Tracker Integration", () => {
 
       getTrackerStatusSpy.mockResolvedValue(mockStatusResponse);
       refreshTrackerSpy.mockResolvedValue(mockRefreshResponse);
-      stopTrackerSpy.mockResolvedValue({ success: true, state: mockStatusResponse.state });
+      completeTrackerSpy.mockResolvedValue({ success: true, state: mockStatusResponse.state });
 
       vi.spyOn(liveTrackerService, "getSeriesData").mockResolvedValue({
         seriesId: { guildId: mockMatchCompletedRequest.guild, queueNumber: mockMatchCompletedRequest.match_number },
@@ -790,6 +828,10 @@ describe("NeatQueueService Live Tracker Integration", () => {
           queueNumber: mockMatchCompletedRequest.match_number,
         },
         true,
+      );
+      expect(completeTrackerSpy).toHaveBeenCalledWith(
+        expect.any(Object),
+        expect.objectContaining({ matchIds: mockMatchIds, cancelled: false }),
       );
     });
 
@@ -821,7 +863,7 @@ describe("NeatQueueService Live Tracker Integration", () => {
 
       getTrackerStatusSpy.mockResolvedValue(mockStatusResponse);
       refreshTrackerSpy.mockResolvedValue(mockRefreshResponse);
-      stopTrackerSpy.mockResolvedValue({ success: true, state: mockStatusResponse.state });
+      completeTrackerSpy.mockResolvedValue({ success: true, state: mockStatusResponse.state });
 
       vi.spyOn(liveTrackerService, "getSeriesData").mockResolvedValue({
         seriesId: { guildId: mockMatchCompletedRequest.guild, queueNumber: mockMatchCompletedRequest.match_number },
