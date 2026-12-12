@@ -15,7 +15,7 @@ import {
   liveTrackerMapsUpdateContract,
 } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/management";
 import type { LiveTrackerMap } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/maps";
-import { liveTrackerStoppedObserverSnapshotContract } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-snapshot";
+import { liveTrackerTerminalObserverSnapshotContract } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-snapshot";
 import { LiveTrackerDO } from "../live-tracker-do";
 import { installFakeServicesWith } from "../../../services/fakes/services";
 import { aFakeEnvWith } from "../../../base/fakes/env.fake";
@@ -2292,6 +2292,67 @@ describe("LiveTrackerDO", () => {
     });
 
     describe("observer snapshot", () => {
+      it.each([
+        { cancelled: false, status: "completed", pending: true },
+        { cancelled: true, status: "stopped", pending: false },
+      ])("retains a $status snapshot for the NeatQueue outcome", async ({ cancelled, status, pending }) => {
+        const source = createMockTrackerState();
+        source.matchIds = ["already-known"];
+        const storage = aPersistentLiveTrackerState(source);
+        const tracker = new LiveTrackerDO(storage.state, env, () => services, fakeWebSocketAdapter);
+        vi.spyOn(services.discordService, "updateDeferredReply").mockResolvedValue(apiMessage);
+        const completedAt = new Date().toISOString();
+        const response = await tracker.fetch(
+          new Request("http://do/complete", {
+            method: "POST",
+            body: JSON.stringify({
+              startedAt: source.startTime,
+              completedAt,
+              matchIds: ["already-known", "final-match"],
+              cancelled,
+            }),
+          }),
+        );
+        expect(response.status).toBe(200);
+        const terminal = await tracker.fetch(
+          new Request(`http://do/observer-terminal-snapshot?startedAt=${encodeURIComponent(source.startTime)}`),
+        );
+        expect(await liveTrackerTerminalObserverSnapshotContract.fromResponse(terminal)).toMatchObject({
+          status,
+          matchDiscoveryPending: pending,
+          matchIds: ["already-known", "final-match"],
+        });
+        const workKey = `observerCompletion:${source.startTime}`;
+        if (cancelled) {
+          expect(storage.values.has(workKey)).toBe(false);
+        } else {
+          expect(storage.values.get(workKey)).toMatchObject({ state: { startTime: source.startTime }, completedAt });
+        }
+        vi.advanceTimersByTime(10 * 60 * 1000);
+        await tracker.alarm();
+        expect(storage.values.has(workKey)).toBe(false);
+      });
+
+      it("rejects completion for a replaced source session", async () => {
+        const source = createMockTrackerState();
+        const storage = aPersistentLiveTrackerState(source);
+        const tracker = new LiveTrackerDO(storage.state, env, () => services, fakeWebSocketAdapter);
+        const response = await tracker.fetch(
+          new Request("http://do/complete", {
+            method: "POST",
+            body: JSON.stringify({
+              startedAt: "an-older-session",
+              completedAt: new Date().toISOString(),
+              matchIds: [],
+              cancelled: false,
+            }),
+          }),
+        );
+        expect(response.status).toBe(409);
+        expect(storage.values.get("trackerState")).toEqual(source);
+        expect([...storage.values.keys()].some((key) => key.startsWith("observerTerminal:"))).toBe(false);
+      });
+
       it("retains a redacted stopped snapshot by session through a restart, until expiry", async () => {
         const source = createMockTrackerState();
         source.matchIds = ["first-match"];
@@ -2311,10 +2372,11 @@ describe("LiveTrackerDO", () => {
         expect(storage.alarm()).toBe(Date.now() + 10 * 60 * 1000);
         const terminal = await tracker.fetch(new Request(terminalUrl));
         expect(terminal.headers.get("Cache-Control")).toBe("no-store");
-        const snapshot = await liveTrackerStoppedObserverSnapshotContract.fromResponse(terminal);
+        const snapshot = await liveTrackerTerminalObserverSnapshotContract.fromResponse(terminal);
         expect(snapshot).toMatchObject({
           startedAt: source.startTime,
           status: "stopped",
+          matchDiscoveryPending: false,
           matchIds: ["first-match"],
           plannedMaps: [{ mode: "Slayer", map: "Recharge" }],
         });

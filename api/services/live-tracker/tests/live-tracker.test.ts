@@ -349,6 +349,27 @@ describe("LiveTrackerService", () => {
     });
   });
 
+  describe("completeTracker", () => {
+    it("forwards the session-bound completion and surfaces a conflict", async () => {
+      const completion = {
+        startedAt: "2024-11-26T10:48:00.000Z",
+        completedAt: "2024-11-26T11:48:00.000Z",
+        matchIds: ["match-1"],
+        cancelled: false,
+      };
+      fetch.mockResolvedValue(aFakeResponseWith({ ok: false, status: 409 }));
+
+      await expect(service.completeTracker(liveTrackerContext, completion)).rejects.toThrow(
+        "Failed to complete live tracker: 409",
+      );
+      expect(fetch).toHaveBeenCalledWith("http://do/complete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(completion),
+      });
+    });
+  });
+
   describe("refreshTracker", () => {
     it("refreshes a live tracker successfully", async () => {
       const mockResponse: LiveTrackerRefreshResponse = {
