@@ -4342,6 +4342,132 @@ describe("IndividualTrackerDO", () => {
         body: JSON.stringify({ ...queue, title: "Series", subtitle: "Guild", guildIconUrl: null }),
       });
 
+    it("reconciles a paused follower until completion discovery settles", async () => {
+      const state = aFakeIndividualTrackerInternalStateWith({ isPaused: true, status: "paused" });
+      storageGetSpy.mockResolvedValue(state);
+      const active = vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+      const terminal = vi.spyOn(services.liveTrackerService, "getTerminalObserverSnapshot");
+      vi.spyOn(services.haloService, "getMatchDetails").mockResolvedValue([
+        { ...aFakeWinMatchStats(), MatchId: "source-match" },
+      ]);
+      vi.spyOn(services.haloService, "getMapName").mockResolvedValue("Recharge");
+      vi.spyOn(services.haloService, "getMapThumbnailUrlStrict").mockResolvedValue(null);
+      expect((await individualTrackerDO.fetch(followRequest())).status).toBe(200);
+      getClientForUser.mockClear();
+      active.mockResolvedValue({ ...source, startedAt: "new-session", matchIds: ["unrelated"] });
+      const snapshot = {
+        ...source,
+        status: "completed" as const,
+        matchDiscoveryPending: true,
+        expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+      };
+      terminal.mockResolvedValue(snapshot);
+
+      await individualTrackerDO.alarm();
+      expect(terminal).toHaveBeenCalledWith(queue.guildId, queue.queueNumber, source.startedAt);
+      expect(state.activeSeries).toMatchObject({
+        matchIds: ["source-match"],
+        followedSource: { terminalSnapshot: snapshot },
+      });
+      expect(state.matchIds).not.toContain("unrelated");
+      expect(getClientForUser).not.toHaveBeenCalled();
+
+      terminal.mockResolvedValue({ ...snapshot, matchDiscoveryPending: false });
+      await individualTrackerDO.alarm();
+      expect(state.activeSeries).toBeUndefined();
+      expect(state.completedSeries).toEqual([
+        expect.objectContaining({ endReason: "completed", isActive: false, matchIds: ["source-match"] }),
+      ]);
+    });
+
+    it("retains a stopped source even when it contains no matches", async () => {
+      const state = aFakeIndividualTrackerInternalStateWith({ isPaused: true, status: "paused" });
+      storageGetSpy.mockResolvedValue(state);
+      const active = vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+      vi.spyOn(services.liveTrackerService, "getTerminalObserverSnapshot").mockResolvedValue({
+        ...source,
+        status: "stopped",
+        matchIds: [],
+        matchDiscoveryPending: false,
+        expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+      });
+      await individualTrackerDO.fetch(followRequest());
+      active.mockResolvedValue(null);
+
+      await individualTrackerDO.alarm();
+
+      expect(state.activeSeries).toBeUndefined();
+      expect(state.completedSeries).toEqual([
+        expect.objectContaining({ endReason: "stopped", matchIds: [], isActive: false }),
+      ]);
+    });
+
+    it("settles on available results at expiry after retrying unavailable final details", async () => {
+      const state = aFakeIndividualTrackerInternalStateWith({ isPaused: true, status: "paused" });
+      storageGetSpy.mockResolvedValue(state);
+      const active = vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+      vi.spyOn(services.liveTrackerService, "getTerminalObserverSnapshot").mockResolvedValue({
+        ...source,
+        status: "completed",
+        matchDiscoveryPending: false,
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      });
+      const details = vi
+        .spyOn(services.haloService, "getMatchDetails")
+        .mockRejectedValue(new RequestError(new URL("https://example.com"), new Response("", { status: 404 })));
+      await individualTrackerDO.fetch(followRequest());
+      active.mockResolvedValue(null);
+
+      await individualTrackerDO.alarm();
+      expect(state.activeSeries).toBeDefined();
+      vi.advanceTimersByTime(60_000);
+      await individualTrackerDO.alarm();
+      expect(details).toHaveBeenCalledOnce();
+      expect(state.activeSeries).toBeUndefined();
+      expect(state.completedSeries).toEqual([expect.objectContaining({ endReason: "completed", matchIds: [] })]);
+    });
+
+    it("stops following when stopped-source hydration fails", async () => {
+      const state = aFakeIndividualTrackerInternalStateWith({ isPaused: true, status: "paused" });
+      storageGetSpy.mockResolvedValue(state);
+      const active = vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+      vi.spyOn(services.liveTrackerService, "getTerminalObserverSnapshot").mockResolvedValue({
+        ...source,
+        status: "stopped",
+        matchDiscoveryPending: false,
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      });
+      vi.spyOn(services.haloService, "getMatchDetails").mockRejectedValue(new Error("Halo unavailable"));
+      const warn = vi.spyOn(services.logService, "warn");
+      await individualTrackerDO.fetch(followRequest());
+      active.mockResolvedValue(null);
+
+      await individualTrackerDO.alarm();
+
+      expect(state.activeSeries).toBeUndefined();
+      expect(state.completedSeries).toEqual([expect.objectContaining({ endReason: "stopped" })]);
+      expect(warn).toHaveBeenCalledWith(
+        "Failed to hydrate stopped source matches; retaining available results",
+        expect.any(Map),
+      );
+    });
+
+    it("keeps polling a temporarily unavailable source within the follower window", async () => {
+      const state = aFakeIndividualTrackerInternalStateWith({ isPaused: true, status: "paused" });
+      storageGetSpy.mockResolvedValue(state);
+      const active = vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+      vi.spyOn(services.liveTrackerService, "getTerminalObserverSnapshot").mockResolvedValue(null);
+      await individualTrackerDO.fetch(followRequest());
+      active.mockResolvedValue(null);
+      for (let attempt = 0; attempt < 4; attempt++) {
+        await individualTrackerDO.alarm();
+      }
+
+      expect(state.errorState.consecutiveErrors).toBe(4);
+      expect(Number(storageSetAlarmSpy.mock.lastCall?.[0]) - Date.now()).toBeLessThanOrEqual(30_000);
+      expect(state.activeSeries).toBeDefined();
+    });
+
     it("stores a redacted source in the existing tracker without restarting it", async () => {
       const state = aFakeIndividualTrackerInternalStateWith({ gamertag: "Observer" });
       storageGetSpy.mockResolvedValue(state);

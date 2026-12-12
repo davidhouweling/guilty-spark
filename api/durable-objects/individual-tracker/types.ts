@@ -5,6 +5,7 @@ import type {
   StatsHighlightItem,
 } from "@guilty-spark/shared/individual-tracker/stats-highlights-compute";
 import type { LiveTrackerMap } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/maps";
+import type { LiveTrackerTerminalObserverSnapshot } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-snapshot";
 import type { SeriesQueueIdentity } from "@guilty-spark/shared/contracts/durable-objects/individual-tracker/nudge";
 import type { TrackerImportResult } from "@guilty-spark/shared/contracts/individual-tracker/tracker";
 import type { IndividualTrackerStatus } from "../../services/database/types/individual_trackers";
@@ -97,7 +98,9 @@ export interface SeriesTeam {
 
 export interface ActiveSeries {
   queue?: SeriesQueueIdentity | undefined;
-  followedSource?: { matchIds: string[] } | undefined;
+  followedSource?:
+    { matchIds: string[]; terminalSnapshot?: LiveTrackerTerminalObserverSnapshot | undefined } | undefined;
+  endReason?: "completed" | "stopped" | undefined;
   title: string;
   subtitle: string | null;
   guildIconUrl: string | null;

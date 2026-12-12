@@ -39,8 +39,14 @@ import {
 } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/management";
 import type { LiveTrackerSeriesDataResponse } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/series-data";
 import { liveTrackerSeriesDataContract } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/series-data";
-import { liveTrackerObserverSnapshotContract } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-snapshot";
-import type { LiveTrackerObserverSnapshot } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-snapshot";
+import {
+  liveTrackerObserverSnapshotContract,
+  liveTrackerTerminalObserverSnapshotContract,
+} from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-snapshot";
+import type {
+  LiveTrackerObserverSnapshot,
+  LiveTrackerTerminalObserverSnapshot,
+} from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-snapshot";
 import type { LiveTrackerDO } from "../../durable-objects/live-tracker/live-tracker-do";
 import type {
   LiveTrackerState,
@@ -687,6 +693,25 @@ export class LiveTrackerService {
       throw new Error(`Failed to get live tracker observer snapshot: ${response.status.toString()}`);
     }
     return liveTrackerObserverSnapshotContract.fromResponse(response);
+  }
+
+  async getTerminalObserverSnapshot(
+    guildId: string,
+    queueNumber: number,
+    startedAt: string,
+  ): Promise<LiveTrackerTerminalObserverSnapshot | null> {
+    const url = new URL("http://do/observer-terminal-snapshot");
+    url.searchParams.set("startedAt", startedAt);
+    const response = await this.getDurableObjectStubForQueue(guildId, queueNumber).fetch(url.toString(), {
+      method: "GET",
+    });
+    if (response.status === 404) {
+      return null;
+    }
+    if (!response.ok) {
+      throw new Error(`Failed to get terminal observer snapshot: ${response.status.toString()}`);
+    }
+    return liveTrackerTerminalObserverSnapshotContract.fromResponse(response);
   }
 
   private getDurableObjectStub(context: LiveTrackerContext): DurableObjectStub<LiveTrackerDO> {
