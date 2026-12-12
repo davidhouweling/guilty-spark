@@ -35,8 +35,11 @@ describe("LiveTrackerDO captured pre-series batch", () => {
     storagePutSpy = vi.spyOn(storage, "put");
     storage.transaction = async <T>(callback: (transaction: DurableObjectTransaction) => Promise<T>): Promise<T> =>
       await callback({ ...storage, rollback: vi.fn() });
-    storageDeleteSpy = vi.spyOn(storage, "delete").mockImplementation(async () => {
-      storageGetSpy.mockResolvedValue(null);
+    vi.spyOn(storage, "list").mockResolvedValue(new Map());
+    storageDeleteSpy = vi.spyOn(storage, "delete").mockImplementation(async (keys) => {
+      if (keys.includes("trackerState")) {
+        storageGetSpy.mockResolvedValue(null);
+      }
       return Promise.resolve(3);
     });
     getMatchDetailsSpy = vi.spyOn(services.haloService, "getMatchDetails");
@@ -141,13 +144,16 @@ describe("LiveTrackerDO captured pre-series batch", () => {
     expect(logErrorSpy).not.toHaveBeenCalled();
   });
 
-  it("returns not-found after a real stop removes the captured roster without retaining a marker", async () => {
+  it("returns not-found after stop despite retaining a redacted observer snapshot", async () => {
     expect((await liveTrackerDO.fetch(new Request("https://live-tracker/stop"))).status).toBe(200);
     expect(storageDeleteSpy).toHaveBeenCalledWith(["trackerState", "plannedMaps", "mapsCleared"]);
     const response = await liveTrackerDO.fetch(new Request("https://live-tracker/pre-series"));
     expect(response.status).toBe(404);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(await livePreSeriesContract.fromResponse(response)).toEqual({ status: "not-found" });
-    expect(storagePutSpy).not.toHaveBeenCalled();
+    expect(storagePutSpy).toHaveBeenCalledWith(
+      expect.stringMatching(/^observerTerminal:/),
+      expect.objectContaining({ status: "stopped" }),
+    );
   });
 });
