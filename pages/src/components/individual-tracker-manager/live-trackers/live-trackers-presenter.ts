@@ -1,4 +1,8 @@
-import type { Tracker, TrackerState, TrackerStatus } from "@guilty-spark/shared/contracts/individual-tracker/tracker";
+import type {
+  Tracker,
+  TrackerRuntimeState,
+  TrackerStatus,
+} from "@guilty-spark/shared/contracts/individual-tracker/tracker";
 import type { TrackerLiveView } from "@guilty-spark/shared/contracts/individual-tracker/view";
 import { getDefaultSeriesGroupTitle } from "@guilty-spark/shared/individual-tracker/series-grouping";
 import type {
@@ -156,19 +160,22 @@ export class LiveTrackersPresenter {
     const pinnedRuntimeTracker =
       snapshot.xboxGamertag == null
         ? null
-        : (snapshot.runningTrackers.find((t) =>
-            snapshot.xboxXuid != null
-              ? t.xuid === snapshot.xboxXuid
-              : t.gamertag.toLowerCase() === snapshot.xboxGamertag?.toLowerCase(),
+        : (snapshot.runningTrackers.find(
+            (t) =>
+              t.type === "user" &&
+              (snapshot.xboxXuid != null
+                ? t.xuid === snapshot.xboxXuid
+                : t.gamertag.toLowerCase() === snapshot.xboxGamertag?.toLowerCase()),
           ) ?? null);
 
     if (snapshot.xboxGamertag != null) {
       const pinnedState =
         pinnedRuntimeTracker != null ? (snapshot.trackerStatuses[pinnedRuntimeTracker.trackerId] ?? null) : null;
       rows.push({
+        type: "user",
         trackerId: pinnedRuntimeTracker?.trackerId ?? null,
-        gamertag: snapshot.xboxGamertag,
-        xuid: pinnedRuntimeTracker?.xuid ?? snapshot.xboxXuid ?? null,
+        label: snapshot.xboxGamertag,
+        xuid: pinnedRuntimeTracker?.type === "user" ? pinnedRuntimeTracker.xuid : snapshot.xboxXuid,
         status: pinnedState != null ? derivedStatus(pinnedState.status) : "not-started",
         isLive: pinnedRuntimeTracker != null && pinnedRuntimeTracker.trackerId === snapshot.activeTracker?.trackerId,
         isPinned: true,
@@ -182,9 +189,10 @@ export class LiveTrackersPresenter {
       }
       const trackerState = snapshot.trackerStatuses[tracker.trackerId] ?? null;
       rows.push({
+        type: tracker.type,
         trackerId: tracker.trackerId,
-        gamertag: tracker.gamertag,
-        xuid: tracker.xuid,
+        label: tracker.type === "user" ? tracker.gamertag : tracker.title,
+        xuid: tracker.type === "user" ? tracker.xuid : null,
         status: trackerState != null ? derivedStatus(trackerState.status) : "stopped",
         isLive: tracker.trackerId === snapshot.activeTracker?.trackerId,
         isPinned: false,
@@ -198,23 +206,23 @@ export class LiveTrackersPresenter {
   public getActions(item: TrackerListItem): readonly TrackerRowAction[] {
     const snapshot = this.getSnapshot();
     const trackerItems = this.getTrackerItems();
-    const { status, gamertag, xuid, isLive, trackerId, isPinned } = item;
+    const { status, label, xuid, isLive, trackerId, isPinned } = item;
     const actions: TrackerRowAction[] = [];
 
     // Primary action logic
-    if ((status === "not-started" || status === "stopped") && gamertag !== "" && xuid != null) {
+    if (item.type === "user" && (status === "not-started" || status === "stopped") && label !== "" && xuid != null) {
       actions.push({
         label: "Start tracker",
         primary: true,
         disabled: snapshot.busy,
         loading: snapshot.busy,
         onClick: (): void => {
-          void this.startTracker(gamertag, xuid);
+          void this.startTracker(label, xuid);
         },
       });
     }
 
-    if (status === "active" && trackerId != null) {
+    if (item.type === "user" && status === "active" && trackerId != null) {
       actions.push({
         label: "Refresh",
         primary: true,
@@ -226,7 +234,7 @@ export class LiveTrackersPresenter {
       });
     }
 
-    if (status === "paused" && trackerId != null) {
+    if (item.type === "user" && status === "paused" && trackerId != null) {
       actions.push({
         label: "Resume",
         primary: true,
@@ -260,7 +268,7 @@ export class LiveTrackersPresenter {
       });
     }
 
-    if (status === "active") {
+    if (item.type === "user" && status === "active") {
       actions.push({
         label: "Pause",
         disabled: snapshot.busy || trackerId == null,
@@ -272,7 +280,7 @@ export class LiveTrackersPresenter {
       });
     }
 
-    if (status === "active" && trackerId != null) {
+    if (item.type === "user" && status === "active" && trackerId != null) {
       actions.push({
         label: "Match selection",
         disabled: snapshot.busy,
@@ -311,7 +319,7 @@ export class LiveTrackersPresenter {
     }
 
     if (status === "active" || status === "paused") {
-      if (item.hasActiveSeries) {
+      if (item.type === "user" && item.hasActiveSeries) {
         actions.push({
           label: "End series",
           disabled: snapshot.busy || trackerId == null,
@@ -392,8 +400,10 @@ export class LiveTrackersPresenter {
         this.updateSnapshot((current) => ({
           ...current,
           activeTracker: liveTracker?.state ?? null,
-          runningTrackers: trackers.map((t) => ({ trackerId: t.trackerId, gamertag: t.gamertag, xuid: t.xuid })),
-          trackerStatuses: Object.fromEntries<TrackerState | null>(trackers.map((t) => [t.trackerId, t.state ?? null])),
+          runningTrackers: trackers,
+          trackerStatuses: Object.fromEntries<TrackerRuntimeState | null>(
+            trackers.map((t) => [t.trackerId, t.state ?? null]),
+          ),
         }));
       } catch (error) {
         this.updateSnapshot((current) => ({
@@ -563,11 +573,7 @@ export class LiveTrackersPresenter {
           ...(this.refreshInFlight
             ? {}
             : {
-                runningTrackers: response.trackers.map((t) => ({
-                  trackerId: t.trackerId,
-                  gamertag: t.gamertag,
-                  xuid: t.xuid,
-                })),
+                runningTrackers: response.trackers,
               }),
           trackerStatuses: mergedStatuses,
         };
@@ -731,7 +737,7 @@ export class LiveTrackersPresenter {
     }
     const snapshot = this.getSnapshot();
     const trackerState = snapshot.trackerStatuses[item.trackerId] ?? null;
-    if (trackerState == null) {
+    if (trackerState == null || !("xuid" in trackerState) || typeof trackerState.xuid !== "string") {
       this.updateSnapshot((s) => ({ ...s, errorMessage: "Unable to load tracker state for match selection." }));
       return;
     }
@@ -740,7 +746,7 @@ export class LiveTrackersPresenter {
     const matchById = new Map((liveView?.matches ?? []).map((match) => [match.matchId, match]));
     const dialogState: MatchSelectionDialogState = {
       trackerId: item.trackerId,
-      trackerLabel: item.gamertag,
+      trackerLabel: item.label,
       xuid: trackerState.xuid,
       initialSelectedMatchIds: liveView?.matches.map((m) => m.matchId) ?? [],
       initialGroupings: liveView?.series.map((s) => s.matchIds) ?? [],
@@ -797,7 +803,7 @@ export class LiveTrackersPresenter {
         : undefined;
     const dialogState: ManualSeriesDialogState = {
       trackerId: item.trackerId,
-      trackerLabel: item.gamertag,
+      trackerLabel: item.label,
       initialData,
     };
     this.updateSnapshot((s) => ({ ...s, manualSeriesDialogState: dialogState }));

@@ -234,7 +234,7 @@ describe("/api/individual-tracker manage routes", () => {
     expect(res.status).toBe(200);
     const body = await res.json<TrackerResponse>();
     expect(body.tracker.trackerId).toBe("new-tracker");
-    expect(body.tracker.gamertag).toBe("ResolvedTag");
+    expect(body.tracker).toMatchObject({ type: "user", gamertag: "ResolvedTag" });
     expect(body.tracker.status).toBe("active");
     expect(startSpy).toHaveBeenCalledWith("http://do/start", expect.objectContaining({ method: "POST" }));
     expect(Object.keys(body)).toEqual(["tracker"]);
@@ -866,7 +866,7 @@ describe("/api/individual-tracker manage routes", () => {
     expect(res.status).toBe(200);
     const body = await res.json<TrackerResponse>();
     expect(body.tracker.trackerId).toBe("t1");
-    expect(body.tracker.state?.gamertag).toBe("MyTag");
+    expect(body.tracker).toMatchObject({ type: "user", state: { gamertag: "MyTag" } });
   });
 
   it("returns 401 on select matches when not authenticated", async () => {

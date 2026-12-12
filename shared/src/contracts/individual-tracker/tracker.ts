@@ -22,7 +22,7 @@ export const trackerStateSchema = z.object({
 });
 export type TrackerState = z.infer<typeof trackerStateSchema>;
 
-export const trackerSchema = z.object({
+export const userTrackerSchema = z.object({
   type: z.literal("user"),
   trackerId: z.string(),
   gamertag: z.string(),
@@ -31,6 +31,25 @@ export const trackerSchema = z.object({
   isLive: z.boolean(),
   state: trackerStateSchema.nullable(),
 });
+export type UserTracker = z.infer<typeof userTrackerSchema>;
+
+export const trackerRuntimeStateSchema = trackerStateSchema.omit({ xuid: true, gamertag: true });
+export type TrackerRuntimeState = z.infer<typeof trackerRuntimeStateSchema>;
+
+export const neatQueueTrackerSchema = z.object({
+  type: z.literal("neatqueue"),
+  trackerId: z.string(),
+  status: trackerStatusSchema,
+  isLive: z.boolean(),
+  title: z.string(),
+  subtitle: z.string().nullable(),
+  guildIconUrl: z.string().nullable(),
+  source: z.object({ guildId: z.string(), queueNumber: z.number().int().min(0), startedAt: z.string() }),
+  state: trackerRuntimeStateSchema.nullable(),
+});
+export type NeatQueueTracker = z.infer<typeof neatQueueTrackerSchema>;
+
+export const trackerSchema = z.discriminatedUnion("type", [userTrackerSchema, neatQueueTrackerSchema]);
 export type Tracker = z.infer<typeof trackerSchema>;
 
 export const selectActiveTrackerRequestSchema = z.object({
@@ -97,7 +116,7 @@ export type StartTrackerRequest = z.infer<typeof startTrackerRequestSchema>;
 // https://developers.cloudflare.com/workers/runtime-apis/context/#waituntil
 // https://developers.cloudflare.com/durable-objects/api/state/#waituntil
 export const startTrackerContract = defineContract(
-  trackerContract.schema.extend({ importResult: trackerImportResultSchema.optional() }),
+  z.object({ tracker: userTrackerSchema, importResult: trackerImportResultSchema.optional() }),
 );
 export type StartTrackerResponse = z.infer<typeof startTrackerContract.schema>;
 

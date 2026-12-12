@@ -1,6 +1,6 @@
 import type { TrackerProfile } from "@guilty-spark/shared/contracts/individual-tracker/profile";
 import { INDIVIDUAL_TRACKER_IDLE_TIMEOUT_HOURS } from "@guilty-spark/shared/contracts/individual-tracker/tracker";
-import type { Tracker, TrackerState } from "@guilty-spark/shared/contracts/individual-tracker/tracker";
+import type { UserTracker, TrackerState } from "@guilty-spark/shared/contracts/individual-tracker/tracker";
 import type {
   TrackerActiveSeriesContext,
   TrackerSeriesGroup,
@@ -132,7 +132,7 @@ function toTrackerActiveSeriesContext(context: TrackerActiveSeriesContext): Trac
   };
 }
 
-export function toTracker(row: IndividualTrackersRow, state: IndividualTrackerDoState | null): Tracker {
+export function toTracker(row: IndividualTrackersRow, state: IndividualTrackerDoState | null): UserTracker {
   const status = state?.status ?? row.Status;
   return {
     type: "user",

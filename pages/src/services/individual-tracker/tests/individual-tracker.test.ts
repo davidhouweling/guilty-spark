@@ -4,7 +4,7 @@ import type { Tracker } from "@guilty-spark/shared/contracts/individual-tracker/
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockInstance } from "vitest";
 import type { HaloInfiniteClient, PlaylistCsr, PlaylistCsrContainer, ResultContainer } from "halo-infinite-api";
-import { aFakeCondensedMatchHistoryEntryWith } from "../fakes/individual-tracker.fake";
+import { aFakeCondensedMatchHistoryEntryWith, aFakeNeatQueueTrackerWith } from "../fakes/individual-tracker.fake";
 import { RealIndividualTrackerService } from "../individual-tracker";
 
 function jsonResponse(payload: object, status = 200): Response {
@@ -127,9 +127,17 @@ describe("RealIndividualTrackerService", () => {
 
     const result = await service.getTrackers();
 
-    expect(result.trackers).toEqual([
-      { type: "user", trackerId: "tracker-1", gamertag: "Master Chief", xuid: "2533274800000001" },
-    ]);
+    expect(result.trackers).toEqual([FAKE_TRACKER]);
+  });
+
+  it("parses mixed tracker types without requiring a NeatQueue player identity", async () => {
+    const source = aFakeNeatQueueTrackerWith();
+    fetchSpy.mockResolvedValueOnce(jsonResponse({ trackers: [FAKE_TRACKER, source] }));
+
+    const result = await service.getTrackers();
+
+    expect(result.trackers).toEqual([FAKE_TRACKER, source]);
+    expect(result.statuses[source.trackerId]).toEqual(source.state);
   });
 
   it("starts a tracker with a JSON body", async () => {
