@@ -154,3 +154,11 @@ export const liveTrackerStopContract = defineContract(
   }),
 );
 export type LiveTrackerStopResponse = z.infer<typeof liveTrackerStopContract.schema>;
+
+export const liveTrackerCompleteRequestSchema = z.object({
+  startedAt: z.string(),
+  completedAt: z.iso.datetime(),
+  matchIds: z.array(z.string()),
+  cancelled: z.boolean(),
+});
+export type LiveTrackerCompleteRequest = z.infer<typeof liveTrackerCompleteRequestSchema>;

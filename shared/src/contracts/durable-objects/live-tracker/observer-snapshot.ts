@@ -20,8 +20,13 @@ export const liveTrackerObserverSnapshotContract = defineContract(
 );
 export type LiveTrackerObserverSnapshot = z.infer<typeof liveTrackerObserverSnapshotContract.schema>;
 
+// A completed event does not guarantee that all final matches are available yet.
 // Internal, session-keyed snapshots expire after ten minutes; absence is not a terminal signal.
-export const liveTrackerStoppedObserverSnapshotContract = defineContract(
-  observerSnapshotSchema.extend({ status: z.literal("stopped"), expiresAt: z.iso.datetime() }),
+export const liveTrackerTerminalObserverSnapshotContract = defineContract(
+  observerSnapshotSchema.extend({
+    status: z.enum(["stopped", "completed"]),
+    matchDiscoveryPending: z.boolean(),
+    expiresAt: z.iso.datetime(),
+  }),
 );
-export type LiveTrackerStoppedObserverSnapshot = z.infer<typeof liveTrackerStoppedObserverSnapshotContract.schema>;
+export type LiveTrackerTerminalObserverSnapshot = z.infer<typeof liveTrackerTerminalObserverSnapshotContract.schema>;

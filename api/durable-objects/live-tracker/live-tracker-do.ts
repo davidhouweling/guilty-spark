@@ -18,10 +18,12 @@ import {
   liveTrackerPauseContract,
   liveTrackerResumeContract,
   liveTrackerStopContract,
+  liveTrackerCompleteRequestSchema,
 } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/lifecycle";
 import type {
   LiveTrackerEmbedData,
   LiveTrackerStartRequest,
+  LiveTrackerCompleteRequest,
 } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/lifecycle";
 import {
   liveTrackerRefreshContract,
@@ -42,9 +44,9 @@ import type { LiveTrackerRefreshRequest } from "@guilty-spark/shared/contracts/d
 import { liveTrackerSeriesDataContract } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/series-data";
 import {
   liveTrackerObserverSnapshotContract,
-  liveTrackerStoppedObserverSnapshotContract,
+  liveTrackerTerminalObserverSnapshotContract,
 } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-snapshot";
-import type { LiveTrackerStoppedObserverSnapshot } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-snapshot";
+import type { LiveTrackerTerminalObserverSnapshot } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-snapshot";
 import { livePreSeriesContract } from "@guilty-spark/shared/contracts/stats/pre-series";
 import type { LivePreSeriesPlayer } from "@guilty-spark/shared/contracts/stats/pre-series";
 import { parseJsonBody } from "@guilty-spark/shared/base/request-parsing";
@@ -67,7 +69,7 @@ import { getConfiguredScores } from "./configured-scores";
 import { hydrateMissingPlayerIdentities } from "./player-identities";
 import {
   processTerminalAlarms,
-  retainStoppedSnapshot,
+  retainTerminalSnapshot,
   scheduleTrackerAlarm,
   terminalSnapshotKey,
 } from "./observer-snapshot-retention";
@@ -148,6 +150,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
           case "stop": {
             return await this.handleStop();
           }
+          case "complete": {
+            return await this.handleComplete(request);
+          }
           case "refresh": {
             return await this.handleRefresh(request);
           }
@@ -170,7 +175,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
             return await this.handleGetObserverSnapshot(request);
           }
           case "observer-terminal-snapshot": {
-            return await this.handleGetStoppedObserverSnapshot(request);
+            return await this.handleGetTerminalObserverSnapshot(request);
           }
           case "pre-series": {
             return await this.handleGetPreSeries(request);
@@ -548,6 +553,22 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     await this.dispose(trackerState, "Explicitly stopped via handleStop");
 
     return this.createStopResponse(trackerState);
+  }
+
+  private async handleComplete(request: Request): Promise<Response> {
+    const parsed = await parseJsonBody(request, liveTrackerCompleteRequestSchema, "Invalid completion request");
+    if (!parsed.success) {
+      return parsed.response;
+    }
+    const state = await this.getState();
+    if (state == null) {
+      return new Response("Not Found", { status: 404 });
+    }
+    if (state.startTime !== parsed.data.startedAt) {
+      return new Response("Tracker session changed", { status: 409 });
+    }
+    await this.dispose(state, "NeatQueue series ended", parsed.data);
+    return this.createStopResponse(state);
   }
 
   private async handleRefresh(request: Request): Promise<Response> {
@@ -961,7 +982,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
   private createObserverSnapshot(
     state: LiveTrackerState,
     saved: LiveTrackerMap[] | { maps: LiveTrackerMap[] } | undefined,
-  ): Omit<LiveTrackerStoppedObserverSnapshot, "status" | "expiresAt"> {
+  ): Omit<LiveTrackerTerminalObserverSnapshot, "status" | "expiresAt" | "matchDiscoveryPending"> {
     return {
       guildId: state.guildId,
       queueNumber: state.queueNumber,
@@ -980,7 +1001,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     };
   }
 
-  private async handleGetStoppedObserverSnapshot(request: Request): Promise<Response> {
+  private async handleGetTerminalObserverSnapshot(request: Request): Promise<Response> {
     const headers = { "Cache-Control": "no-store" };
     if (request.method !== "GET") {
       return new Response("Method Not Allowed", { status: 405, headers });
@@ -989,15 +1010,15 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     if (startedAt == null || startedAt === "") {
       return new Response("Missing startedAt", { status: 400, headers });
     }
-    const saved = await this.state.storage.get<LiveTrackerStoppedObserverSnapshot>(terminalSnapshotKey(startedAt));
+    const saved = await this.state.storage.get<LiveTrackerTerminalObserverSnapshot>(terminalSnapshotKey(startedAt));
     if (saved == null) {
       return new Response("Not Found", { status: 404, headers });
     }
-    const snapshot = liveTrackerStoppedObserverSnapshotContract.parse(saved);
+    const snapshot = liveTrackerTerminalObserverSnapshotContract.parse(saved);
     if (new Date(snapshot.expiresAt).getTime() <= Date.now()) {
       return new Response("Not Found", { status: 404, headers });
     }
-    return liveTrackerStoppedObserverSnapshotContract.toResponse(snapshot, { noStore: true });
+    return liveTrackerTerminalObserverSnapshotContract.toResponse(snapshot, { noStore: true });
   }
 
   private async getState(): Promise<LiveTrackerState | null> {
@@ -2137,12 +2158,16 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
    * Centralized disposal method for all tracker termination scenarios.
    * Ensures WebSocket clients are notified, resources are cleaned up, and storage is deleted.
    */
-  private async dispose(trackerState: LiveTrackerState, reason: string): Promise<void> {
+  private async dispose(
+    trackerState: LiveTrackerState,
+    reason: string,
+    completion?: LiveTrackerCompleteRequest,
+  ): Promise<void> {
     if (this.disposal != null) {
       await this.disposal;
       return;
     }
-    const disposal = this.disposeSession(trackerState, reason);
+    const disposal = this.disposeSession(trackerState, reason, completion);
     this.disposal = disposal;
     try {
       await disposal;
@@ -2151,7 +2176,11 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     }
   }
 
-  private async disposeSession(trackerState: LiveTrackerState, reason: string): Promise<void> {
+  private async disposeSession(
+    trackerState: LiveTrackerState,
+    reason: string,
+    completion?: LiveTrackerCompleteRequest,
+  ): Promise<void> {
     const current = await this.getState();
     if (current?.startTime !== trackerState.startTime) {
       return;
@@ -2183,7 +2212,12 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
         return;
       }
       const saved = await transaction.get<LiveTrackerMap[] | { maps: LiveTrackerMap[]; token: string }>("plannedMaps");
-      await retainStoppedSnapshot(transaction, this.createObserverSnapshot(currentState, saved));
+      await retainTerminalSnapshot(
+        transaction,
+        this.createObserverSnapshot(currentState, saved),
+        currentState,
+        completion,
+      );
       await transaction.delete(["trackerState", "plannedMaps", "mapsCleared"]);
     });
   }
