@@ -1,16 +1,7 @@
-import type { ActiveSeriesSummary, ActiveSeriesTeam } from "@guilty-spark/shared/contracts/neatqueue/active-series";
-import type { SeriesTeam } from "@guilty-spark/shared/contracts/durable-objects/individual-tracker/nudge";
-import type { ActiveSeriesForPlayer } from "../../services/neatqueue/types";
+import type { ActiveSeriesSummary } from "@guilty-spark/shared/contracts/neatqueue/active-series";
+import type { ActiveSeriesForObserver } from "../../services/neatqueue/types";
 
-function toActiveSeriesTeam(team: SeriesTeam): ActiveSeriesTeam {
-  return {
-    id: team.id,
-    name: team.name,
-    players: team.players.map((player) => ({ gamertag: player.gamertag, xboxId: player.xboxId })),
-  };
-}
-
-export function toActiveSeriesSummary(entry: ActiveSeriesForPlayer): ActiveSeriesSummary {
+export function toActiveSeriesSummary(entry: ActiveSeriesForObserver): ActiveSeriesSummary {
   return {
     guildId: entry.guildId,
     queueNumber: entry.queueNumber,
@@ -18,6 +9,7 @@ export function toActiveSeriesSummary(entry: ActiveSeriesForPlayer): ActiveSerie
     subtitle: entry.seriesContext.subtitle,
     guildIconUrl: entry.seriesContext.guildIconUrl,
     ...(entry.seriesContext.startedAt !== undefined ? { startedAt: entry.seriesContext.startedAt } : {}),
-    teams: entry.seriesContext.teams.map(toActiveSeriesTeam),
+    trackerStartedAt: entry.snapshot.startedAt,
+    teams: entry.snapshot.teams,
   };
 }
