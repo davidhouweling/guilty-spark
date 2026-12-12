@@ -40,7 +40,11 @@ import {
 import type { LiveTrackerMap } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/maps";
 import type { LiveTrackerRefreshRequest } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/management";
 import { liveTrackerSeriesDataContract } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/series-data";
-import { liveTrackerObserverSnapshotContract } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-snapshot";
+import {
+  liveTrackerObserverSnapshotContract,
+  liveTrackerStoppedObserverSnapshotContract,
+} from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-snapshot";
+import type { LiveTrackerStoppedObserverSnapshot } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-snapshot";
 import { livePreSeriesContract } from "@guilty-spark/shared/contracts/stats/pre-series";
 import type { LivePreSeriesPlayer } from "@guilty-spark/shared/contracts/stats/pre-series";
 import { parseJsonBody } from "@guilty-spark/shared/base/request-parsing";
@@ -61,6 +65,12 @@ import type { SeriesData } from "../../services/halo/types";
 import type { LiveTrackerState } from "./types";
 import { getConfiguredScores } from "./configured-scores";
 import { hydrateMissingPlayerIdentities } from "./player-identities";
+import {
+  processTerminalAlarms,
+  retainStoppedSnapshot,
+  scheduleTrackerAlarm,
+  terminalSnapshotKey,
+} from "./observer-snapshot-retention";
 
 // Production: 3 minutes for live tracking (user-facing display)
 const DISPLAY_INTERVAL_MS = 3 * 60 * 1000; // 3 minutes shown to users
@@ -159,6 +169,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
           case "observer-snapshot": {
             return await this.handleGetObserverSnapshot(request);
           }
+          case "observer-terminal-snapshot": {
+            return await this.handleGetStoppedObserverSnapshot(request);
+          }
           case "pre-series": {
             return await this.handleGetPreSeries(request);
           }
@@ -177,7 +190,10 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
         Sentry.captureException(error);
         return new Response("Internal Server Error", {
           status: 500,
-          headers: action === "pre-series" || action === "observer-snapshot" ? { "Cache-Control": "no-store" } : {},
+          headers:
+            action === "pre-series" || action === "observer-snapshot" || action === "observer-terminal-snapshot"
+              ? { "Cache-Control": "no-store" }
+              : {},
         });
       }
     });
@@ -188,6 +204,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       Sentry.setTag("durableObject", "LiveTrackerDO");
       Sentry.setTag("method", "alarm");
 
+      if (!(await processTerminalAlarms(this.state.storage))) {
+        return;
+      }
       const trackerState = await this.getState();
       if (trackerState?.status === "stopped") {
         await this.dispose(trackerState, "Tracker stopped, disposing on alarm");
@@ -202,7 +221,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
         if (this.checkAndHandleStaleLock(trackerState)) {
           this.logService.debug("Refresh in progress, skipping alarm execution");
           const nextAlarmInterval = this.getNextAlarmInterval(trackerState);
-          await this.state.storage.setAlarm(addMilliseconds(new Date(), nextAlarmInterval).getTime());
+          await scheduleTrackerAlarm(this.state.storage, addMilliseconds(new Date(), nextAlarmInterval).getTime());
           return;
         }
 
@@ -288,7 +307,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
           return;
         }
         const nextAlarmInterval = this.getNextAlarmInterval(trackerState);
-        await this.state.storage.setAlarm(addMilliseconds(new Date(), nextAlarmInterval).getTime());
+        await scheduleTrackerAlarm(this.state.storage, addMilliseconds(new Date(), nextAlarmInterval).getTime());
       } catch (error) {
         this.logService.error("LiveTracker alarm error:", new Map([["error", String(error)]]));
         Sentry.captureException(error);
@@ -313,13 +332,18 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     if (!parsed.success) {
       return parsed.response;
     }
-    if (this.disposal != null) {
+    if (this.isDisposing()) {
       return new Response("Tracker is stopping; retry shortly", { status: 409 });
     }
     const startRequest = parsed.data;
     const startTime = new Date().toISOString();
     if (this.disposedSessions.has(startTime)) {
       return new Response("Tracker stopped at this time; retry shortly", { status: 409 });
+    }
+    const snapshotKey = terminalSnapshotKey(startTime);
+    const retained = await this.state.storage.list({ prefix: snapshotKey });
+    if (retained.has(snapshotKey) || this.isDisposing()) {
+      return new Response("Tracker is stopping; retry shortly", { status: 409 });
     }
 
     const trackerState: LiveTrackerState = {
@@ -414,7 +438,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     }
 
     await this.setState(trackerState);
-    await this.state.storage.setAlarm(addMilliseconds(new Date(), ALARM_INTERVAL_MS).getTime());
+    await scheduleTrackerAlarm(this.state.storage, addMilliseconds(new Date(), ALARM_INTERVAL_MS).getTime());
     return this.createStartSuccessResponse(trackerState);
   }
 
@@ -429,6 +453,10 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     } else {
       return await this.discordService.createMessage(startData.channelId, loadingEmbedData);
     }
+  }
+
+  private isDisposing(): boolean {
+    return this.disposal != null;
   }
 
   private async handlePause(): Promise<Response> {
@@ -478,7 +506,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     await this.setState(trackerState);
     const stateSnapshot = this.serializeStateSnapshot(trackerState);
 
-    await this.state.storage.setAlarm(addMilliseconds(new Date(), ALARM_INTERVAL_MS).getTime());
+    await scheduleTrackerAlarm(this.state.storage, addMilliseconds(new Date(), ALARM_INTERVAL_MS).getTime());
 
     if (Object.keys(trackerState.discoveredMatches).length > 0) {
       try {
@@ -920,27 +948,56 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       }
       const saved = await txn.get<LiveTrackerMap[] | { maps: LiveTrackerMap[]; token: string }>("plannedMaps");
       return {
-        guildId: state.guildId,
-        queueNumber: state.queueNumber,
+        ...this.createObserverSnapshot(state, saved),
         status: state.isPaused ? "paused" : state.status,
-        startedAt: state.startTime,
-        lastUpdateTime: state.lastUpdateTime,
-        teams: this.getDisplayState(state).teams.map((team, id) => ({
-          id,
-          name: team.name,
-          players: team.playerIds.map((playerId) => ({
-            gamertag: state.playersAssociationData[playerId]?.gamertag ?? null,
-            xboxId: state.playersAssociationData[playerId]?.xboxId ?? null,
-          })),
-        })),
-        matchIds: state.matchIds,
-        plannedMaps: saved == null ? [] : Array.isArray(saved) ? saved : saved.maps,
       };
     });
     if (snapshot == null) {
       return new Response("Not Found", { status: 404, headers: { "Cache-Control": "no-store" } });
     }
     return liveTrackerObserverSnapshotContract.toResponse(snapshot, { noStore: true });
+  }
+
+  private createObserverSnapshot(
+    state: LiveTrackerState,
+    saved: LiveTrackerMap[] | { maps: LiveTrackerMap[] } | undefined,
+  ): Omit<LiveTrackerStoppedObserverSnapshot, "status" | "expiresAt"> {
+    return {
+      guildId: state.guildId,
+      queueNumber: state.queueNumber,
+      startedAt: state.startTime,
+      lastUpdateTime: state.lastUpdateTime,
+      teams: this.getDisplayState(state).teams.map((team, id) => ({
+        id,
+        name: team.name,
+        players: team.playerIds.map((playerId) => ({
+          gamertag: state.playersAssociationData[playerId]?.gamertag ?? null,
+          xboxId: state.playersAssociationData[playerId]?.xboxId ?? null,
+        })),
+      })),
+      matchIds: state.matchIds,
+      plannedMaps: saved == null ? [] : Array.isArray(saved) ? saved : saved.maps,
+    };
+  }
+
+  private async handleGetStoppedObserverSnapshot(request: Request): Promise<Response> {
+    const headers = { "Cache-Control": "no-store" };
+    if (request.method !== "GET") {
+      return new Response("Method Not Allowed", { status: 405, headers });
+    }
+    const startedAt = new URL(request.url).searchParams.get("startedAt");
+    if (startedAt == null || startedAt === "") {
+      return new Response("Missing startedAt", { status: 400, headers });
+    }
+    const saved = await this.state.storage.get<LiveTrackerStoppedObserverSnapshot>(terminalSnapshotKey(startedAt));
+    if (saved == null) {
+      return new Response("Not Found", { status: 404, headers });
+    }
+    const snapshot = liveTrackerStoppedObserverSnapshotContract.parse(saved);
+    if (new Date(snapshot.expiresAt).getTime() <= Date.now()) {
+      return new Response("Not Found", { status: 404, headers });
+    }
+    return liveTrackerStoppedObserverSnapshotContract.toResponse(snapshot, { noStore: true });
   }
 
   private async getState(): Promise<LiveTrackerState | null> {
@@ -2125,8 +2182,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       if (currentState?.startTime !== trackerState.startTime) {
         return;
       }
+      const saved = await transaction.get<LiveTrackerMap[] | { maps: LiveTrackerMap[]; token: string }>("plannedMaps");
+      await retainStoppedSnapshot(transaction, this.createObserverSnapshot(currentState, saved));
       await transaction.delete(["trackerState", "plannedMaps", "mapsCleared"]);
-      await transaction.deleteAlarm();
     });
   }
 
