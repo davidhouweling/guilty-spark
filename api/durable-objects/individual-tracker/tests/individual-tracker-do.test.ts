@@ -4491,6 +4491,34 @@ describe("IndividualTrackerDO", () => {
       expect(state.errorState.consecutiveErrors).toBe(0);
     });
 
+    it("does not adopt a newer tracker for the same queue and retries the original session", async () => {
+      const state = aFakeIndividualTrackerInternalStateWith({ isPaused: true, status: "paused" });
+      storageGetSpy.mockResolvedValue(state);
+      const snapshotSpy = vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+      const matchSpy = vi.spyOn(services.haloService, "getMatchDetails");
+      expect((await individualTrackerDO.fetch(followRequest())).status).toBe(200);
+      const originalSeries = structuredClone(state.activeSeries);
+
+      snapshotSpy.mockResolvedValueOnce({
+        ...source,
+        startedAt: "2024-11-26T12:00:00.000Z",
+        matchIds: ["unrelated-match"],
+        teams: [{ id: 0, name: "Other", players: [] }],
+      });
+      await individualTrackerDO.alarm();
+
+      expect(state.activeSeries).toEqual(originalSeries);
+      expect(matchSpy).not.toHaveBeenCalled();
+      expect(state.errorState.consecutiveErrors).toBe(1);
+
+      matchSpy.mockResolvedValue([{ ...aFakeWinMatchStats(), MatchId: "source-match" }]);
+      vi.spyOn(services.haloService, "getMapName").mockResolvedValue("Recharge");
+      vi.spyOn(services.haloService, "getMapThumbnailUrlStrict").mockResolvedValue(null);
+      await individualTrackerDO.alarm();
+      expect(state.activeSeries?.matchIds).toEqual(["source-match"]);
+      expect(state.errorState.consecutiveErrors).toBe(0);
+    });
+
     it("repairs an incomplete deselected summary without changing its selection or discovery time", async () => {
       const state = aFakeIndividualTrackerInternalStateWith({
         isPaused: true,
