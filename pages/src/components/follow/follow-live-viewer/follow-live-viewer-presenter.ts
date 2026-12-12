@@ -41,7 +41,7 @@ export class FollowLiveViewerPresenter extends FollowLiveBasePresenter {
       trackerTabs:
         args.directory?.trackers.map((tracker) => ({
           trackerId: tracker.trackerId,
-          gamertag: tracker.gamertag,
+          displayName: tracker.displayName,
           isLive: tracker.isLive,
         })) ?? [],
       selectedTrackerId: args.selectedTrackerId,
@@ -74,11 +74,11 @@ export class FollowLiveViewerPresenter extends FollowLiveBasePresenter {
 
   private getViewerTitle(gamertag: string, directory: FollowLiveViewerPresentOpts["directory"]): string {
     const liveTracker = this.getLiveTracker(directory);
-    if (liveTracker == null || liveTracker.gamertag === gamertag) {
+    if (liveTracker == null || liveTracker.displayName === gamertag) {
       return `${gamertag} - Guilty Spark`;
     }
 
-    return `${gamertag}: ${liveTracker.gamertag} - Guilty Spark`;
+    return `${gamertag}: ${liveTracker.displayName} - Guilty Spark`;
   }
 
   private toTrackerConnectionStatus(

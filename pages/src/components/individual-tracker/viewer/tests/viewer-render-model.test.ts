@@ -11,6 +11,12 @@ const TEAM_DEFAULT_HEX = "#FE3939";
 const ENEMY_DEFAULT_HEX = "#3B9DFF";
 
 describe("buildViewerRenderModel", () => {
+  it("preserves an identity-free tracker's display name", () => {
+    const view = aFakeTrackerViewStateWith({ displayName: "Tournament Series", gamertag: null });
+
+    expect(buildViewerRenderModel({ view })).toMatchObject({ displayName: "Tournament Series", gamertag: null });
+  });
+
   it("renders an empty stopped series without confusing a similarly titled active series", () => {
     const view = aFakeTrackerViewStateWith({
       hasActiveSeries: true,

@@ -261,6 +261,7 @@ export interface ActiveSeriesContext {
 
 export interface IndividualTrackerViewState {
   trackerId: string;
+  displayName: string;
   gamertag: string;
   status: IndividualTrackerStatus;
   matches: IndividualTrackerViewMatch[];

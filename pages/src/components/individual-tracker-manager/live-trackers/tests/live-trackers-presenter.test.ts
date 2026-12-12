@@ -306,6 +306,7 @@ describe("LiveTrackersPresenter", () => {
 
     const liveView: TrackerLiveView = {
       trackerId: "t1",
+      displayName: "Chief",
       gamertag: "Chief",
       status: "active",
       matches: [
@@ -379,6 +380,7 @@ describe("LiveTrackersPresenter", () => {
 
     const liveView: TrackerLiveView = {
       trackerId: "t1",
+      displayName: "Chief",
       gamertag: "Chief",
       status: "active",
       matches: [

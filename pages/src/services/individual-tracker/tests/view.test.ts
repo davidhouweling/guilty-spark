@@ -12,6 +12,7 @@ function jsonResponse(payload: object, status = 200): Response {
 
 const FAKE_VIEW: TrackerViewState = {
   trackerId: "tracker-1",
+  displayName: "Master Chief",
   gamertag: "Master Chief",
   status: "active",
   matches: [],

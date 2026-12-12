@@ -16,6 +16,7 @@ const row = {
 function aViewState(): IndividualTrackerViewState {
   return {
     trackerId: "tracker-1",
+    displayName: "Chief",
     gamertag: "Chief",
     status: "active",
     matches: [],

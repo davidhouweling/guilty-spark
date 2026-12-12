@@ -5,6 +5,23 @@ import { ComponentLoaderStatus } from "../../../component-loader/component-loade
 import { FollowLiveViewerPresenter } from "../follow-live-viewer-presenter";
 
 describe("FollowLiveViewerPresenter", () => {
+  it("uses the display name for a tracker without a player identity", () => {
+    const directory = aDirectoryWith({
+      trackers: [aTrackerWith({ trackerId: "series", displayName: "Tournament Series", gamertag: null, isLive: true })],
+      liveTrackerId: "series",
+    });
+
+    const result = new FollowLiveViewerPresenter().present({
+      gamertag: "Streamer",
+      directory,
+      directoryStatus: "connected",
+      selectedTrackerId: "series",
+    });
+
+    expect(result.title).toBe("Streamer: Tournament Series - Guilty Spark");
+    expect(result.trackerTabs).toEqual([{ trackerId: "series", displayName: "Tournament Series", isLive: true }]);
+  });
+
   it("presents selected tracker view with directory streamer settings", () => {
     const directory: TrackerDirectory = aDirectoryWith({
       streamerSettings: {

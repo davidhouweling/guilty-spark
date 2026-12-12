@@ -33,7 +33,7 @@ export function FollowTrackerTabs({
     id: entry.trackerId,
     label: (
       <span className={styles.tabLabel}>
-        <span className={styles.tabGamertag}>{entry.gamertag}</span>
+        <span className={styles.tabGamertag}>{entry.displayName}</span>
         {entry.isLive && (
           <span className={styles.liveBadge} data-testid="live-badge">
             Live

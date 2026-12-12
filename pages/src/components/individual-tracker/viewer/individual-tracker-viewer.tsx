@@ -370,7 +370,7 @@ export function IndividualTrackerViewer({
       <Container>
         <div className={styles.header}>
           <Heading tagName={titleTagName} styleAs="h3" variant="display">
-            {renderModel.gamertag} {titleSuffix}
+            {renderModel.displayName} {titleSuffix}
           </Heading>
           {showStatusBadge && (
             <div className={styles.badges}>

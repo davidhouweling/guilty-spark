@@ -27,6 +27,7 @@ export function aTrackerWith(overrides: Partial<TrackerDirectoryEntry> = {}): Tr
   return {
     type: "user",
     trackerId: "tracker-1",
+    displayName: overrides.gamertag ?? "Spartan One",
     gamertag: "Spartan One",
     status: "active",
     isLive: false,
