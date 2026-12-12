@@ -1356,6 +1356,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     const previousSeriesScore = trackerState.seriesScore;
     const { seriesScore, seriesScoreWithEmoji, completedGameCount } =
       await this.computeAndUpdateSeriesScore(trackerState);
+    if (this.disposedSessions.has(trackerState.startTime)) {
+      return;
+    }
     if (enrichedMatches.length > 0) {
       enrichedMatches = Object.values(trackerState.discoveredMatches);
     }
@@ -1596,6 +1599,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     trackerState: LiveTrackerState,
     liveTrackerEmbed: LiveTrackerEmbed,
   ): Promise<void> {
+    if (this.disposedSessions.has(trackerState.startTime)) {
+      return;
+    }
     if (
       this.hasNewMatchesOrSubstitutions(trackerState) ||
       trackerState.liveMessageId == null ||
@@ -1606,6 +1612,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
         liveTrackerEmbed.toMessageData(),
       );
 
+      if (this.disposedSessions.has(trackerState.startTime)) {
+        return;
+      }
       if (trackerState.liveMessageId != null && trackerState.liveMessageId !== "") {
         try {
           await this.discordService.deleteMessage(
@@ -1751,7 +1760,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
         seriesScore == null
           ? baseChannelName
           : `${baseChannelName}┊${seriesScore.replace(":", "﹕").replaceAll(" ", "")}`;
-      if (name !== newChannelName) {
+      if (name !== newChannelName && !this.disposedSessions.has(trackerState.startTime)) {
         await this.discordService.updateChannel(trackerState.channelId, {
           name: newChannelName,
           reason:
