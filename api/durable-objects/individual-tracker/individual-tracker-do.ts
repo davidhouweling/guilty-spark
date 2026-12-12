@@ -802,7 +802,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     const series = Preconditions.checkExists(state.activeSeries);
     const followed = Preconditions.checkExists(series.followedSource);
     const queue = Preconditions.checkExists(series.queue);
-    const snapshot = await this.getFollowedSnapshot(queue);
+    const snapshot = await this.getFollowedSnapshot(queue, series.startedAt);
     const before = JSON.stringify([series, state.selectedMatchIds]);
     const hydration = await this.hydrateFollowedMatches(state, snapshot.matchIds);
     followed.matchIds = [...snapshot.matchIds];
@@ -824,13 +824,19 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return changed;
   }
 
-  private async getFollowedSnapshot(queue: SeriesQueueIdentity): Promise<LiveTrackerObserverSnapshot> {
+  private async getFollowedSnapshot(
+    queue: SeriesQueueIdentity,
+    startedAt: string,
+  ): Promise<LiveTrackerObserverSnapshot> {
     const snapshot = await this.services.liveTrackerService.getObserverSnapshot(queue.guildId, queue.queueNumber);
     if (snapshot == null) {
       throw new Error("Followed live tracker is unavailable");
     }
     if (!isSameQueue(queue, snapshot)) {
       throw new Error("Live tracker snapshot does not match the followed queue");
+    }
+    if (snapshot.startedAt !== startedAt) {
+      throw new Error("Live tracker snapshot does not match the followed session");
     }
     return snapshot;
   }
