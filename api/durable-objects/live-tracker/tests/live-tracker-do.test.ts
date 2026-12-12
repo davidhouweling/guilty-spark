@@ -338,7 +338,7 @@ describe("LiveTrackerDO", () => {
   >;
   let storagePutSpy: MockInstance<(key: string, value: LiveTrackerState) => Promise<void>>;
   let storageSetAlarmSpy: MockInstance<typeof mockStorage.setAlarm>;
-  let storageDeleteAllSpy: MockInstance<typeof mockStorage.deleteAll>;
+  let trackerDeleteSpy: MockInstance<typeof mockStorage.delete>;
   let storageDeleteAlarmSpy: MockInstance<typeof mockStorage.deleteAlarm>;
 
   const configureWebSocketRecipients = (sockets: WebSocket[], condensedSockets: WebSocket[]): void => {
@@ -370,7 +370,7 @@ describe("LiveTrackerDO", () => {
     storageGetSpy = vi.spyOn(mockStorage, "get");
     storagePutSpy = vi.spyOn(mockStorage, "put");
     storageSetAlarmSpy = vi.spyOn(mockStorage, "setAlarm");
-    storageDeleteAllSpy = vi.spyOn(mockStorage, "deleteAll");
+    trackerDeleteSpy = vi.spyOn(mockStorage, "delete");
     storageDeleteAlarmSpy = vi.spyOn(mockStorage, "deleteAlarm");
 
     liveTrackerDO = new LiveTrackerDO(mockState, env, () => services, fakeWebSocketAdapter);
@@ -525,7 +525,7 @@ describe("LiveTrackerDO", () => {
         token: "00000000-0000-4000-8000-000000000001",
       });
       expect(storagePutSpy).toHaveBeenCalledWith("trackerState", expect.any(Object));
-      expect(storageDeleteAllSpy).not.toHaveBeenCalled();
+      expect(trackerDeleteSpy).not.toHaveBeenCalledWith(["trackerState", "plannedMaps", "mapsCleared"]);
       await expect(liveTrackerMapsUpdateContract.fromResponse(saveResponse)).resolves.toEqual({
         success: true,
         wasClearedByUser: false,
@@ -1606,6 +1606,132 @@ describe("LiveTrackerDO", () => {
   });
 
   describe("handleStop()", () => {
+    it("allows a new session to persist after a tracker stops in the same object", async () => {
+      let persisted: LiveTrackerState | null = createMockTrackerState();
+      storageGetSpy.mockImplementation(async (key) =>
+        Promise.resolve(key === "trackerState" ? structuredClone(persisted) : null),
+      );
+      storagePutSpy.mockImplementation(async (key, value) => {
+        if (key === "trackerState") {
+          persisted = structuredClone(value);
+        }
+        return Promise.resolve();
+      });
+      trackerDeleteSpy.mockImplementation(async () => {
+        persisted = null;
+        return Promise.resolve(3);
+      });
+      vi.spyOn(services.discordService, "updateDeferredReply").mockResolvedValue(apiMessage);
+
+      expect((await liveTrackerDO.fetch(new Request("http://do/stop", { method: "POST" }))).status).toBe(200);
+      expect(
+        (
+          await liveTrackerDO.fetch(
+            new Request("http://do/start", { method: "POST", body: JSON.stringify(createMockStartData()) }),
+          )
+        ).status,
+      ).toBe(409);
+      vi.advanceTimersByTime(1);
+      const response = await liveTrackerDO.fetch(
+        new Request("http://do/start", { method: "POST", body: JSON.stringify(createMockStartData()) }),
+      );
+      const status = await liveTrackerDO.fetch(new Request("http://do/status"));
+
+      expect(response.status).toBe(200);
+      expect(status.status).toBe(200);
+      expect(await status.json()).toMatchObject({ state: { status: "active", startTime: new Date().toISOString() } });
+    });
+
+    it("does not start a new session while the previous session is being disposed", async () => {
+      storageGetSpy.mockResolvedValue(createMockTrackerState());
+      let releaseDisposal: (() => void) | undefined;
+      let signalDisposal: (() => void) | undefined;
+      const disposalStarted = new Promise<void>((resolve) => {
+        signalDisposal = resolve;
+      });
+      const disposalBlocked = new Promise<void>((resolve) => {
+        releaseDisposal = resolve;
+      });
+      vi.spyOn(services.databaseService, "getGuildConfig").mockImplementation(async () => {
+        Preconditions.checkExists(signalDisposal)();
+        await disposalBlocked;
+        return aFakeGuildConfigRow();
+      });
+
+      const stop = liveTrackerDO.fetch(new Request("http://do/stop", { method: "POST" }));
+      await disposalStarted;
+      const start = await liveTrackerDO.fetch(
+        new Request("http://do/start", { method: "POST", body: JSON.stringify(createMockStartData()) }),
+      );
+      Preconditions.checkExists(releaseDisposal)();
+      expect((await stop).status).toBe(200);
+      expect(start.status).toBe(409);
+    });
+
+    it.each(["success", "failure"])(
+      "does not let an old in-flight alarm overwrite or reschedule a restarted tracker on %s",
+      async (result) => {
+        let persisted: LiveTrackerState | null = createAlarmTestTrackerState();
+        storageGetSpy.mockImplementation(async (key) =>
+          Promise.resolve(key === "trackerState" ? structuredClone(persisted) : null),
+        );
+        storagePutSpy.mockImplementation(async (key, value) => {
+          if (key === "trackerState") {
+            persisted = structuredClone(value);
+          }
+          return Promise.resolve();
+        });
+        trackerDeleteSpy.mockImplementation(async () => {
+          persisted = null;
+          return Promise.resolve(3);
+        });
+        vi.spyOn(services.discordService, "updateDeferredReply").mockResolvedValue(apiMessage);
+        const editMessageSpy = vi.spyOn(services.discordService, "editMessage");
+        let releaseMatches: ((matches: MatchStats[]) => void) | undefined;
+        let rejectMatches: ((error: Error) => void) | undefined;
+        let signalSearch: (() => void) | undefined;
+        const searchStarted = new Promise<void>((resolve) => {
+          signalSearch = resolve;
+        });
+        const searchSpy = vi
+          .spyOn(services.haloService, "getSeriesFromDiscordQueue")
+          .mockImplementationOnce(async () => {
+            Preconditions.checkExists(signalSearch)();
+            return await new Promise<MatchStats[]>((resolve, reject) => {
+              releaseMatches = resolve;
+              rejectMatches = reject;
+            });
+          })
+          .mockResolvedValue([]);
+
+        const alarm = liveTrackerDO.alarm();
+        await Promise.race([searchStarted, alarm]);
+        expect(searchSpy).toHaveBeenCalledOnce();
+        expect((await liveTrackerDO.fetch(new Request("http://do/stop", { method: "POST" }))).status).toBe(200);
+        vi.advanceTimersByTime(1);
+        expect(
+          (
+            await liveTrackerDO.fetch(
+              new Request("http://do/start", { method: "POST", body: JSON.stringify(createMockStartData()) }),
+            )
+          ).status,
+        ).toBe(200);
+        const restarted = structuredClone(persisted);
+        const scheduledCalls = storageSetAlarmSpy.mock.calls.length;
+        const editCalls = editMessageSpy.mock.calls.length;
+        if (result === "success") {
+          Preconditions.checkExists(releaseMatches)([]);
+        } else {
+          Preconditions.checkExists(rejectMatches)(new Error("source unavailable"));
+        }
+        await alarm;
+
+        expect(persisted).toEqual(restarted);
+        expect(storageSetAlarmSpy).toHaveBeenCalledTimes(scheduledCalls);
+        expect(editMessageSpy).toHaveBeenCalledTimes(editCalls);
+      },
+    );
+
     it("stops active tracker", async () => {
       const trackerState = createMockTrackerState();
       storageGetSpy.mockResolvedValue(trackerState);
@@ -1616,7 +1742,7 @@ describe("LiveTrackerDO", () => {
       const data: { success: boolean; state: unknown } = await response.json();
       expect(data.success).toBe(true);
       expect(data.state).toBeDefined();
-      expect(storageDeleteAllSpy).toHaveBeenCalled();
+      expect(trackerDeleteSpy).toHaveBeenCalledWith(["trackerState", "plannedMaps", "mapsCleared"]);
       expect(storageDeleteAlarmSpy).toHaveBeenCalled();
     });
 
@@ -1644,7 +1770,7 @@ describe("LiveTrackerDO", () => {
       expect(data.state).toBeDefined();
       expect(data.embedData).toBeUndefined();
       expect(getSeriesFromDiscordQueueSpy).not.toHaveBeenCalled();
-      expect(storageDeleteAllSpy).toHaveBeenCalled();
+      expect(trackerDeleteSpy).toHaveBeenCalledWith(["trackerState", "plannedMaps", "mapsCleared"]);
       expect(storageDeleteAlarmSpy).toHaveBeenCalled();
     });
   });
@@ -2574,7 +2700,7 @@ describe("LiveTrackerDO", () => {
         }),
       );
       expect(storageSetAlarmSpy).toHaveBeenCalled();
-      expect(storageDeleteAllSpy).not.toHaveBeenCalled();
+      expect(trackerDeleteSpy).not.toHaveBeenCalled();
     });
 
     it("stops tracker when persistent errors exceed threshold", async () => {
@@ -2592,7 +2718,7 @@ describe("LiveTrackerDO", () => {
       await liveTrackerDO.alarm();
 
       expect(storageDeleteAlarmSpy).toHaveBeenCalled();
-      expect(storageDeleteAllSpy).toHaveBeenCalled();
+      expect(trackerDeleteSpy).toHaveBeenCalledWith(["trackerState", "plannedMaps", "mapsCleared"]);
       expect(storageSetAlarmSpy).not.toHaveBeenCalled();
     });
 
@@ -2614,7 +2740,7 @@ describe("LiveTrackerDO", () => {
       await liveTrackerDO.alarm();
 
       expect(storageDeleteAlarmSpy).toHaveBeenCalled();
-      expect(storageDeleteAllSpy).toHaveBeenCalled();
+      expect(trackerDeleteSpy).toHaveBeenCalledWith(["trackerState", "plannedMaps", "mapsCleared"]);
       expect(storageSetAlarmSpy).not.toHaveBeenCalled();
     });
 
@@ -2641,7 +2767,7 @@ describe("LiveTrackerDO", () => {
         }),
       );
       expect(storageSetAlarmSpy).toHaveBeenCalled();
-      expect(storageDeleteAllSpy).not.toHaveBeenCalled();
+      expect(trackerDeleteSpy).not.toHaveBeenCalled();
     });
 
     it("creates new message when no live message exists", async () => {
@@ -5428,13 +5554,11 @@ describe("LiveTrackerDO", () => {
 
       await liveTrackerDO.alarm();
 
-      // deleteAll was called by dispose()
-      expect(storageDeleteAllSpy).toHaveBeenCalled();
-      // storagePut must not have been called after deleteAll (the finally block must be a no-op)
-      const deleteAllCallIndex = storagePutSpy.mock.invocationCallOrder.findIndex(
-        (order) => order > (storageDeleteAllSpy.mock.invocationCallOrder[0] ?? 0),
+      expect(trackerDeleteSpy).toHaveBeenCalled();
+      const deleteCallIndex = storagePutSpy.mock.invocationCallOrder.findIndex(
+        (order) => order > (trackerDeleteSpy.mock.invocationCallOrder[0] ?? 0),
       );
-      expect(deleteAllCallIndex).toBe(-1);
+      expect(deleteCallIndex).toBe(-1);
     });
   });
 });
