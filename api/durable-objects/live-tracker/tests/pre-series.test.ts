@@ -19,7 +19,7 @@ describe("LiveTrackerDO captured pre-series batch", () => {
   let env: Env;
   let storageGetSpy: MockInstance<(key: string) => Promise<LiveTrackerState | null>>;
   let storagePutSpy: MockInstance<DurableObjectStorage["put"]>;
-  let storageDeleteAllSpy: MockInstance<DurableObjectStorage["deleteAll"]>;
+  let storageDeleteSpy: MockInstance<DurableObjectStorage["delete"]>;
   let getMatchDetailsSpy: MockInstance<Services["haloService"]["getMatchDetails"]>;
   let getGuildMemberSpy: MockInstance<Services["discordService"]["getGuildMember"]>;
   let logErrorSpy: MockInstance<Services["logService"]["error"]>;
@@ -33,9 +33,11 @@ describe("LiveTrackerDO captured pre-series batch", () => {
     storageGetSpy = vi.spyOn(storage, "get");
     storageGetSpy.mockResolvedValue(aFakeLiveTrackerStateWith());
     storagePutSpy = vi.spyOn(storage, "put");
-    storageDeleteAllSpy = vi.spyOn(storage, "deleteAll").mockImplementation(async () => {
+    storage.transaction = async <T>(callback: (transaction: DurableObjectTransaction) => Promise<T>): Promise<T> =>
+      await callback({ ...storage, rollback: vi.fn() });
+    storageDeleteSpy = vi.spyOn(storage, "delete").mockImplementation(async () => {
       storageGetSpy.mockResolvedValue(null);
-      await Promise.resolve();
+      return Promise.resolve(3);
     });
     getMatchDetailsSpy = vi.spyOn(services.haloService, "getMatchDetails");
     getGuildMemberSpy = vi.spyOn(services.discordService, "getGuildMember");
@@ -141,7 +143,7 @@ describe("LiveTrackerDO captured pre-series batch", () => {
 
   it("returns not-found after a real stop removes the captured roster without retaining a marker", async () => {
     expect((await liveTrackerDO.fetch(new Request("https://live-tracker/stop"))).status).toBe(200);
-    expect(storageDeleteAllSpy).toHaveBeenCalledOnce();
+    expect(storageDeleteSpy).toHaveBeenCalledWith(["trackerState", "plannedMaps", "mapsCleared"]);
     const response = await liveTrackerDO.fetch(new Request("https://live-tracker/pre-series"));
     expect(response.status).toBe(404);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
