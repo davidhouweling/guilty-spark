@@ -97,6 +97,11 @@ describe("buildMatchHeaderMetadata", () => {
 });
 
 describe("buildSeriesHeaderMetadata", () => {
+  it("includes the source status when present", () => {
+    const metadata = buildSeriesHeaderMetadata(aSeriesWith({ sourceStatusLabel: "Stopped" }));
+    expect(metadata).toContainEqual({ label: "Series status", value: "Stopped" });
+  });
+
   it("shows end time for a completed series", () => {
     const metadata = buildSeriesHeaderMetadata(aSeriesWith({ isActive: false, endTime: "2026-01-01T00:30:00.000Z" }));
 

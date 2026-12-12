@@ -69,6 +69,8 @@ interface FakeSeriesOverrides {
   readonly subtitle?: string;
   readonly guildIconUrl?: string | null;
   readonly plannedMaps?: TrackerSeriesGroup["plannedMaps"] | undefined;
+  readonly sourceOutcome?: TrackerSeriesGroup["sourceOutcome"] | undefined;
+  readonly knownResultsIncomplete?: boolean | undefined;
 }
 
 export function aFakeTrackerSeriesGroupWith(overrides: FakeSeriesOverrides = {}): TrackerSeriesGroup {
@@ -83,6 +85,10 @@ export function aFakeTrackerSeriesGroupWith(overrides: FakeSeriesOverrides = {})
     subtitle: overrides.subtitle ?? "Best of 3",
     guildIconUrl: overrides.guildIconUrl ?? null,
     ...(overrides.plannedMaps !== undefined ? { plannedMaps: overrides.plannedMaps } : {}),
+    ...(overrides.sourceOutcome !== undefined ? { sourceOutcome: overrides.sourceOutcome } : {}),
+    ...(overrides.knownResultsIncomplete !== undefined
+      ? { knownResultsIncomplete: overrides.knownResultsIncomplete }
+      : {}),
   };
 }
 

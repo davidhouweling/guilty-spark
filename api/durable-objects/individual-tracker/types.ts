@@ -123,6 +123,8 @@ export interface IndividualTrackerSeriesGroup {
   guildIconUrl?: string | null;
   teams?: SeriesTeam[];
   plannedMaps?: LiveTrackerMap[] | undefined;
+  sourceOutcome?: "completed" | "stopped" | undefined;
+  knownResultsIncomplete?: boolean | undefined;
 }
 
 export interface PreSeriesPlayerInfo {
