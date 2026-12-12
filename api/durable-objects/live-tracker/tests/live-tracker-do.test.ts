@@ -1482,6 +1482,61 @@ describe("LiveTrackerDO", () => {
   });
 
   describe("handleResume()", () => {
+    it.each([
+      ["replacement", "legacy"],
+      ["replacement", "condensed"],
+      ["stop and restart", "legacy"],
+      ["stop and restart", "condensed"],
+    ])("does not broadcast or reschedule a late resume after %s (%s)", async (scenario, format) => {
+      let persisted: LiveTrackerState | null = createAlarmTestTrackerState({ status: "paused", isPaused: true });
+      storageGetSpy.mockImplementation(async (key) =>
+        Promise.resolve(key === "trackerState" ? structuredClone(persisted) : null),
+      );
+      storagePutSpy.mockImplementation(async (key, value) => {
+        if (key === "trackerState") {
+          persisted = structuredClone(value);
+        }
+        await Promise.resolve();
+      });
+      trackerDeleteSpy.mockImplementation(async () => {
+        persisted = null;
+        return await Promise.resolve(3);
+      });
+      const socket = aFakeWebSocket();
+      configureWebSocketRecipients([socket], format === "condensed" ? [socket] : []);
+      const started = Promise.withResolvers<boolean>();
+      const release = Promise.withResolvers<boolean>();
+      vi.spyOn(services.discordService, "getGuild")
+        .mockImplementationOnce(async () => {
+          started.resolve(true);
+          await release.promise;
+          return guild;
+        })
+        .mockResolvedValue(guild);
+      vi.spyOn(services.discordService, "updateDeferredReply").mockResolvedValue(apiMessage);
+      vi.spyOn(services.discordService, "editMessage").mockResolvedValue(apiMessage);
+      vi.spyOn(services.haloService, "getSeriesFromDiscordQueue").mockResolvedValue([]);
+      vi.spyOn(services.haloService, "getSeriesScore").mockReturnValue("0:0");
+
+      const resume = liveTrackerDO.fetch(new Request("http://do/resume", { method: "POST" }));
+      await Promise.race([started.promise, resume]);
+      if (scenario === "stop and restart") {
+        expect((await liveTrackerDO.fetch(new Request("http://do/stop", { method: "POST" }))).status).toBe(200);
+      }
+      vi.advanceTimersByTime(1);
+      const replacement = await liveTrackerDO.fetch(
+        new Request("http://do/start", { method: "POST", body: JSON.stringify(createMockStartData()) }),
+      );
+      expect(replacement.status).toBe(200);
+      const broadcasts = fakeWebSocketAdapter.broadcasts.length;
+      const alarmCalls = storageSetAlarmSpy.mock.calls.length;
+      release.resolve(true);
+
+      expect((await resume).status).toBe(409);
+      expect(fakeWebSocketAdapter.broadcasts).toHaveLength(broadcasts);
+      expect(storageSetAlarmSpy).toHaveBeenCalledTimes(alarmCalls);
+    });
+
     it("resumes paused tracker", async () => {
       const trackerState = createMockTrackerState();
       trackerState.status = "paused";

@@ -502,6 +502,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     await this.setState(trackerState);
     const stateSnapshot = this.serializeStateSnapshot(trackerState);
 
+    if (this.disposedSessions.has(trackerState.startTime)) {
+      return new Response("Tracker was stopped or replaced during resume", { status: 409 });
+    }
     await this.state.storage.setAlarm(addMilliseconds(new Date(), ALARM_INTERVAL_MS).getTime());
 
     if (Object.keys(trackerState.discoveredMatches).length > 0) {
@@ -2011,6 +2014,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     recipients: readonly WebSocket[],
   ): Promise<void> {
     const message = await this.stateMessage(state, includeRawMatches);
+    if (state.status !== "stopped" && this.disposedSessions.has(state.startTime)) {
+      return;
+    }
     this.webSocketAdapter.broadcast(this.state, message, recipients);
   }
 
