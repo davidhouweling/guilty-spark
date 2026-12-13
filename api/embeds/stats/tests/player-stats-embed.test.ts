@@ -17,6 +17,7 @@ import {
   createPlayerStatsNoQualifyingGamesResponse,
   getWebPlayerStatsUrl,
   getPlayerStatsStateFromMessage,
+  getPlayerStatsMetricsForAggregation,
 } from "../player-stats-embed";
 import {
   aFakeLeaderboardPlayerRelationshipRow,
@@ -93,6 +94,12 @@ describe("createPlayerStatsRelationshipEmbeds()", () => {
 });
 
 describe("createPlayerStatsEmbeds()", () => {
+  it("keeps leaderboard-only medal metrics out of player stat totals", () => {
+    const metrics = getPlayerStatsMetricsForAggregation(LeaderboardMetricAggregation.Total);
+    expect(metrics).toContain(LeaderboardMetric.MythicMedals);
+    expect(metrics).not.toContain(LeaderboardMetric.StickMedals);
+  });
+
   it("renders all avg-per-game metrics, including team objective contribution, without throwing", () => {
     const stats = aFakeLeaderboardPlayerStatsRow({ ObjectiveTeamContribution: 0.42 });
 

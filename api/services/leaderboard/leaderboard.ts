@@ -14,6 +14,7 @@ import {
   LeaderboardMetric,
   LeaderboardWindow,
   getLeaderboardMetricAggregation,
+  isMedalLeaderboardMetric,
 } from "@guilty-spark/shared/halo/leaderboard";
 import type { LeaderboardMetricAggregation } from "@guilty-spark/shared/halo/leaderboard";
 import type { PlayerCompareResponse, PlayerStatsResponse } from "@guilty-spark/shared/contracts/stats/player";
@@ -246,7 +247,7 @@ export class LeaderboardService {
     let totalPlayers: number | null = null;
 
     if (selectedStats != null) {
-      const allMetrics = Object.values(LeaderboardMetric);
+      const allMetrics = Object.values(LeaderboardMetric).filter((metric) => !isMedalLeaderboardMetric(metric));
       const metricRanks = await this.getLeaderboardPlayerMetricRanks({
         guildId: discovery.selectedGuildId,
         xboxXuid: player.xuid,

@@ -19,6 +19,7 @@ import {
   getLeaderboardMetricFamiliesForAggregation,
   getLeaderboardObjectiveDescriptorByMetric,
   resolveLeaderboardMetric,
+  isMedalLeaderboardMetric,
   isObjectiveLeaderboardMetric,
 } from "@guilty-spark/shared/halo/leaderboard";
 import { LeaderboardPlayerRelationshipMetric } from "@guilty-spark/shared/halo/leaderboard-formatting";
@@ -239,9 +240,9 @@ const PLAYER_METRIC_VALUE_GETTERS = new Map<LeaderboardMetric, (stats: Leaderboa
 export function getPlayerStatsMetricsForAggregation(
   aggregation: LeaderboardMetricAggregation,
 ): readonly LeaderboardMetric[] {
-  return getLeaderboardMetricFamiliesForAggregation(aggregation).map((family) =>
-    resolveLeaderboardMetric(family, aggregation),
-  );
+  return getLeaderboardMetricFamiliesForAggregation(aggregation)
+    .map((family) => resolveLeaderboardMetric(family, aggregation))
+    .filter((metric) => !isMedalLeaderboardMetric(metric));
 }
 
 export function createQueueSelectOptions(

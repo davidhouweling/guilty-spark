@@ -21,6 +21,7 @@ export enum LeaderboardMetric {
   MythicMedals = "MYTHIC_MEDALS",
   AvgMythicMedalsPerSeries = "AVG_MYTHIC_MEDALS_PER_SERIES",
   AvgMythicMedalsPerGame = "AVG_MYTHIC_MEDALS_PER_GAME",
+  StickMedals = "STICK_MEDALS",
   ObjectiveTime = "OBJECTIVE_TIME",
   AvgObjectiveTimePerGame = "AVG_OBJECTIVE_TIME_PER_GAME",
   ObjectiveTeamContribution = "OBJECTIVE_TEAM_CONTRIBUTION",
@@ -103,6 +104,22 @@ export enum LeaderboardMetric {
 
 export type LeaderboardMetricComparisonDirection = "asc" | "desc";
 
+export type LeaderboardMedalMetric = LeaderboardMetric.StickMedals;
+
+const LEADERBOARD_MEDAL_IDS = new Map<LeaderboardMedalMetric, number>([[LeaderboardMetric.StickMedals, 3655682764]]);
+
+export function isMedalLeaderboardMetric(metric: LeaderboardMetric): metric is LeaderboardMedalMetric {
+  return metric === LeaderboardMetric.StickMedals;
+}
+
+export function getLeaderboardMedalId(metric: LeaderboardMedalMetric): number {
+  const medalId = LEADERBOARD_MEDAL_IDS.get(metric);
+  if (medalId == null) {
+    throw new Error(`Missing medal ID for metric "${metric}"`);
+  }
+  return medalId;
+}
+
 export function getLeaderboardMetricComparisonDirection(
   metric: LeaderboardMetric,
 ): LeaderboardMetricComparisonDirection {
@@ -126,6 +143,7 @@ export enum LeaderboardMetricFamily {
   GameWins = "GAME_WINS",
   MedalPoints = "MEDAL_POINTS",
   MythicMedals = "MYTHIC_MEDALS",
+  StickMedals = "STICK_MEDALS",
   ObjectiveTime = "OBJECTIVE_TIME",
   ObjectiveTeamContribution = "OBJECTIVE_TEAM_CONTRIBUTION",
   WinPercentage = "WIN_PERCENTAGE",
@@ -190,6 +208,7 @@ export const LEADERBOARD_METRIC_FAMILIES_IN_DISPLAY_ORDER: readonly LeaderboardM
   LeaderboardMetricFamily.ObjectiveTeamContribution,
   LeaderboardMetricFamily.MedalPoints,
   LeaderboardMetricFamily.MythicMedals,
+  LeaderboardMetricFamily.StickMedals,
   LeaderboardMetricFamily.FlagCaptures,
   LeaderboardMetricFamily.FlagCaptureAssists,
   LeaderboardMetricFamily.FlagGrabs,
@@ -561,6 +580,9 @@ export function getLeaderboardMetricFamily(metric: LeaderboardMetric): Leaderboa
     case LeaderboardMetric.AvgMythicMedalsPerGame: {
       return LeaderboardMetricFamily.MythicMedals;
     }
+    case LeaderboardMetric.StickMedals: {
+      return LeaderboardMetricFamily.StickMedals;
+    }
     case LeaderboardMetric.ObjectiveTime:
     case LeaderboardMetric.AvgObjectiveTimePerGame: {
       return LeaderboardMetricFamily.ObjectiveTime;
@@ -693,6 +715,9 @@ export function getLeaderboardFamilyAggregations(
     case LeaderboardMetricFamily.SeriesWins:
     case LeaderboardMetricFamily.GamesPlayed:
     case LeaderboardMetricFamily.GameWins: {
+      return [LeaderboardMetricAggregation.Total];
+    }
+    case LeaderboardMetricFamily.StickMedals: {
       return [LeaderboardMetricAggregation.Total];
     }
     case LeaderboardMetricFamily.MedalPoints:
@@ -835,6 +860,9 @@ export function resolveLeaderboardMetric(
     }
     case LeaderboardMetricFamily.GameWins: {
       return LeaderboardMetric.GameWins;
+    }
+    case LeaderboardMetricFamily.StickMedals: {
+      return LeaderboardMetric.StickMedals;
     }
     case LeaderboardMetricFamily.MedalPoints: {
       return resolveAggregationMetric(
@@ -1017,6 +1045,9 @@ export function getLeaderboardMetricFamilyLabel(family: LeaderboardMetricFamily)
     }
     case LeaderboardMetricFamily.MythicMedals: {
       return "Mythic medals";
+    }
+    case LeaderboardMetricFamily.StickMedals: {
+      return "Stick medals";
     }
     case LeaderboardMetricFamily.ObjectiveTime: {
       return "Objective time";

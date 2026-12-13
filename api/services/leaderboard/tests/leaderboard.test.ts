@@ -1456,6 +1456,7 @@ describe("LeaderboardService", () => {
         queueChannelIds: ["queue-1"],
       }),
     );
+    expect(getMetricRanksSpy.mock.calls[0]?.[0].metrics).not.toContain(LeaderboardMetric.StickMedals);
     expect(getHeadToHeadSummariesSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         queueChannelId: null,
