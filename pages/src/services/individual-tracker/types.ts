@@ -188,8 +188,6 @@ export interface IndividualTrackerService {
   listTrackers(): Promise<TrackersResponse>;
   startTracker(req: StartTrackerRequest): Promise<StartTrackerResponse>;
   stopTracker(trackerId: string): Promise<void>;
-  pauseTracker(trackerId: string): Promise<TrackerResponse>;
-  resumeTracker(trackerId: string): Promise<TrackerResponse>;
   selectActive(trackerId: string): Promise<TrackerResponse>;
   getTrackerStatus(trackerId: string): Promise<TrackerResponse>;
   searchGamertag(query: string): Promise<TrackerSearchResult | null>;

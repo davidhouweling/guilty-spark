@@ -226,18 +226,6 @@ export class LiveTrackersPresenter {
       });
     }
 
-    if (status === "paused" && trackerId != null) {
-      actions.push({
-        label: "Resume",
-        primary: true,
-        disabled: snapshot.busy,
-        loading: snapshot.busy,
-        onClick: (): void => {
-          void this.resumeTracker(trackerId);
-        },
-      });
-    }
-
     // Secondary actions
     if (trackerItems.length > 1 && !isLive) {
       actions.push({
@@ -593,21 +581,6 @@ export class LiveTrackersPresenter {
       this.updateSnapshot((s) => ({
         ...s,
         errorMessage: error instanceof Error ? error.message : "Failed to stop tracker.",
-      }));
-    } finally {
-      this.updateSnapshot((s) => ({ ...s, busy: false }));
-    }
-  }
-
-  private async resumeTracker(trackerId: string): Promise<void> {
-    this.updateSnapshot((s) => ({ ...s, busy: true, errorMessage: null }));
-    try {
-      await this.config.individualTrackerService.resumeTracker(trackerId);
-      await this.refresh();
-    } catch (error) {
-      this.updateSnapshot((s) => ({
-        ...s,
-        errorMessage: error instanceof Error ? error.message : "Failed to resume tracker.",
       }));
     } finally {
       this.updateSnapshot((s) => ({ ...s, busy: false }));

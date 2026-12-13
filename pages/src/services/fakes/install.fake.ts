@@ -38,7 +38,7 @@ export async function installFakeServices(): Promise<FakeServices> {
           trackerId: "fake-tracker-2",
           gamertag: "Master Chief",
           xuid: "2533274800000002",
-          status: "paused",
+          status: "active",
           isLive: false,
         }),
         aFakeTrackerWith({

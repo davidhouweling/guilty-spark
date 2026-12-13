@@ -153,38 +153,6 @@ export class RealIndividualTrackerService implements IndividualTrackerService {
     await stopTrackerContract.fromResponse(response);
   }
 
-  public async pauseTracker(trackerId: string): Promise<TrackerResponse> {
-    const response = await fetch(this.buildUrl(`/api/individual-tracker/${encodeURIComponent(trackerId)}/pause`), {
-      credentials: "include",
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-    });
-
-    if (!response.ok) {
-      throw await this.readError(response);
-    }
-
-    return trackerContract.fromResponse(response);
-  }
-
-  public async resumeTracker(trackerId: string): Promise<TrackerResponse> {
-    const response = await fetch(this.buildUrl(`/api/individual-tracker/${encodeURIComponent(trackerId)}/resume`), {
-      credentials: "include",
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-    });
-
-    if (!response.ok) {
-      throw await this.readError(response);
-    }
-
-    return trackerContract.fromResponse(response);
-  }
-
   public async selectActive(trackerId: string): Promise<TrackerResponse> {
     const response = await fetch(this.buildUrl("/api/individual-tracker/manage/select-active"), {
       credentials: "include",
