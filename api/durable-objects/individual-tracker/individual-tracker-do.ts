@@ -21,8 +21,6 @@ import type {
   TrackerImportResult,
 } from "@guilty-spark/shared/contracts/individual-tracker/tracker";
 import {
-  individualTrackerPauseContract,
-  individualTrackerResumeContract,
   individualTrackerStartContract,
   individualTrackerStartRequestSchema,
   individualTrackerStopContract,
@@ -583,12 +581,6 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
         switch (action) {
           case "start": {
             return await this.withStateLock(async () => this.handleStartAndImport(request));
-          }
-          case "pause": {
-            return await this.withStateLock(async () => this.handlePause());
-          }
-          case "resume": {
-            return await this.withStateLock(async () => this.handleResume());
           }
           case "stop": {
             return await this.withStateLock(async () => this.handleStop());
@@ -1821,59 +1813,6 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
         ]),
       );
     }
-  }
-
-  private async handlePause(): Promise<Response> {
-    const trackerState = await this.getState();
-    if (!trackerState) {
-      return new Response("Not Found", { status: 404 });
-    }
-
-    trackerState.isPaused = true;
-    trackerState.status = "paused";
-    trackerState.lastUpdateTime = new Date().toISOString();
-    await this.setState(trackerState);
-    if (trackerState.activeSeries?.followedSource == null) {
-      await this.state.storage.deleteAlarm();
-    } else {
-      await this.state.storage.setAlarm(Date.now());
-    }
-    await this.broadcastViewState(trackerState);
-
-    this.logService.info(
-      "IndividualTracker: tracker paused",
-      new Map([
-        ["trackerId", trackerState.trackerId],
-        ["gamertag", trackerState.gamertag],
-      ]),
-    );
-
-    return individualTrackerPauseContract.toResponse({ success: true, state: this.sanitizeState(trackerState) });
-  }
-
-  private async handleResume(): Promise<Response> {
-    const trackerState = await this.getState();
-    if (!trackerState) {
-      return new Response("Not Found", { status: 404 });
-    }
-
-    trackerState.isPaused = false;
-    trackerState.status = "active";
-    trackerState.lastUpdateTime = new Date().toISOString();
-    await this.setState(trackerState);
-    const resumeAlarmDelay = this.hasPendingRecompute(trackerState) ? 0 : ALARM_INTERVAL_MS;
-    await this.state.storage.setAlarm(addMilliseconds(new Date(), resumeAlarmDelay).getTime());
-    await this.broadcastViewState(trackerState);
-
-    this.logService.info(
-      "IndividualTracker: tracker resumed",
-      new Map([
-        ["trackerId", trackerState.trackerId],
-        ["gamertag", trackerState.gamertag],
-      ]),
-    );
-
-    return individualTrackerResumeContract.toResponse({ success: true, state: this.sanitizeState(trackerState) });
   }
 
   private async handleStop(): Promise<Response> {
