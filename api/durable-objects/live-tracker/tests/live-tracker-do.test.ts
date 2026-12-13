@@ -4790,6 +4790,119 @@ describe("LiveTrackerDO", () => {
   });
 
   describe("Refresh Lock Mechanism", () => {
+    it.each(["alarm", "manual"])("waits for an in-flight %s before performing the completion lookup", async (kind) => {
+      let storedState = createAlarmTestTrackerState();
+      const completionRead = Promise.withResolvers<boolean>();
+      let expectingCompletion = false;
+      storageGetSpy.mockImplementation(async (key) => {
+        if (key === "trackerState" && expectingCompletion) {
+          completionRead.resolve(true);
+        }
+        return Promise.resolve(key === "trackerState" ? structuredClone(storedState) : null);
+      });
+      storagePutSpy.mockImplementation(async (key, value) => {
+        if (key === "trackerState") {
+          storedState = structuredClone(value);
+        }
+        await Promise.resolve();
+      });
+      vi.spyOn(services.discordService, "editMessage").mockResolvedValue(apiMessage);
+      const started = Promise.withResolvers<boolean>();
+      const release = Promise.withResolvers<boolean>();
+      const seriesSpy = vi.spyOn(services.haloService, "getSeriesFromDiscordQueue");
+      seriesSpy.mockImplementationOnce(async () => {
+        started.resolve(true);
+        await release.promise;
+        return [];
+      });
+      seriesSpy.mockResolvedValue([]);
+
+      const earlier =
+        kind === "alarm"
+          ? liveTrackerDO.alarm()
+          : liveTrackerDO.fetch(new Request("http://do/refresh", { method: "POST" }));
+      await started.promise;
+      expectingCompletion = true;
+      const completion = liveTrackerDO.fetch(
+        new Request("http://do/refresh", { method: "POST", body: JSON.stringify({ matchCompleted: true }) }),
+      );
+      await completionRead.promise;
+      expect(seriesSpy).toHaveBeenCalledTimes(1);
+      const competing = await liveTrackerDO.fetch(new Request("http://do/refresh", { method: "POST" }));
+      expect(competing.status).toBe(409);
+      release.resolve(true);
+      await earlier;
+      const response = await completion;
+
+      expect(response.status).toBe(200);
+      expect(seriesSpy).toHaveBeenCalledTimes(2);
+      expect(seriesSpy).toHaveBeenLastCalledWith(expect.anything(), true, { bypassHistoryCache: true });
+    });
+
+    it("does not refresh a replacement session while completion waits for an old alarm", async () => {
+      let persisted: LiveTrackerState | null = createAlarmTestTrackerState();
+      const completionRead = Promise.withResolvers<boolean>();
+      let expectingCompletion = false;
+      storageGetSpy.mockImplementation(async (key) => {
+        if (key === "trackerState" && expectingCompletion) {
+          completionRead.resolve(true);
+        }
+        return Promise.resolve(key === "trackerState" ? structuredClone(persisted) : null);
+      });
+      storagePutSpy.mockImplementation(async (key, value) => {
+        if (key === "trackerState") {
+          persisted = structuredClone(value);
+        }
+        await Promise.resolve();
+      });
+      vi.spyOn(services.discordService, "updateDeferredReply").mockResolvedValue(apiMessage);
+      vi.spyOn(services.discordService, "editMessage").mockResolvedValue(apiMessage);
+      const started = Promise.withResolvers<boolean>();
+      const release = Promise.withResolvers<boolean>();
+      const seriesSpy = vi.spyOn(services.haloService, "getSeriesFromDiscordQueue");
+      seriesSpy.mockImplementationOnce(async () => {
+        started.resolve(true);
+        await release.promise;
+        return [];
+      });
+      seriesSpy.mockResolvedValue([]);
+
+      const alarm = liveTrackerDO.alarm();
+      await started.promise;
+      expectingCompletion = true;
+      const completion = liveTrackerDO.fetch(
+        new Request("http://do/refresh", { method: "POST", body: JSON.stringify({ matchCompleted: true }) }),
+      );
+      await completionRead.promise;
+      vi.advanceTimersByTime(1);
+      const replacement = await liveTrackerDO.fetch(
+        new Request("http://do/start", { method: "POST", body: JSON.stringify(createMockStartData()) }),
+      );
+      expect(replacement.status).toBe(200);
+      const replacementState = structuredClone(persisted);
+      release.resolve(true);
+      await alarm;
+
+      expect((await completion).status).toBe(409);
+      expect(persisted).toEqual(replacementState);
+      expect(seriesSpy.mock.calls.some(([, , options]) => options?.bypassHistoryCache === true)).toBe(false);
+    });
+
+    it("clears an orphaned refresh lock before completion", async () => {
+      const state = createMockTrackerState();
+      state.refreshInProgress = true;
+      state.refreshStartedAt = new Date().toISOString();
+      storageGetSpy.mockResolvedValue(state);
+      const seriesSpy = vi.spyOn(services.haloService, "getSeriesFromDiscordQueue").mockResolvedValue([]);
+
+      const response = await liveTrackerDO.fetch(
+        new Request("http://do/refresh", { method: "POST", body: JSON.stringify({ matchCompleted: true }) }),
+      );
+
+      expect(response.status).toBe(200);
+      expect(seriesSpy).toHaveBeenCalledWith(expect.anything(), true, { bypassHistoryCache: true });
+    });
+
     describe("handleRefresh() lock behavior", () => {
       it("prevents concurrent refresh requests", async () => {
         // Create state with lock already set

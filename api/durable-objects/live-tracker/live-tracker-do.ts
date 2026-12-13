@@ -93,6 +93,8 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
   private readonly webSocketAdapter: WebSocketHibernationAdapter;
   private readonly disposedSessions = new Set<string>();
   private disposal: Promise<void> | null = null;
+  private readonly refreshOperations = new Set<Promise<void>>();
+  private completionInProgress = false;
 
   constructor(
     state: DurableObjectState,
@@ -184,6 +186,17 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
   }
 
   async alarm(): Promise<void> {
+    if (this.completionInProgress) {
+      const state = await this.getState();
+      if (state?.status === "active" && !state.isPaused) {
+        await this.state.storage.setAlarm(addMilliseconds(new Date(), this.getNextAlarmInterval(state)).getTime());
+      }
+      return;
+    }
+    await this.trackRefreshOperation(async () => this.runAlarm());
+  }
+
+  private async runAlarm(): Promise<void> {
     await Sentry.withScope(async () => {
       Sentry.setTag("durableObject", "LiveTrackerDO");
       Sentry.setTag("method", "alarm");
@@ -550,7 +563,67 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
   }
 
   private async handleRefresh(request: Request): Promise<Response> {
-    const trackerState = await this.getState();
+    let body: LiveTrackerRefreshRequest = {};
+    try {
+      const text = await request.text();
+      if (text && text.trim() !== "") {
+        body = liveTrackerRefreshRequestSchema.parse(JSON.parse(text));
+      }
+    } catch (error) {
+      this.logService.warn(
+        "LiveTracker: Failed to parse refresh request body, using defaults",
+        new Map([["error", String(error)]]),
+      );
+    }
+
+    if (this.completionInProgress) {
+      return this.createRefreshInProgressResponse();
+    }
+    if (body.matchCompleted === true) {
+      return await this.refreshOnCompletion(body);
+    }
+    return await this.trackRefreshOperation(async () => this.refreshTracker(body));
+  }
+
+  private async trackRefreshOperation<T>(operation: () => Promise<T>): Promise<T> {
+    const result = operation();
+    const finished = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.refreshOperations.add(finished);
+    try {
+      return await result;
+    } finally {
+      this.refreshOperations.delete(finished);
+    }
+  }
+
+  private async refreshOnCompletion(body: LiveTrackerRefreshRequest): Promise<Response> {
+    this.completionInProgress = true;
+    try {
+      const initialState = await this.getState();
+      if (initialState == null) {
+        return new Response("Not Found", { status: 404 });
+      }
+      await Promise.all(this.refreshOperations);
+      const currentState = await this.getState();
+      if (currentState?.startTime !== initialState.startTime) {
+        return new Response("Tracker stopped or replaced during completion refresh", { status: 409 });
+      }
+      if (currentState.refreshInProgress === true) {
+        this.logService.warn("LiveTracker: Clearing orphaned refresh lock during completion");
+        currentState.refreshInProgress = false;
+        currentState.refreshStartedAt = undefined;
+      }
+      return await this.refreshTracker(body, currentState);
+    } finally {
+      this.completionInProgress = false;
+    }
+  }
+
+  private async refreshTracker(body: LiveTrackerRefreshRequest, existingState?: LiveTrackerState): Promise<Response> {
+    const trackerState = existingState ?? (await this.getState());
     if (!trackerState) {
       return new Response("Not Found", { status: 404 });
     }
@@ -565,20 +638,6 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     await this.setState(trackerState);
 
     try {
-      let body: LiveTrackerRefreshRequest = {};
-
-      try {
-        const text = await request.text();
-        if (text && text.trim() !== "") {
-          body = liveTrackerRefreshRequestSchema.parse(JSON.parse(text));
-        }
-      } catch (error) {
-        this.logService.warn(
-          "LiveTracker: Failed to parse refresh request body, using defaults",
-          new Map([["error", String(error)]]),
-        );
-      }
-
       if (trackerState.status === "stopped") {
         return new Response("Cannot refresh stopped tracker", { status: 400 });
       }
