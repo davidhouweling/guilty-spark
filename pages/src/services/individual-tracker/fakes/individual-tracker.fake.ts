@@ -243,16 +243,6 @@ export class FakeIndividualTrackerService implements IndividualTrackerService {
     this.trackers = this.trackers.filter((tracker) => tracker.trackerId !== trackerId);
   }
 
-  public async pauseTracker(trackerId: string): Promise<TrackerResponse> {
-    await Promise.resolve();
-    return { tracker: this.mutateTrackerStatus(trackerId, "paused") };
-  }
-
-  public async resumeTracker(trackerId: string): Promise<TrackerResponse> {
-    await Promise.resolve();
-    return { tracker: this.mutateTrackerStatus(trackerId, "active") };
-  }
-
   public async selectActive(trackerId: string): Promise<TrackerResponse> {
     await Promise.resolve();
     this.trackers = this.trackers.map((tracker) => ({ ...tracker, isLive: tracker.trackerId === trackerId }));
@@ -415,19 +405,6 @@ export class FakeIndividualTrackerService implements IndividualTrackerService {
 
   private findTracker(trackerId: string): Tracker {
     return this.trackers.find((tracker) => tracker.trackerId === trackerId) ?? aFakeTrackerWith({ trackerId });
-  }
-
-  private mutateTrackerStatus(trackerId: string, status: Tracker["status"]): Tracker {
-    const existing = this.trackers.find((tracker) => tracker.trackerId === trackerId);
-    const updated = aFakeTrackerWith({
-      trackerId,
-      gamertag: existing?.gamertag ?? "Fake Spartan",
-      xuid: existing?.xuid ?? "2533274800000001",
-      isLive: existing?.isLive ?? false,
-      status,
-    });
-    this.trackers = this.trackers.map((tracker) => (tracker.trackerId === trackerId ? updated : tracker));
-    return updated;
   }
 }
 

@@ -184,30 +184,6 @@ describe("RealIndividualTrackerService", () => {
     );
   });
 
-  it("pauses a tracker with credentials", async () => {
-    fetchSpy.mockResolvedValueOnce(jsonResponse({ tracker: FAKE_TRACKER }));
-
-    const result = await service.pauseTracker("tracker-1");
-
-    expect(fetchSpy).toHaveBeenCalledWith(
-      "https://api.example.com/api/individual-tracker/tracker-1/pause",
-      expect.objectContaining({ credentials: "include", method: "POST" }),
-    );
-    expect(result).toEqual({ tracker: FAKE_TRACKER });
-  });
-
-  it("resumes a tracker with credentials", async () => {
-    fetchSpy.mockResolvedValueOnce(jsonResponse({ tracker: FAKE_TRACKER }));
-
-    const result = await service.resumeTracker("tracker-1");
-
-    expect(fetchSpy).toHaveBeenCalledWith(
-      "https://api.example.com/api/individual-tracker/tracker-1/resume",
-      expect.objectContaining({ credentials: "include", method: "POST" }),
-    );
-    expect(result).toEqual({ tracker: FAKE_TRACKER });
-  });
-
   it("selects the active tracker with a JSON body", async () => {
     fetchSpy.mockResolvedValueOnce(jsonResponse({ tracker: FAKE_TRACKER }));
 

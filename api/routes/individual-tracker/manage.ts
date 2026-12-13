@@ -23,11 +23,7 @@ import type {
   EditSeriesRequest,
   SelectMatchesRequest,
 } from "@guilty-spark/shared/contracts/individual-tracker/tracker";
-import {
-  individualTrackerPauseContract,
-  individualTrackerResumeContract,
-  individualTrackerStopContract,
-} from "@guilty-spark/shared/contracts/durable-objects/individual-tracker/lifecycle";
+import { individualTrackerStopContract } from "@guilty-spark/shared/contracts/durable-objects/individual-tracker/lifecycle";
 import type {
   IndividualTrackerDoState,
   IndividualTrackerStartRequest,
@@ -82,22 +78,6 @@ class RefreshTrackerConflictError extends Error {
 function userTrackerDoStub(env: Env, userId: string): DurableObjectStub {
   const doId = env.USER_TRACKER_DO.idFromName(userId);
   return env.USER_TRACKER_DO.get(doId);
-}
-
-async function pauseTrackerDo(env: Env, userId: string, trackerId: string): Promise<IndividualTrackerDoState> {
-  const stub = trackerDoStub(env, userId, trackerId);
-  const response = await stub.fetch("http://do/pause", { method: "POST" });
-  assertDoOk(response);
-  const result = await individualTrackerPauseContract.fromResponse(response);
-  return result.state;
-}
-
-async function resumeTrackerDo(env: Env, userId: string, trackerId: string): Promise<IndividualTrackerDoState> {
-  const stub = trackerDoStub(env, userId, trackerId);
-  const response = await stub.fetch("http://do/resume", { method: "POST" });
-  assertDoOk(response);
-  const result = await individualTrackerResumeContract.fromResponse(response);
-  return result.state;
 }
 
 async function stopTrackerDo(env: Env, userId: string, trackerId: string): Promise<void> {
@@ -380,102 +360,6 @@ export const trackerManageRoutesRegisterHandler: RoutesRegisterHandler = (router
     } catch (error) {
       logService.error(error, new Map([["context", "Individual tracker stop error"]]));
       return errorContract.toResponse({ error: "Failed to stop tracker" }, { status: 500, noStore: true });
-    }
-  });
-
-  router.post("/api/individual-tracker/:trackerId/pause", async (request, env: Env) => {
-    const services = installServices({ env });
-    const { authService, individualTrackerService, logService } = services;
-
-    try {
-      const auth = await requireSession(request, authService);
-      if (!auth.ok) {
-        return auth.response;
-      }
-
-      const parsedParams = parsePathParams(request.params, trackerParamsSchema, "Invalid tracker id");
-      if (!parsedParams.success) {
-        return parsedParams.response;
-      }
-      const { trackerId } = parsedParams.data;
-
-      let tracker: IndividualTrackersRow;
-      try {
-        tracker = await individualTrackerService.getOwnedTracker(auth.session.userId, trackerId);
-      } catch (error) {
-        if (error instanceof TrackerNotFoundError) {
-          return errorContract.toResponse({ error: "Tracker not found" }, { status: 404, noStore: true });
-        }
-        throw error;
-      }
-
-      const state = await pauseTrackerDo(env, auth.session.userId, tracker.TrackerId);
-      const paused = await individualTrackerService.markTrackerStatus(tracker, "paused");
-      await nudgeUserTrackerDoBestEffort(
-        env,
-        {
-          userId: auth.session.userId,
-          trackerId: tracker.TrackerId,
-          lastUpdateTime: state.lastUpdateTime,
-        },
-        logService,
-        "pause",
-      );
-
-      logService.info("Individual tracker paused", new Map([["trackerId", tracker.TrackerId]]));
-
-      return trackerContract.toResponse({ tracker: toTracker(paused, state) }, { noStore: true });
-    } catch (error) {
-      logService.error(error, new Map([["context", "Individual tracker pause error"]]));
-      return errorContract.toResponse({ error: "Failed to pause tracker" }, { status: 500, noStore: true });
-    }
-  });
-
-  router.post("/api/individual-tracker/:trackerId/resume", async (request, env: Env) => {
-    const services = installServices({ env });
-    const { authService, individualTrackerService, logService } = services;
-
-    try {
-      const auth = await requireSession(request, authService);
-      if (!auth.ok) {
-        return auth.response;
-      }
-
-      const parsedParams = parsePathParams(request.params, trackerParamsSchema, "Invalid tracker id");
-      if (!parsedParams.success) {
-        return parsedParams.response;
-      }
-      const { trackerId } = parsedParams.data;
-
-      let tracker: IndividualTrackersRow;
-      try {
-        tracker = await individualTrackerService.getOwnedTracker(auth.session.userId, trackerId);
-      } catch (error) {
-        if (error instanceof TrackerNotFoundError) {
-          return errorContract.toResponse({ error: "Tracker not found" }, { status: 404, noStore: true });
-        }
-        throw error;
-      }
-
-      const state = await resumeTrackerDo(env, auth.session.userId, tracker.TrackerId);
-      const resumed = await individualTrackerService.markTrackerStatus(tracker, "active");
-      await nudgeUserTrackerDoBestEffort(
-        env,
-        {
-          userId: auth.session.userId,
-          trackerId: tracker.TrackerId,
-          lastUpdateTime: state.lastUpdateTime,
-        },
-        logService,
-        "resume",
-      );
-
-      logService.info("Individual tracker resumed", new Map([["trackerId", tracker.TrackerId]]));
-
-      return trackerContract.toResponse({ tracker: toTracker(resumed, state) }, { noStore: true });
-    } catch (error) {
-      logService.error(error, new Map([["context", "Individual tracker resume error"]]));
-      return errorContract.toResponse({ error: "Failed to resume tracker" }, { status: 500, noStore: true });
     }
   });
 
