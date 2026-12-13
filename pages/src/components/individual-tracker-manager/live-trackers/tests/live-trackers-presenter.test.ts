@@ -145,7 +145,7 @@ describe("LiveTrackersPresenter", () => {
     expect(items).toHaveLength(1);
 
     const actionLabels = presenter.getActions(items[0]).map((a) => a.label);
-    expect(actionLabels).toContain("Pause");
+    expect(actionLabels).not.toContain("Pause");
     expect(actionLabels).toContain("Stop tracker");
     expect(actionLabels).not.toContain("End series");
     expect(actionLabels).toContain("Match selection");
@@ -153,6 +153,32 @@ describe("LiveTrackersPresenter", () => {
     expect(actionLabels).not.toContain("Resume");
     expect(actionLabels).not.toContain("Start tracker");
 
+    presenter.dispose();
+  });
+
+  it("allows an already paused tracker to resume", async () => {
+    const tracker = aFakeTrackerWith({
+      trackerId: "t1",
+      gamertag: "Chief",
+      status: "paused",
+      isLive: true,
+      state: aFakeTrackerState({ trackerId: "t1", gamertag: "Chief", status: "paused" }),
+    });
+    const { presenter, service } = aHarness({ trackers: [tracker] });
+    const resumeSpy = vi.spyOn(service, "resumeTracker");
+    presenter.start();
+    presenter.setSessionContext("u1", null, null);
+    await presenter.refresh();
+
+    const [item] = presenter.getTrackerItems();
+    const actions = presenter.getActions(item);
+    expect(actions.map((action) => action.label)).not.toContain("Pause");
+    const resume = actions.find((action) => action.label === "Resume");
+    expect(resume).toBeDefined();
+    resume?.onClick();
+    await waitFor(() => {
+      expect(resumeSpy).toHaveBeenCalledWith("t1");
+    });
     presenter.dispose();
   });
 

@@ -264,8 +264,10 @@ describe("LiveTrackerEmbed", () => {
 
       const { actions } = liveTrackerEmbed;
 
-      expect(actions).toBeDefined();
-      expect(actions.length).toBeGreaterThan(0);
+      expect(actions[0]).toMatchObject({
+        type: ComponentType.ActionRow,
+        components: [{ custom_id: "btn_track_refresh" }],
+      });
     });
 
     it("appends Maps to the first action row when enabled", () => {
@@ -300,8 +302,10 @@ describe("LiveTrackerEmbed", () => {
 
       const { actions } = liveTrackerEmbed;
 
-      expect(actions).toBeDefined();
-      expect(actions.length).toBeGreaterThan(0);
+      expect(actions[0]).toMatchObject({
+        type: ComponentType.ActionRow,
+        components: [{ custom_id: "btn_track_refresh" }, { custom_id: "btn_track_resume" }],
+      });
     });
 
     it("creates no buttons for stopped state", () => {

@@ -291,10 +291,6 @@ export class LiveTrackerEmbed extends BaseTableEmbed {
       components.push(this.createButton(InteractionComponent.Refresh, "Refresh Now", ButtonStyle.Primary, "🔄"));
     }
 
-    if (status === "active" && !isPaused) {
-      components.push(this.createButton(InteractionComponent.Pause, "Pause", ButtonStyle.Secondary, "⏸️"));
-    }
-
     if (status === "paused" || isPaused) {
       components.push(this.createButton(InteractionComponent.Resume, "Resume", ButtonStyle.Primary, "▶️"));
     }

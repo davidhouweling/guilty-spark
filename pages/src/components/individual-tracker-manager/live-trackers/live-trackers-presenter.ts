@@ -260,18 +260,6 @@ export class LiveTrackersPresenter {
       });
     }
 
-    if (status === "active") {
-      actions.push({
-        label: "Pause",
-        disabled: snapshot.busy || trackerId == null,
-        onClick: (): void => {
-          if (trackerId != null) {
-            void this.pauseTracker(trackerId);
-          }
-        },
-      });
-    }
-
     if (status === "active" && trackerId != null) {
       actions.push({
         label: "Match selection",
@@ -605,21 +593,6 @@ export class LiveTrackersPresenter {
       this.updateSnapshot((s) => ({
         ...s,
         errorMessage: error instanceof Error ? error.message : "Failed to stop tracker.",
-      }));
-    } finally {
-      this.updateSnapshot((s) => ({ ...s, busy: false }));
-    }
-  }
-
-  private async pauseTracker(trackerId: string): Promise<void> {
-    this.updateSnapshot((s) => ({ ...s, busy: true, errorMessage: null }));
-    try {
-      await this.config.individualTrackerService.pauseTracker(trackerId);
-      await this.refresh();
-    } catch (error) {
-      this.updateSnapshot((s) => ({
-        ...s,
-        errorMessage: error instanceof Error ? error.message : "Failed to pause tracker.",
       }));
     } finally {
       this.updateSnapshot((s) => ({ ...s, busy: false }));
