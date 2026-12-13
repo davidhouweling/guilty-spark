@@ -39,8 +39,6 @@ import { aFakeUserTrackerDOWith } from "../../user-tracker/fakes/user-tracker-do
 import type {
   IndividualTrackerInternalState,
   IndividualTrackerStartResponse,
-  IndividualTrackerPauseResponse,
-  IndividualTrackerResumeResponse,
   IndividualTrackerStatusResponse,
   IndividualTrackerViewStateResponse,
   IndividualTrackerSelectMatchesResponse,
@@ -288,17 +286,23 @@ describe("IndividualTrackerDO", () => {
           body: JSON.stringify(createMockStartRequest({ selection })),
         }),
       );
-      const pause = individualTrackerDO.fetch(new Request("http://do/pause", { method: "POST" }));
+      const updatedGroups = [{ matchIds: ["m1", "m2"], titleOverride: "Caster", subtitleOverride: null }];
+      const update = individualTrackerDO.fetch(
+        new Request("http://do/select-matches", {
+          method: "PUT",
+          body: JSON.stringify({ matchIds: [], seriesGroups: updatedGroups, mergeExisting: true }),
+        }),
+      );
       expect(await individualTrackerStartContract.fromResponse(await start)).toMatchObject({
         importResult: { success: true },
       });
-      expect((await pause).status).toBe(200);
+      expect((await update).status).toBe(200);
       expect(lastPersistedState(storagePutSpy)).toMatchObject({
-        status: "paused",
+        status: "active",
         selectedMatchIds: ["m1", "m2"],
-        seriesGroupOverrides: selection.seriesGroups,
+        seriesGroupOverrides: updatedGroups,
       });
-      expect(storagePutSpy.mock.calls.map(([, state]) => state.status)).toEqual(["active", "active", "paused"]);
+      expect(storagePutSpy.mock.calls.map(([, state]) => state.status)).toEqual(["active", "active", "active"]);
       expect(ownerClientGetMatchStatsSpy).toHaveBeenCalledTimes(2);
     });
 
@@ -578,66 +582,11 @@ describe("IndividualTrackerDO", () => {
     });
   });
 
-  describe("handlePause()", () => {
-    it("sets state to paused and persists", async () => {
-      storageGetSpy.mockResolvedValue(aFakeIndividualTrackerInternalStateWith());
-
-      const response = await individualTrackerDO.fetch(new Request("http://do/pause", { method: "POST" }));
-
-      expect(response.status).toBe(200);
-      const body: IndividualTrackerPauseResponse = await response.json();
-      expect(body.state.status).toBe("paused");
-      expect(body.state.isPaused).toBe(true);
-      expect(storagePutSpy).toHaveBeenCalledWith(
-        "individualTrackerState",
-        expect.objectContaining({ status: "paused", isPaused: true }),
-      );
-    });
-
-    it("clears the alarm", async () => {
-      storageGetSpy.mockResolvedValue(aFakeIndividualTrackerInternalStateWith());
-
-      await individualTrackerDO.fetch(new Request("http://do/pause", { method: "POST" }));
-
-      expect(storageDeleteAlarmSpy).toHaveBeenCalled();
-    });
-
-    it("returns 404 when no state exists", async () => {
-      storageGetSpy.mockResolvedValue(null);
-
-      const response = await individualTrackerDO.fetch(new Request("http://do/pause", { method: "POST" }));
-
-      expect(response.status).toBe(404);
-    });
-  });
-
-  describe("handleResume()", () => {
-    it("sets state to active and persists", async () => {
-      storageGetSpy.mockResolvedValue(aFakeIndividualTrackerInternalStateWith({ status: "paused", isPaused: true }));
-
-      const response = await individualTrackerDO.fetch(new Request("http://do/resume", { method: "POST" }));
-
-      expect(response.status).toBe(200);
-      const body: IndividualTrackerResumeResponse = await response.json();
-      expect(body.state.status).toBe("active");
-      expect(body.state.isPaused).toBe(false);
-    });
-
-    it("schedules an alarm", async () => {
-      storageGetSpy.mockResolvedValue(aFakeIndividualTrackerInternalStateWith({ status: "paused", isPaused: true }));
-
-      await individualTrackerDO.fetch(new Request("http://do/resume", { method: "POST" }));
-
-      expect(storageSetAlarmSpy).toHaveBeenCalled();
-    });
-
-    it("returns 404 when no state exists", async () => {
-      storageGetSpy.mockResolvedValue(null);
-
-      const response = await individualTrackerDO.fetch(new Request("http://do/resume", { method: "POST" }));
-
-      expect(response.status).toBe(404);
-    });
+  it.each(["pause", "resume"])("does not handle the tracker %s action", async (action) => {
+    storageGetSpy.mockResolvedValue(aFakeIndividualTrackerInternalStateWith());
+    const response = await individualTrackerDO.fetch(new Request(`http://do/${action}`, { method: "POST" }));
+    expect(response.status).toBe(404);
+    expect(storagePutSpy).not.toHaveBeenCalled();
   });
 
   describe("handleStop()", () => {
@@ -4429,8 +4378,8 @@ describe("IndividualTrackerDO", () => {
       vi.spyOn(services.haloService, "getMapName").mockResolvedValue("Recharge");
       vi.spyOn(services.haloService, "getMapThumbnailUrlStrict").mockResolvedValue(null);
       expect((await individualTrackerDO.fetch(followRequest())).status).toBe(200);
-      expect((await individualTrackerDO.fetch(new Request("http://do/pause", { method: "POST" }))).status).toBe(200);
-      expect(storageSetAlarmSpy).toHaveBeenLastCalledWith(Date.now());
+      state.isPaused = true;
+      state.status = "paused";
       getClientForUser.mockClear();
       snapshotSpy.mockResolvedValue({
         ...source,
@@ -4461,7 +4410,7 @@ describe("IndividualTrackerDO", () => {
       ).toBe(200);
       await individualTrackerDO.alarm();
       expect(state.selectedMatchIds).toEqual([]);
-      expect(storageSetAlarmSpy).toHaveBeenCalledTimes(4);
+      expect(storageSetAlarmSpy).toHaveBeenCalledTimes(3);
     });
 
     it("retries missing source matches and does not treat an unavailable source as completion", async () => {

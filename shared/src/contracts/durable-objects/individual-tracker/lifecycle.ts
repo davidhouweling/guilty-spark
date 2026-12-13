@@ -49,15 +49,5 @@ export const individualTrackerStartContract = defineContract(
 );
 export type IndividualTrackerStartResponse = z.infer<typeof individualTrackerStartContract.schema>;
 
-export const individualTrackerPauseContract = defineContract(
-  z.object({ success: z.literal(true), state: individualTrackerStateSchema }),
-);
-export type IndividualTrackerPauseResponse = z.infer<typeof individualTrackerPauseContract.schema>;
-
-export const individualTrackerResumeContract = defineContract(
-  z.object({ success: z.literal(true), state: individualTrackerStateSchema }),
-);
-export type IndividualTrackerResumeResponse = z.infer<typeof individualTrackerResumeContract.schema>;
-
 export const individualTrackerStopContract = defineContract(z.object({ success: z.literal(true) }));
 export type IndividualTrackerStopResponse = z.infer<typeof individualTrackerStopContract.schema>;

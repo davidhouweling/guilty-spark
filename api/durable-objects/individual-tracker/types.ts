@@ -214,16 +214,6 @@ export interface IndividualTrackerStartResponse {
   importResult?: TrackerImportResult | undefined;
 }
 
-export interface IndividualTrackerPauseResponse {
-  success: true;
-  state: IndividualTrackerState;
-}
-
-export interface IndividualTrackerResumeResponse {
-  success: true;
-  state: IndividualTrackerState;
-}
-
 export interface IndividualTrackerStopResponse {
   success: true;
 }

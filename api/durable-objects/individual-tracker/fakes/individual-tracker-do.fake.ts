@@ -1,6 +1,4 @@
 import type {
-  IndividualTrackerPauseResponse,
-  IndividualTrackerResumeResponse,
   IndividualTrackerStartResponse,
   IndividualTrackerInternalState,
   IndividualTrackerMatchSummary,
@@ -21,8 +19,6 @@ import { aFakeDurableObjectId } from "../../../base/fakes/do.fake";
 
 export interface FakeIndividualTrackerDOOpts {
   startResponse?: IndividualTrackerStartResponse;
-  pauseResponse?: IndividualTrackerPauseResponse;
-  resumeResponse?: IndividualTrackerResumeResponse;
   stopResponse?: IndividualTrackerStopResponse;
   statusResponse?: IndividualTrackerStatusResponse;
   viewStateResponse?: IndividualTrackerViewStateResponse;
@@ -129,8 +125,6 @@ export function aFakeIndividualTrackerDOWith(opts: FakeIndividualTrackerDOOpts =
   const defaultState = aFakeIndividualTrackerStateWith();
 
   const startResponse: IndividualTrackerStartResponse = opts.startResponse ?? { success: true, state: defaultState };
-  const pauseResponse: IndividualTrackerPauseResponse = opts.pauseResponse ?? { success: true, state: defaultState };
-  const resumeResponse: IndividualTrackerResumeResponse = opts.resumeResponse ?? { success: true, state: defaultState };
   const stopResponse: IndividualTrackerStopResponse = opts.stopResponse ?? { success: true };
   const statusResponse: IndividualTrackerStatusResponse = opts.statusResponse ?? { state: defaultState };
   const viewStateResponse: IndividualTrackerViewStateResponse = opts.viewStateResponse ?? {
@@ -166,12 +160,6 @@ export function aFakeIndividualTrackerDOWith(opts: FakeIndividualTrackerDOOpts =
     switch (path) {
       case "/start":
         responseBody = JSON.stringify(startResponse);
-        break;
-      case "/pause":
-        responseBody = JSON.stringify(pauseResponse);
-        break;
-      case "/resume":
-        responseBody = JSON.stringify(resumeResponse);
         break;
       case "/stop":
         responseBody = JSON.stringify(stopResponse);
