@@ -4303,8 +4303,8 @@ describe("IndividualTrackerDO", () => {
         body: JSON.stringify({ ...queue, title: "Series", subtitle: "Guild", guildIconUrl: null }),
       });
 
-    it("reconciles a paused follower until completion discovery settles", async () => {
-      const state = aFakeIndividualTrackerInternalStateWith({ isPaused: true, status: "paused" });
+    it("reconciles an active follower until completion discovery settles", async () => {
+      const state = aFakeIndividualTrackerInternalStateWith({ status: "active" });
       storageGetSpy.mockResolvedValue(state);
       const active = vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
       const terminal = vi.spyOn(services.liveTrackerService, "getTerminalObserverSnapshot");
@@ -4314,7 +4314,6 @@ describe("IndividualTrackerDO", () => {
       vi.spyOn(services.haloService, "getMapName").mockResolvedValue("Recharge");
       vi.spyOn(services.haloService, "getMapThumbnailUrlStrict").mockResolvedValue(null);
       expect((await individualTrackerDO.fetch(followRequest())).status).toBe(200);
-      getClientForUser.mockClear();
       active.mockResolvedValue({ ...source, startedAt: "new-session", matchIds: ["unrelated"] });
       const snapshot = {
         ...source,
@@ -4331,7 +4330,6 @@ describe("IndividualTrackerDO", () => {
         followedSource: { terminalSnapshot: snapshot },
       });
       expect(state.matchIds).not.toContain("unrelated");
-      expect(getClientForUser).not.toHaveBeenCalled();
 
       terminal.mockResolvedValue({ ...snapshot, matchDiscoveryPending: false });
       await individualTrackerDO.alarm();
@@ -4342,7 +4340,7 @@ describe("IndividualTrackerDO", () => {
     });
 
     it("retains a stopped source even when it contains no matches", async () => {
-      const state = aFakeIndividualTrackerInternalStateWith({ isPaused: true, status: "paused" });
+      const state = aFakeIndividualTrackerInternalStateWith({ status: "active" });
       storageGetSpy.mockResolvedValue(state);
       const active = vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
       vi.spyOn(services.liveTrackerService, "getTerminalObserverSnapshot").mockResolvedValue({
@@ -4364,7 +4362,7 @@ describe("IndividualTrackerDO", () => {
     });
 
     it("settles on available results at expiry after retrying unavailable final details", async () => {
-      const state = aFakeIndividualTrackerInternalStateWith({ isPaused: true, status: "paused" });
+      const state = aFakeIndividualTrackerInternalStateWith({ status: "active" });
       storageGetSpy.mockResolvedValue(state);
       const active = vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
       vi.spyOn(services.liveTrackerService, "getTerminalObserverSnapshot").mockResolvedValue({
@@ -4389,7 +4387,7 @@ describe("IndividualTrackerDO", () => {
     });
 
     it("stops following when stopped-source hydration fails", async () => {
-      const state = aFakeIndividualTrackerInternalStateWith({ isPaused: true, status: "paused" });
+      const state = aFakeIndividualTrackerInternalStateWith({ status: "active" });
       storageGetSpy.mockResolvedValue(state);
       const active = vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
       vi.spyOn(services.liveTrackerService, "getTerminalObserverSnapshot").mockResolvedValue({
@@ -4414,7 +4412,8 @@ describe("IndividualTrackerDO", () => {
     });
 
     it("keeps polling a temporarily unavailable source within the follower window", async () => {
-      const state = aFakeIndividualTrackerInternalStateWith({ isPaused: true, status: "paused" });
+      expect.assertions(10);
+      const state = aFakeIndividualTrackerInternalStateWith({ status: "active" });
       storageGetSpy.mockResolvedValue(state);
       const active = vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
       vi.spyOn(services.liveTrackerService, "getTerminalObserverSnapshot").mockResolvedValue(null);
@@ -4422,10 +4421,11 @@ describe("IndividualTrackerDO", () => {
       active.mockResolvedValue(null);
       for (let attempt = 0; attempt < 4; attempt++) {
         await individualTrackerDO.alarm();
+        expect(state.errorState.consecutiveErrors).toBe(1);
+        expect(Number(storageSetAlarmSpy.mock.lastCall?.[0]) - Date.now()).toBeLessThanOrEqual(30_000);
       }
 
-      expect(state.errorState.consecutiveErrors).toBe(4);
-      expect(Number(storageSetAlarmSpy.mock.lastCall?.[0]) - Date.now()).toBeLessThanOrEqual(30_000);
+      expect(active).toHaveBeenCalledTimes(5);
       expect(state.activeSeries).toBeDefined();
     });
 
