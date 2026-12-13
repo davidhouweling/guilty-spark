@@ -161,7 +161,7 @@ function EmptyInfoPanel(): React.ReactElement {
         <li>Start a tracker for your linked gamertag or any other player.</li>
         <li>Optionally pre-load recent matches to include in the overlay.</li>
         <li>Use the streamer overlay URL with your broadcasting software.</li>
-        <li>Control the tracker from this page — pause, resume, or stop at any time.</li>
+        <li>Control the tracker from this page — start or stop at any time.</li>
       </ul>
     </div>
   );

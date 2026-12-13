@@ -20,7 +20,6 @@ export type CapabilityPreviewContent =
   | { readonly type: "live-error"; readonly message: string }
   | {
       readonly type: "live-empty";
-      readonly isPaused: boolean;
       readonly isStarting: boolean;
       readonly startError: string | null;
     }
