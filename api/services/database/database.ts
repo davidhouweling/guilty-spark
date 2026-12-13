@@ -3,8 +3,10 @@ import { UnreachableError } from "@guilty-spark/shared/base/unreachable-error";
 import {
   LeaderboardWindow,
   LeaderboardMetric,
+  getLeaderboardMedalId,
   getLeaderboardMetricComparisonDirection,
   getLeaderboardObjectiveDescriptorByMetric,
+  isMedalLeaderboardMetric,
   isObjectiveLeaderboardMetric,
 } from "@guilty-spark/shared/halo/leaderboard";
 import type { LeaderboardObjectiveMetricDescriptor } from "@guilty-spark/shared/halo/leaderboard";
@@ -2016,6 +2018,9 @@ export class DatabaseService {
       metricGamesPlayedSql = categoryGamesSql;
       objectiveGamesPlayedSql = categoryGamesSql;
       metricMinGamesPlayed = Math.max(minGamesPlayed, 1);
+    } else if (isMedalLeaderboardMetric(metric)) {
+      const medalId = getLeaderboardMedalId(metric);
+      metricSql = `SUM(COALESCE((SELECT SUM(CAST(json_extract(medal.value, '$.Count') AS INTEGER)) FROM json_each(gp.MedalsJson) medal WHERE json_extract(medal.value, '$.NameId') = ${medalId.toString()}), 0))`;
     } else {
       switch (metric) {
         case LeaderboardMetric.Kills: {

@@ -73,6 +73,7 @@ const metricResolutionCases = [
       [LeaderboardMetricFamily.ObjectiveTime, LeaderboardMetric.ObjectiveTime],
       [LeaderboardMetricFamily.MedalPoints, LeaderboardMetric.MedalPoints],
       [LeaderboardMetricFamily.MythicMedals, LeaderboardMetric.MythicMedals],
+      [LeaderboardMetricFamily.StickMedals, LeaderboardMetric.StickMedals],
     ],
   },
   {

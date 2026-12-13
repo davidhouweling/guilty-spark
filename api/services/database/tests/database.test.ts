@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { URL } from "node:url";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import {
   LeaderboardMetric,
@@ -1154,6 +1157,94 @@ describe("Database Service", () => {
       expect(prepareSpy.mock.calls[1]?.[0]).toContain("ORDER BY agg.MetricValue ASC");
       expect(prepareSpy.mock.calls[2]?.[0]).toContain("ORDER BY agg.MetricValue ASC");
       expect(prepareSpy.mock.calls[3]?.[0]).toContain("ORDER BY agg.MetricValue ASC");
+    });
+
+    it("ranks Stick totals from stored medals within the selected guild, queue and window", async () => {
+      const statement = aFakePreparedStatement();
+      const prepareSpy = vi.spyOn(env.DB, "prepare").mockReturnValue(statement);
+      const bindSpy = vi.spyOn(statement, "bind").mockReturnThis();
+      vi.spyOn(statement, "all").mockResolvedValue({ ...fakeD1Response, results: [] });
+      await databaseService.getLeaderboardStatMetricRankings({
+        guildId: "guild-1",
+        queueChannelId: "queue-1",
+        startEpochSeconds: 100,
+        minGamesPlayed: 2,
+        limit: 10,
+        offset: 0,
+        metric: LeaderboardMetric.StickMedals,
+      });
+
+      const query = prepareSpy.mock.calls[0]?.[0];
+      if (query == null) {
+        throw new Error("Expected leaderboard query");
+      }
+      const bindings = [
+        "guild-1",
+        100,
+        "queue-1",
+        "queue-1",
+        2,
+        "guild-1",
+        100,
+        "queue-1",
+        "queue-1",
+        "guild-1",
+        100,
+        "queue-1",
+        "queue-1",
+        10,
+        0,
+      ] as const;
+      expect(bindSpy).toHaveBeenCalledWith(...bindings);
+      const db = new DatabaseSync(":memory:");
+      try {
+        db.exec(readFileSync(new URL("../schema.sql", import.meta.url), "utf8"));
+        const insertSeries = db.prepare(`INSERT INTO LeaderboardSeries
+          (GuildId, QueueNumber, QueueChannelId, CompletedAt, WinnerTeamIndex) VALUES (?, ?, ?, ?, 0)`);
+        const insertGame = db.prepare(`INSERT INTO LeaderboardGames
+          (MatchId, GuildId, QueueNumber, QueueChannelId, GameIndexInSeries, GameVariantCategory,
+           ModeName, MapName, StartedAt, EndedAt) VALUES (?, ?, ?, ?, 0, 0, 'mode', 'map', ?, ?)`);
+        const insertPlayer = db.prepare(`INSERT INTO LeaderboardGamePlayers
+          (MatchId, GuildId, QueueNumber, QueueChannelId, XboxXuid, GamertagSnapshot,
+           TeamId, PresentAtBeginning, PersonalScore, Kills, Deaths, Assists, HeadshotKills,
+           Kda, Accuracy, ShotsHit, ShotsFired, DamageDealt, DamageTaken, DamageRatio,
+           AvgLifeSeconds, AvgDamagePerLife, MedalsJson)
+          VALUES (?, ?, ?, ?, ?, ?, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ?)`);
+        const games = [
+          { guild: "guild-1", queue: "queue-1", number: 1, time: 200, medals: 2 },
+          { guild: "guild-1", queue: "queue-1", number: 2, time: 201, medals: 3 },
+          { guild: "guild-1", queue: "queue-2", number: 3, time: 202, medals: 50 },
+          { guild: "guild-1", queue: "queue-1", number: 4, time: 50, medals: 80 },
+          { guild: "guild-2", queue: "queue-1", number: 5, time: 203, medals: 100 },
+        ];
+        for (const game of games) {
+          const match = `match-${game.number.toString()}`;
+          insertSeries.run(game.guild, game.number, game.queue, game.time);
+          insertGame.run(match, game.guild, game.number, game.queue, game.time, game.time);
+          insertPlayer.run(
+            match,
+            game.guild,
+            game.number,
+            game.queue,
+            "a",
+            "Alpha",
+            JSON.stringify([
+              { NameId: 3655682764, Count: game.medals },
+              { NameId: 1, Count: 200 },
+            ]),
+          );
+          if (game.number <= 2) {
+            insertPlayer.run(match, game.guild, game.number, game.queue, "b", "Beta", "[]");
+          }
+        }
+        const rows = db.prepare(query).all(...bindings);
+        expect(rows.map((row) => [row["Gamertag"], row["MetricValue"]])).toEqual([
+          ["Alpha", 5],
+          ["Beta", 0],
+        ]);
+      } finally {
+        db.close();
+      }
     });
 
     it.each([

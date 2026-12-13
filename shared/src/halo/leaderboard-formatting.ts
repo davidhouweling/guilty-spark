@@ -441,7 +441,8 @@ export function formatMetricValue(
     case LeaderboardMetric.DamageDealt:
     case LeaderboardMetric.DamageTaken:
     case LeaderboardMetric.MedalPoints:
-    case LeaderboardMetric.MythicMedals: {
+    case LeaderboardMetric.MythicMedals:
+    case LeaderboardMetric.StickMedals: {
       return Math.round(metricValue).toLocaleString(locale);
     }
     default: {

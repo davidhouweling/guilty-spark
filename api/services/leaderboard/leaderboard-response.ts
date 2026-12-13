@@ -176,6 +176,9 @@ export function getMetricLabel(metric: LeaderboardMetric): string {
     case LeaderboardMetric.MythicMedals: {
       return "Mythic medals";
     }
+    case LeaderboardMetric.StickMedals: {
+      return "Stick medals";
+    }
     case LeaderboardMetric.AvgMythicMedalsPerSeries: {
       return "Avg mythic medals per series";
     }
@@ -387,6 +390,9 @@ export function formatMetricValue(
     case LeaderboardMetric.MythicMedals: {
       const mythicLabel = pluralRules.select(Math.abs(Math.round(metricValue))) === "one" ? "medal" : "medals";
       return formatCount(metricValue, "mythic medal", `mythic ${mythicLabel}`);
+    }
+    case LeaderboardMetric.StickMedals: {
+      return formatCount(metricValue, "Stick medal", "Stick medals");
     }
     case LeaderboardMetric.AvgMythicMedalsPerSeries:
     case LeaderboardMetric.AvgMythicMedalsPerGame: {

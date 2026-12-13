@@ -159,6 +159,50 @@ describe("createLeaderboardResponse", () => {
     });
   });
 
+  it("shows Stick totals and makes them selectable within Discord's option limit", () => {
+    const leaderboard: LeaderboardResponse = {
+      guildId: "guild-123",
+      queueChannelId: null,
+      window: LeaderboardWindow.OneMonth,
+      metric: LeaderboardMetric.StickMedals,
+      minGamesPlayed: 1,
+      page: 1,
+      pageSize: 10,
+      total: 1,
+      hasLeaderboardData: true,
+      rows: [
+        {
+          rank: 1,
+          xboxXuid: "xuid-1",
+          discordUserId: null,
+          gamertag: "Alpha",
+          seriesPlayed: 1,
+          seriesWins: 1,
+          gamesPlayed: 2,
+          gameWins: 1,
+          medalCount: 20,
+          objectiveGamesPlayed: 0,
+          objectiveTimeSeconds: 0,
+          metricValue: 3,
+        },
+      ],
+    };
+    const response = createLeaderboardResponse("en-US", leaderboard, "<t:1733483139:R>");
+    expect(response.embeds?.[0]?.fields?.[2]).toEqual({
+      name: "Stick medals",
+      value: "3 Stick medals",
+      inline: true,
+    });
+    const row = response.components?.[2];
+    if (row?.type !== ComponentType.ActionRow || row.components[0]?.type !== ComponentType.StringSelect) {
+      throw new Error("Expected metric family select");
+    }
+    expect(row.components[0].options).toContainEqual(
+      expect.objectContaining({ label: "Stick medals", value: "STICK_MEDALS", default: true }),
+    );
+    expect(row.components[0].options.length).toBeLessThanOrEqual(25);
+  });
+
   it("creates the leaderboard embed and stateful controls", () => {
     const leaderboard: LeaderboardResponse = {
       guildId: "guild-123",

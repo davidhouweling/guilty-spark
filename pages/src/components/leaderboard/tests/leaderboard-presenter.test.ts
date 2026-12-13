@@ -122,6 +122,61 @@ describe("LeaderboardPresenter", () => {
       "Total objective",
     ]);
     expect(model.metricGroups[2]?.options).toContainEqual({ value: LeaderboardMetric.Kills, label: "Kills" });
+    expect(model.metricGroups[2]?.options).toContainEqual({
+      value: LeaderboardMetric.StickMedals,
+      label: "Stick medals",
+    });
+  });
+
+  it("presents a selected Stick medal total", async () => {
+    const store = new LeaderboardStore();
+    const service = aFakeLeaderboardServiceWith({
+      metric: LeaderboardMetric.StickMedals,
+      rows: [
+        {
+          rank: 1,
+          xboxXuid: "xuid-1",
+          discordUserId: null,
+          gamertag: "Alpha",
+          seriesPlayed: 1,
+          seriesWins: 1,
+          gamesPlayed: 2,
+          gameWins: 1,
+          medalCount: 20,
+          objectiveGamesPlayed: 0,
+          objectiveTimeSeconds: 0,
+          metricValue: 3,
+        },
+      ],
+    });
+    const presenter = new LeaderboardPresenter({ store, service, guildId: "guild-1", initialQueueChannelId: null });
+    presenter.start();
+    await vi.waitFor(() => {
+      expect(store.getSnapshot().status).toBe("loaded");
+    });
+
+    const model = presenter.present(store.getSnapshot());
+    expect(model.metricLabel).toBe("Stick medals (total)");
+    expect(model.rows[0]?.value).toBe("3");
+  });
+
+  it("requests Stick totals when selected", async () => {
+    const store = new LeaderboardStore();
+    const service = aFakeLeaderboardServiceWith();
+    const getLeaderboard = vi.spyOn(service, "getLeaderboard");
+    const presenter = new LeaderboardPresenter({ store, service, guildId: "guild-1", initialQueueChannelId: null });
+    presenter.start();
+    await vi.waitFor(() => {
+      expect(store.getSnapshot().status).toBe("loaded");
+    });
+
+    presenter.present(store.getSnapshot()).onMetricChange(LeaderboardMetric.StickMedals);
+    await vi.waitFor(() => {
+      expect(getLeaderboard).toHaveBeenLastCalledWith(
+        expect.objectContaining({ metric: LeaderboardMetric.StickMedals }),
+      );
+    });
+    expect(window.location.search).toContain("metric=stick_medals");
   });
 
   it("presents in-flight filter selections and queue labels while loading", () => {
