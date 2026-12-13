@@ -264,9 +264,9 @@ describe("CapabilityPreview", () => {
     expect(screen.queryByText("No live tracker is running.")).not.toBeInTheDocument();
   });
 
-  it("does not treat another gamertag's paused tracker as the signed-in user's tracker", async () => {
+  it("offers a start when no tracker is live, even if an old paused entry remains", async () => {
     const directory = aDirectoryWith({
-      trackers: [aTrackerWith({ trackerId: "other-tracker", gamertag: "Other Spartan", status: "paused" })],
+      trackers: [aTrackerWith({ trackerId: "old-tracker", gamertag: "Spartan One", status: "paused" })],
       liveTrackerId: null,
     });
     renderCapabilityPreview({
