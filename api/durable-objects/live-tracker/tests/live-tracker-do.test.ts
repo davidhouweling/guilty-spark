@@ -4903,6 +4903,45 @@ describe("LiveTrackerDO", () => {
       expect(seriesSpy).toHaveBeenCalledWith(expect.anything(), true, { bypassHistoryCache: true });
     });
 
+    it("does not report success when the session is replaced during the completion lookup", async () => {
+      let persisted: LiveTrackerState | null = createAlarmTestTrackerState();
+      storageGetSpy.mockImplementation(async (key) =>
+        Promise.resolve(key === "trackerState" ? structuredClone(persisted) : null),
+      );
+      storagePutSpy.mockImplementation(async (key, value) => {
+        if (key === "trackerState") {
+          persisted = structuredClone(value);
+        }
+        await Promise.resolve();
+      });
+      vi.spyOn(services.discordService, "updateDeferredReply").mockResolvedValue(apiMessage);
+      vi.spyOn(services.discordService, "editMessage").mockResolvedValue(apiMessage);
+      const started = Promise.withResolvers<boolean>();
+      const release = Promise.withResolvers<boolean>();
+      const seriesSpy = vi.spyOn(services.haloService, "getSeriesFromDiscordQueue");
+      seriesSpy.mockImplementationOnce(async () => {
+        started.resolve(true);
+        await release.promise;
+        return [];
+      });
+      seriesSpy.mockResolvedValue([]);
+
+      const completion = liveTrackerDO.fetch(
+        new Request("http://do/refresh", { method: "POST", body: JSON.stringify({ matchCompleted: true }) }),
+      );
+      await started.promise;
+      vi.advanceTimersByTime(1);
+      const replacement = await liveTrackerDO.fetch(
+        new Request("http://do/start", { method: "POST", body: JSON.stringify(createMockStartData()) }),
+      );
+      expect(replacement.status).toBe(200);
+      const replacementState = structuredClone(persisted);
+      release.resolve(true);
+
+      expect((await completion).status).toBe(500);
+      expect(persisted).toEqual(replacementState);
+    });
+
     describe("handleRefresh() lock behavior", () => {
       it("prevents concurrent refresh requests", async () => {
         // Create state with lock already set

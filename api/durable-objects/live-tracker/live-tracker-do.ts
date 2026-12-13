@@ -671,6 +671,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
           bypassHistoryCache: body.matchCompleted === true,
         });
 
+        if (body.matchCompleted === true && this.disposedSessions.has(trackerState.startTime)) {
+          throw new Error("Tracker stopped or was replaced during completion refresh");
+        }
         return this.createRefreshSuccessResponse(trackerState);
       } catch (error) {
         // 10003 = Unknown channel
