@@ -58,6 +58,13 @@ function isHaloWaypointUrl(url: string): boolean {
   }
 }
 
+function isFreshPlayerHistoryRequest(url: string, init?: RequestInit): boolean {
+  if (init?.cache !== "no-store" || !isHaloWaypointUrl(url)) {
+    return false;
+  }
+  return /^\/hi\/players\/[^/]+\/matches$/i.test(new URL(url).pathname);
+}
+
 function parseCacheControlMaxAgeSeconds(headers: Headers): number | null {
   const cacheControl = headers.get("cache-control");
   if (cacheControl == null) {
@@ -156,7 +163,12 @@ export function createResilientFetch({
   }
 
   function isKvResponseCacheableRequest(url: string, init?: RequestInit): boolean {
-    return isGetRequest(init) && isHaloWaypointUrl(url) && !isBatchUserLookupUrl(url);
+    return (
+      isGetRequest(init) &&
+      isHaloWaypointUrl(url) &&
+      !isBatchUserLookupUrl(url) &&
+      !isFreshPlayerHistoryRequest(url, init)
+    );
   }
 
   async function getKvCachedResponse(url: string, init?: RequestInit): Promise<Response | null> {
@@ -330,7 +342,9 @@ export function createResilientFetch({
   return async function resilientFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     const cacheInit: RequestInit =
-      input instanceof Request ? { ...init, method: init?.method ?? input.method } : { ...init };
+      input instanceof Request
+        ? { ...(input.cache != null ? { cache: input.cache } : {}), ...init, method: init?.method ?? input.method }
+        : { ...init };
     if (isShareableRequest(input, url, cacheInit)) {
       return shareInFlightRequest(url, cacheInit, async () => fetchAndCache(input, init, url, cacheInit));
     }

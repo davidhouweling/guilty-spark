@@ -88,6 +88,24 @@ describe("Halo service", () => {
   });
 
   describe("getSeriesFromDiscordQueue()", () => {
+    it("uses fresh player history for completion without bypassing immutable match details", async () => {
+      const getPlayerMatchesSpy = vi.spyOn(infiniteClient, "getPlayerMatches");
+      const getMatchStatsSpy = vi.spyOn(infiniteClient, "getMatchStats");
+      const series = await haloService.getSeriesFromDiscordQueue(getNeatQueueSeriesData(), true, {
+        bypassHistoryCache: true,
+      });
+
+      expect(series.length).toBeGreaterThan(0);
+      expect(getPlayerMatchesSpy).toHaveBeenCalled();
+      for (const [, , , , init] of getPlayerMatchesSpy.mock.calls) {
+        expect(init).toEqual({ cache: "no-store" });
+      }
+      expect(getMatchStatsSpy).toHaveBeenCalled();
+      for (const [, init] of getMatchStatsSpy.mock.calls) {
+        expect(init).toHaveProperty("cf.cacheTtlByStatus");
+      }
+    });
+
     it("keeps each game similarity association on its own xuid when cached and fetched users are reordered", async () => {
       vi.spyOn(databaseService, "getDiscordAssociations").mockImplementation(async (discordIds: string[]) =>
         Promise.resolve(
