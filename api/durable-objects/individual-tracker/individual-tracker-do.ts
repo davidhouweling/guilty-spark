@@ -672,13 +672,6 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       if (trackerState == null) {
         return;
       }
-      if (trackerState.isPaused) {
-        if (trackerState.activeSeries?.followedSource != null) {
-          await this.pollFollowedAndPersist(trackerState);
-        }
-        return;
-      }
-
       Sentry.setContext("trackerState", {
         userId: trackerState.userId,
         trackerId: trackerState.trackerId,
@@ -768,26 +761,6 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       await this.broadcastViewState(trackerState);
     }
     await this.state.storage.setAlarm(addMilliseconds(new Date(), this.getNextAlarmInterval(trackerState)).getTime());
-  }
-
-  private async pollFollowedAndPersist(state: IndividualTrackerInternalState): Promise<void> {
-    let changed = false;
-    try {
-      changed = await this.syncFollowedSeries(state);
-      state.errorState.consecutiveErrors = 0;
-      state.errorState.backoffMinutes = NORMAL_INTERVAL_MINUTES;
-      state.errorState.lastSuccessTime = new Date().toISOString();
-      state.errorState.lastErrorMessage = undefined;
-    } catch (error) {
-      this.logService.error(error, new Map([["context", "IndividualTracker followed series sync failed"]]));
-      this.handleError(state, error);
-    }
-    await this.setState(state);
-    if (changed) {
-      this.notifyUserTracker(state);
-      await this.broadcastViewState(state);
-    }
-    await this.state.storage.setAlarm(addMilliseconds(new Date(), this.getNextAlarmInterval(state)).getTime());
   }
 
   private async syncFollowedSeries(state: IndividualTrackerInternalState): Promise<boolean> {
