@@ -13,7 +13,6 @@ export const trackerStateSchema = z.object({
   xuid: z.string(),
   gamertag: z.string(),
   status: trackerStatusSchema,
-  isPaused: z.boolean(),
   startTime: z.string(),
   lastUpdateTime: z.string(),
   searchStartTime: z.string().optional(),

@@ -1685,7 +1685,6 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       xuid: body.xuid,
       gamertag: body.gamertag,
       status: "active",
-      isPaused: false,
       startTime: now,
       lastUpdateTime: now,
       searchStartTime: body.searchStartTime,
@@ -1859,7 +1858,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     await this.setState(trackerState);
     this.notifyUserTracker(trackerState);
     await this.broadcastViewState(trackerState);
-    if (selectionChanged && !trackerState.isPaused) {
+    if (selectionChanged && trackerState.status === "active") {
       await this.state.storage.setAlarm(Date.now());
     }
 
@@ -1947,7 +1946,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       trackerState.activeSeries.matchIds = trackerState.activeSeries.matchIds.filter((id) => syncedMatchIdSet.has(id));
     }
 
-    if (selectionChanged && !trackerState.isPaused) {
+    if (selectionChanged && trackerState.status === "active") {
       delete trackerState.accumulatedPlayerTotals;
       trackerState.accumulatedMatchIds = [];
     }
@@ -2821,9 +2820,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     await this.setState(trackerState);
     this.notifyUserTracker(trackerState);
     await this.broadcastViewState(trackerState);
-    // A paused/stopped tracker has no alarm scheduled (handlePause/handleStop delete it) and
-    // won't reschedule one after this fires - forcing it here would just be a wasted wake-up.
-    if (!trackerState.isPaused && trackerState.status === "active") {
+    if (trackerState.status === "active") {
       await this.state.storage.setAlarm(Date.now());
     }
 
@@ -2836,7 +2833,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       return new Response("Not Found", { status: 404 });
     }
 
-    if (trackerState.status !== "active" || trackerState.isPaused) {
+    if (trackerState.status !== "active") {
       return errorContract.toResponse(
         { error: "Only active trackers can be refreshed" },
         { status: 409, noStore: true },
@@ -3166,7 +3163,6 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       xuid: state.xuid,
       gamertag: state.gamertag,
       status: state.status,
-      isPaused: state.isPaused,
       startTime: state.startTime,
       lastUpdateTime: state.lastUpdateTime,
       searchStartTime: state.searchStartTime,

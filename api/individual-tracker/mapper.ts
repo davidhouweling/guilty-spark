@@ -71,7 +71,6 @@ function toTrackerState(state: IndividualTrackerDoState): TrackerState {
     xuid: state.xuid,
     gamertag: state.gamertag,
     status: state.status,
-    isPaused: state.isPaused,
     startTime: state.startTime,
     lastUpdateTime: state.lastUpdateTime,
     searchStartTime: state.searchStartTime,

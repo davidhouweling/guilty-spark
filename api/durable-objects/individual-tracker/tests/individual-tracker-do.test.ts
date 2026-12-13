@@ -318,7 +318,6 @@ describe("IndividualTrackerDO", () => {
       const body: IndividualTrackerStartResponse = await response.json();
       expect(body.success).toBe(true);
       expect(body.state.status).toBe("active");
-      expect(body.state.isPaused).toBe(false);
       expect(body.state.gamertag).toBe("TestGamertag");
       expect(body.state.idleTimeoutHours).toBe(1);
     });
@@ -333,7 +332,7 @@ describe("IndividualTrackerDO", () => {
 
       expect(storagePutSpy).toHaveBeenCalledWith(
         "individualTrackerState",
-        expect.objectContaining({ status: "active", isPaused: false, checkCount: 0 }),
+        expect.objectContaining({ status: "active", checkCount: 0 }),
       );
     });
 
@@ -569,7 +568,6 @@ describe("IndividualTrackerDO", () => {
           "gamertag",
           "hasActiveSeries",
           "idleTimeoutHours",
-          "isPaused",
           "lastUpdateTime",
           "searchStartTime",
           "startTime",
@@ -632,7 +630,7 @@ describe("IndividualTrackerDO", () => {
         expect(body.state.searchStartTime).toBeDefined();
         expect(body.state).not.toHaveProperty("checkCount");
         expect(body.state).not.toHaveProperty("lastMatchDiscoveredAt");
-        expect(Object.keys(body.state)).toHaveLength(11);
+        expect(Object.keys(body.state)).toHaveLength(10);
       }
     });
   });
@@ -1486,6 +1484,20 @@ describe("IndividualTrackerDO", () => {
       await individualTrackerDO.fetch(selectRequest(["m1"]));
 
       expect(storageSetAlarmSpy).toHaveBeenCalledWith(Date.now());
+    });
+
+    it("does not schedule an alarm when selecting matches on a paused tracker", async () => {
+      storageGetSpy.mockResolvedValue(
+        aFakeIndividualTrackerInternalStateWith({
+          status: "paused",
+          matchIds: ["m1"],
+          discoveredMatches: { m1: aFakeIndividualTrackerMatchSummaryWith({ matchId: "m1" }) },
+        }),
+      );
+
+      await individualTrackerDO.fetch(selectRequest(["m1"]));
+
+      expect(storageSetAlarmSpy).not.toHaveBeenCalled();
     });
 
     it("persists seriesGroupOverrides without clearing totals when selection is unchanged", async () => {
@@ -3748,7 +3760,7 @@ describe("IndividualTrackerDO", () => {
     });
 
     it("does nothing when paused", async () => {
-      storageGetSpy.mockResolvedValue(aFakeIndividualTrackerInternalStateWith({ isPaused: true, status: "paused" }));
+      storageGetSpy.mockResolvedValue(aFakeIndividualTrackerInternalStateWith({ status: "paused" }));
 
       await individualTrackerDO.alarm();
 
@@ -5126,7 +5138,7 @@ describe("IndividualTrackerDO", () => {
     });
 
     it("does not force an alarm when nudging a paused tracker", async () => {
-      storageGetSpy.mockResolvedValue(aFakeIndividualTrackerInternalStateWith({ status: "paused", isPaused: true }));
+      storageGetSpy.mockResolvedValue(aFakeIndividualTrackerInternalStateWith({ status: "paused" }));
 
       const response = await individualTrackerDO.fetch(
         new Request("http://do/nudge", { method: "POST", body: JSON.stringify(aSeriesPayload()) }),

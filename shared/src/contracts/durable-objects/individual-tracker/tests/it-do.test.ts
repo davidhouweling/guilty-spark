@@ -21,7 +21,6 @@ const validState = {
   xuid: "x1",
   gamertag: "MyTag",
   status: "active" as const,
-  isPaused: false,
   startTime: "2024-11-26T11:00:00.000Z",
   lastUpdateTime: "2024-11-26T12:00:00.000Z",
   idleTimeoutHours: 1,
