@@ -15,7 +15,6 @@ export interface IndividualTrackerState {
   xuid: string;
   gamertag: string;
   status: IndividualTrackerStatus;
-  isPaused: boolean;
   startTime: string;
   lastUpdateTime: string;
   searchStartTime?: string;
