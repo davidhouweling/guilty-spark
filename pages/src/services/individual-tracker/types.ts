@@ -6,6 +6,7 @@ import type {
   StartTrackerRequest,
   StartTrackerResponse,
   TrackerResponse,
+  TrackerRuntimeState,
   TrackerState,
   TrackerStatus,
   TrackersResponse,
@@ -167,20 +168,17 @@ export interface IndividualTrackerConnection {
   disconnect(): void;
 }
 
-export interface TrackerReference {
-  readonly type: "user";
-  readonly trackerId: string;
-  readonly gamertag: string;
-  readonly xuid: string;
-}
+export type TrackerReference =
+  | { readonly type: "user"; readonly trackerId: string; readonly gamertag: string; readonly xuid: string }
+  | { readonly type: "neatqueue"; readonly trackerId: string; readonly title: string };
 
 export interface TrackerListResponse {
   readonly trackers: readonly TrackerReference[];
-  readonly statuses: Readonly<Record<string, TrackerState | null>>;
+  readonly statuses: Readonly<Record<string, TrackerRuntimeState | null>>;
 }
 
 export interface TrackerStatusResponse {
-  readonly activeTracker: TrackerState | null;
+  readonly activeTracker: TrackerRuntimeState | null;
 }
 
 export interface IndividualTrackerService {
