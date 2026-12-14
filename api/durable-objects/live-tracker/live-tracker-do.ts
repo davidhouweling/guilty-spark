@@ -42,6 +42,7 @@ import type { LiveTrackerMap } from "@guilty-spark/shared/contracts/durable-obje
 import type { LiveTrackerRefreshRequest } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/management";
 import { liveTrackerSeriesDataContract } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/series-data";
 import { liveTrackerObserverSnapshotContract } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-snapshot";
+import { errorContract } from "@guilty-spark/shared/contracts/error";
 import { livePreSeriesContract } from "@guilty-spark/shared/contracts/stats/pre-series";
 import type { LivePreSeriesPlayer } from "@guilty-spark/shared/contracts/stats/pre-series";
 import { parseJsonBody } from "@guilty-spark/shared/base/request-parsing";
@@ -576,16 +577,13 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
 
   private async handleRefresh(request: Request): Promise<Response> {
     let body: LiveTrackerRefreshRequest = {};
-    try {
-      const text = await request.text();
-      if (text && text.trim() !== "") {
+    const text = await request.text();
+    if (text.trim() !== "") {
+      try {
         body = liveTrackerRefreshRequestSchema.parse(JSON.parse(text));
+      } catch {
+        return errorContract.toResponse({ error: "Invalid refresh request" }, { status: 400, noStore: true });
       }
-    } catch (error) {
-      this.logService.warn(
-        "LiveTracker: Failed to parse refresh request body, using defaults",
-        new Map([["error", String(error)]]),
-      );
     }
 
     if (this.completionInProgress) {
