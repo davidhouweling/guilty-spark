@@ -2586,13 +2586,11 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     snapshot: LiveTrackerTerminalObserverSnapshot,
   ): Promise<void> {
     const followed = Preconditions.checkExists(series.followedSource);
-    let hydrationFailed = false;
     for (const matchId of snapshot.matchIds) {
       let hydration: FollowedMatchHydration;
       try {
         hydration = await this.hydrateFollowedMatches(state, [matchId]);
       } catch (error) {
-        hydrationFailed = true;
         this.logService.warn(
           "IndividualTracker: terminal match hydration failed",
           new Map([
@@ -2613,7 +2611,6 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       ...snapshot,
       knownResultsIncomplete:
         snapshot.knownResultsIncomplete ||
-        hydrationFailed ||
         snapshot.matchIds.some((id) => {
           const summary = state.discoveredMatches[id];
           return summary == null || summary.score === "" || summary.teamOutcomes == null;
@@ -2700,9 +2697,13 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
 
     const resumed = Preconditions.checkExists(
-      trackerState.completedSeries.pop(),
+      trackerState.completedSeries.at(-1),
       "completedSeries was unexpectedly empty",
     );
+    if (resumed.followedSource?.terminalSnapshot != null) {
+      return new Response("No completed series to resume", { status: 422 });
+    }
+    trackerState.completedSeries.pop();
     trackerState.activeSeries = { ...resumed, isActive: true };
     trackerState.lastUpdateTime = new Date().toISOString();
 
@@ -2803,7 +2804,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
           const completedSeries = trackerState.completedSeries ?? [];
           const resumedSeries: ActiveSeries | null = completedSeries.at(-1) ?? null;
 
-          if (resumedSeries != null) {
+          if (resumedSeries != null && resumedSeries.followedSource?.terminalSnapshot == null) {
             const seriesWithoutPlannedMaps = { ...resumedSeries };
             delete seriesWithoutPlannedMaps.plannedMaps;
             trackerState.activeSeries = this.applySubstitutionToSeries(
@@ -3332,6 +3333,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     const hasRecentCompletedSeries =
       state.activeSeries == null &&
       lastTrackedMatchId != null &&
+      lastCompletedSeries?.followedSource?.terminalSnapshot == null &&
       (lastCompletedSeries?.matchIds.includes(lastTrackedMatchId) ?? false);
 
     return {
