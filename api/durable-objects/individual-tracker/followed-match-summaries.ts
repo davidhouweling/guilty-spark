@@ -76,7 +76,7 @@ async function getFollowedMapName(
 
 export async function hydrateFollowedMatchSummaries(
   matchIds: readonly string[],
-  trackerXuid: string,
+  trackerXuid: string | null,
   env: Env,
   haloService: HaloService,
   logService: LogService,
@@ -105,7 +105,8 @@ export async function hydrateFollowedMatchSummaries(
       buildTrackerMatchSummary({
         matchId,
         match,
-        player: match.Players.find((player) => getPlayerXuid(player) === trackerXuid) ?? null,
+        player:
+          trackerXuid == null ? null : (match.Players.find((player) => getPlayerXuid(player) === trackerXuid) ?? null),
         mapName,
         mapBackgroundUrl,
         matchmakingPlaylist: null,
