@@ -2374,9 +2374,14 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       if (state?.startTime !== trackerState.startTime) {
         return null;
       }
+      this.mergeTerminatingDiscoveries(state, trackerState);
       state.status = "stopped";
       const delivery = await this.getObserverTerminal(transaction, state);
       await transaction.put("trackerState", state);
+      const followers = await transaction.get<ObserverFollowers>(OBSERVER_FOLLOWERS_KEY);
+      if (followers?.startedAt === state.startTime) {
+        await transaction.delete(OBSERVER_FOLLOWERS_KEY);
+      }
       return { state, delivery };
     });
     if (terminal == null) {
@@ -2404,6 +2409,11 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       await transaction.delete(["trackerState", "plannedMaps", "mapsCleared", OBSERVER_FOLLOWERS_KEY]);
       await transaction.deleteAlarm();
     });
+  }
+
+  private mergeTerminatingDiscoveries(state: LiveTrackerState, terminatingState: LiveTrackerState): void {
+    state.matchIds = [...new Set([...terminatingState.matchIds, ...state.matchIds])];
+    state.discoveredMatches = { ...terminatingState.discoveredMatches, ...state.discoveredMatches };
   }
 
   private async broadcastStopMessage(state: LiveTrackerState): Promise<void> {
