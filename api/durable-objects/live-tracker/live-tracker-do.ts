@@ -22,6 +22,7 @@ import {
 } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/lifecycle";
 import type {
   LiveTrackerEmbedData,
+  LiveTrackerCompletion,
   LiveTrackerStartRequest,
 } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/lifecycle";
 import {
@@ -586,12 +587,13 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
 
   private async handleStop(request: Request): Promise<Response> {
     let expectedStartTime: string | undefined;
+    let completion: LiveTrackerCompletion | undefined;
     if (request.body != null) {
       const parsed = await parseJsonBody(request, liveTrackerStopRequestSchema, "Invalid stop request");
       if (!parsed.success) {
         return parsed.response;
       }
-      ({ expectedStartTime } = parsed.data);
+      ({ expectedStartTime, completion } = parsed.data);
     }
     const trackerState = await this.getState();
     if (!trackerState) {
@@ -603,7 +605,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
 
     trackerState.status = "stopped";
 
-    await this.dispose(trackerState, "Explicitly stopped via handleStop");
+    await this.dispose(trackerState, "Explicitly stopped via handleStop", completion);
 
     return this.createStopResponse(trackerState);
   }
@@ -1094,6 +1096,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
   private async getObserverTerminal(
     transaction: DurableObjectTransaction,
     state: LiveTrackerState,
+    completion?: LiveTrackerCompletion,
   ): Promise<ObserverTerminalDelivery | null> {
     const followers = await transaction.get<ObserverFollowers>(OBSERVER_FOLLOWERS_KEY);
     if (followers?.startedAt !== state.startTime || followers.followerIds.length === 0) {
@@ -1101,7 +1104,11 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     }
     const maps = await transaction.get<LiveTrackerMap[] | { maps: LiveTrackerMap[]; token: string }>("plannedMaps");
     return {
-      snapshot: { ...this.createObserverSnapshot(state, maps), status: "stopped", knownResultsIncomplete: false },
+      snapshot: {
+        ...this.createObserverSnapshot(state, maps),
+        status: completion == null ? "stopped" : "completed",
+        knownResultsIncomplete: completion?.knownResultsIncomplete ?? false,
+      },
       followerIds: followers.followerIds,
     };
   }
@@ -2341,12 +2348,16 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
    * Centralized disposal method for all tracker termination scenarios.
    * Ensures WebSocket clients are notified, resources are cleaned up, and storage is deleted.
    */
-  private async dispose(trackerState: LiveTrackerState, reason: string): Promise<void> {
+  private async dispose(
+    trackerState: LiveTrackerState,
+    reason: string,
+    completion?: LiveTrackerCompletion,
+  ): Promise<void> {
     if (this.disposal != null) {
       await this.disposal;
       return;
     }
-    const disposal = this.disposeSession(trackerState, reason);
+    const disposal = this.disposeSession(trackerState, reason, completion);
     this.disposal = disposal;
     try {
       await disposal;
@@ -2355,7 +2366,11 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     }
   }
 
-  private async disposeSession(trackerState: LiveTrackerState, reason: string): Promise<void> {
+  private async disposeSession(
+    trackerState: LiveTrackerState,
+    reason: string,
+    completion?: LiveTrackerCompletion,
+  ): Promise<void> {
     const current = await this.getState();
     if (current?.startTime !== trackerState.startTime) {
       return;
@@ -2376,7 +2391,18 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       }
       this.mergeTerminatingDiscoveries(state, trackerState);
       state.status = "stopped";
-      const delivery = await this.getObserverTerminal(transaction, state);
+      const finalCompletion =
+        completion == null
+          ? undefined
+          : {
+              ...completion,
+              knownResultsIncomplete:
+                completion.knownResultsIncomplete || state.matchIds.some((id) => !completion.matchIds.includes(id)),
+            };
+      if (completion != null) {
+        state.matchIds = [...new Set([...state.matchIds, ...completion.matchIds])];
+      }
+      const delivery = await this.getObserverTerminal(transaction, state, finalCompletion);
       await transaction.put("trackerState", state);
       const followers = await transaction.get<ObserverFollowers>(OBSERVER_FOLLOWERS_KEY);
       if (followers?.startedAt === state.startTime) {

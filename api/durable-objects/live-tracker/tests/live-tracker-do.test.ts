@@ -1823,6 +1823,44 @@ describe("LiveTrackerDO", () => {
   });
 
   describe("handleStop()", () => {
+    it.each([
+      { matchIds: ["known", "final"], knownResultsIncomplete: false, expectedIncomplete: false },
+      { matchIds: ["final"], knownResultsIncomplete: false, expectedIncomplete: true },
+      { matchIds: ["known"], knownResultsIncomplete: true, expectedIncomplete: true },
+    ])("delivers completed outcomes and preserves known matches: $expectedIncomplete", async (completion) => {
+      const state = createMockTrackerState();
+      state.matchIds = ["known"];
+      storageGetSpy.mockImplementation(async (key) =>
+        Promise.resolve(
+          key === "trackerState"
+            ? state
+            : key === "observerFollowers"
+              ? { startedAt: state.startTime, followerIds: ["observer-1"] }
+              : null,
+        ),
+      );
+      const follower = env.INDIVIDUAL_TRACKER_DO.get(env.INDIVIDUAL_TRACKER_DO.idFromString("observer-1"));
+      const delivery = vi.spyOn(follower, "fetch").mockResolvedValue(Response.json({ success: true, applied: true }));
+
+      const response = await liveTrackerDO.fetch(
+        new Request("http://do/stop", {
+          method: "POST",
+          body: JSON.stringify({ expectedStartTime: state.startTime, completion }),
+        }),
+      );
+
+      expect(response.status).toBe(200);
+      const body = delivery.mock.calls[0]?.[1]?.body;
+      if (typeof body !== "string") {
+        throw new Error("Expected terminal snapshot");
+      }
+      expect(JSON.parse(body)).toMatchObject({
+        status: "completed",
+        matchIds: [...new Set(["known", ...completion.matchIds])],
+        knownResultsIncomplete: completion.expectedIncomplete,
+      });
+    });
+
     it("persists and broadcasts the final state before best-effort delivery and deletion", async () => {
       const state = createMockTrackerState();
       state.matchIds = ["final-match"];

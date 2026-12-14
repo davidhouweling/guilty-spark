@@ -147,8 +147,15 @@ export const liveTrackerResumeContract = defineContract(
 );
 export type LiveTrackerResumeResponse = z.infer<typeof liveTrackerResumeContract.schema>;
 
+export const liveTrackerCompletionSchema = z.object({
+  matchIds: z.array(z.string()),
+  knownResultsIncomplete: z.boolean(),
+});
+export type LiveTrackerCompletion = z.infer<typeof liveTrackerCompletionSchema>;
+
 export const liveTrackerStopRequestSchema = z.object({
   expectedStartTime: z.string().min(1),
+  completion: liveTrackerCompletionSchema.optional(),
 });
 export type LiveTrackerStopRequest = z.infer<typeof liveTrackerStopRequestSchema>;
 

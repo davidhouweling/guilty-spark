@@ -328,6 +328,27 @@ describe("LiveTrackerService", () => {
   });
 
   describe("stopTracker", () => {
+    it("sends a completion only with its expected source session", async () => {
+      fetch.mockResolvedValue(
+        aFakeResponseWith({
+          json: vi.fn().mockResolvedValue({ success: true, state }),
+        }),
+      );
+      const completion = { matchIds: ["final-match"], knownResultsIncomplete: false };
+
+      await expect(service.stopTracker(liveTrackerContext, undefined, completion)).rejects.toThrow(
+        "A completion outcome requires the expected tracker session",
+      );
+      await service.stopTracker(liveTrackerContext, "session-start", completion);
+
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(fetch).toHaveBeenCalledWith("http://do/stop", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expectedStartTime: "session-start", completion }),
+      });
+    });
+
     it("sends the expected session when stopping a specific tracker", async () => {
       fetch.mockResolvedValue(
         aFakeResponseWith({

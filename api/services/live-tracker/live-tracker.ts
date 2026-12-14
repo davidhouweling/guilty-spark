@@ -6,6 +6,7 @@ import type {
   LiveTrackerPauseResponse,
   LiveTrackerResumeResponse,
   LiveTrackerStopResponse,
+  LiveTrackerCompletion,
   LiveTrackerEmbedData,
 } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/lifecycle";
 import {
@@ -237,15 +238,22 @@ export class LiveTrackerService {
   /**
    * Stops an active live tracker
    */
-  async stopTracker(context: LiveTrackerContext, expectedStartTime?: string): Promise<LiveTrackerStopResponse> {
+  async stopTracker(
+    context: LiveTrackerContext,
+    expectedStartTime?: string,
+    completion?: LiveTrackerCompletion,
+  ): Promise<LiveTrackerStopResponse> {
     this.logService.info("LiveTrackerService: Stopping live tracker", this.createLogParams(context));
 
+    if (completion != null && expectedStartTime == null) {
+      throw new Error("A completion outcome requires the expected tracker session");
+    }
     const doStub = this.getDurableObjectStub(context);
     const response = await doStub.fetch("http://do/stop", {
       method: "POST",
       ...(expectedStartTime == null
         ? {}
-        : { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expectedStartTime }) }),
+        : { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expectedStartTime, completion }) }),
     });
 
     if (!response.ok) {
