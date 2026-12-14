@@ -18,6 +18,7 @@ import {
   liveTrackerPauseContract,
   liveTrackerResumeContract,
   liveTrackerStopContract,
+  liveTrackerStopRequestSchema,
 } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/lifecycle";
 import type {
   LiveTrackerEmbedData,
@@ -41,6 +42,7 @@ import type { LiveTrackerMap } from "@guilty-spark/shared/contracts/durable-obje
 import type { LiveTrackerRefreshRequest } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/management";
 import { liveTrackerSeriesDataContract } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/series-data";
 import { liveTrackerObserverSnapshotContract } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-snapshot";
+import { errorContract } from "@guilty-spark/shared/contracts/error";
 import { livePreSeriesContract } from "@guilty-spark/shared/contracts/stats/pre-series";
 import type { LivePreSeriesPlayer } from "@guilty-spark/shared/contracts/stats/pre-series";
 import { parseJsonBody } from "@guilty-spark/shared/base/request-parsing";
@@ -138,7 +140,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
             return await this.handleResume();
           }
           case "stop": {
-            return await this.handleStop();
+            return await this.handleStop(request);
           }
           case "refresh": {
             return await this.handleRefresh(request);
@@ -549,10 +551,21 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     return this.createResumeResponse(trackerState, embedData);
   }
 
-  private async handleStop(): Promise<Response> {
+  private async handleStop(request: Request): Promise<Response> {
+    let expectedStartTime: string | undefined;
+    if (request.body != null) {
+      const parsed = await parseJsonBody(request, liveTrackerStopRequestSchema, "Invalid stop request");
+      if (!parsed.success) {
+        return parsed.response;
+      }
+      ({ expectedStartTime } = parsed.data);
+    }
     const trackerState = await this.getState();
     if (!trackerState) {
       return new Response("Not Found", { status: 404 });
+    }
+    if (expectedStartTime != null && trackerState.startTime !== expectedStartTime) {
+      return new Response("Tracker session changed", { status: 409 });
     }
 
     trackerState.status = "stopped";
@@ -564,16 +577,13 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
 
   private async handleRefresh(request: Request): Promise<Response> {
     let body: LiveTrackerRefreshRequest = {};
-    try {
-      const text = await request.text();
-      if (text && text.trim() !== "") {
+    const text = await request.text();
+    if (text.trim() !== "") {
+      try {
         body = liveTrackerRefreshRequestSchema.parse(JSON.parse(text));
+      } catch {
+        return errorContract.toResponse({ error: "Invalid refresh request" }, { status: 400, noStore: true });
       }
-    } catch (error) {
-      this.logService.warn(
-        "LiveTracker: Failed to parse refresh request body, using defaults",
-        new Map([["error", String(error)]]),
-      );
     }
 
     if (this.completionInProgress) {
@@ -606,10 +616,13 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       if (initialState == null) {
         return new Response("Not Found", { status: 404 });
       }
+      if (body.expectedStartTime != null && initialState.startTime !== body.expectedStartTime) {
+        return this.createSessionChangedResponse();
+      }
       await Promise.all(this.refreshOperations);
       const currentState = await this.getState();
       if (currentState?.startTime !== initialState.startTime) {
-        return new Response("Tracker stopped or replaced during completion refresh", { status: 409 });
+        return this.createSessionChangedResponse();
       }
       if (currentState.refreshInProgress === true) {
         this.logService.warn("LiveTracker: Clearing orphaned refresh lock during completion");
@@ -626,6 +639,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     const trackerState = existingState ?? (await this.getState());
     if (!trackerState) {
       return new Response("Not Found", { status: 404 });
+    }
+    if (body.expectedStartTime != null && trackerState.startTime !== body.expectedStartTime) {
+      return this.createSessionChangedResponse();
     }
 
     if (this.checkAndHandleStaleLock(trackerState)) {
@@ -1321,6 +1337,13 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
   private createRefreshInProgressResponse(): Response {
     return liveTrackerRefreshContract.toResponse(
       { success: false, error: "in_progress", message: "A refresh is already in progress, please wait" },
+      { status: 409 },
+    );
+  }
+
+  private createSessionChangedResponse(): Response {
+    return liveTrackerRefreshContract.toResponse(
+      { success: false, error: "session_changed", message: "Tracker session changed" },
       { status: 409 },
     );
   }

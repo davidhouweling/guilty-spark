@@ -17,7 +17,10 @@ import { Preconditions } from "@guilty-spark/shared/base/preconditions";
 import { UnreachableError } from "@guilty-spark/shared/base/unreachable-error";
 import { getConfiguredTeamName, getTeamName } from "@guilty-spark/shared/halo/team";
 import type { SeriesStartedPayload } from "@guilty-spark/shared/contracts/durable-objects/individual-tracker/nudge";
-import type { LiveTrackerRefreshResponse } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/management";
+import type {
+  LiveTrackerRefreshResponse,
+  LiveTrackerStatusResponse,
+} from "@guilty-spark/shared/contracts/durable-objects/live-tracker/management";
 import type { DatabaseService } from "../database/database";
 import type { NeatQueueConfigRow } from "../database/types/neat_queue_config";
 import { NeatQueuePostSeriesDisplayMode } from "../database/types/neat_queue_config";
@@ -1331,11 +1334,13 @@ export class NeatQueueService {
 
   private async stopLiveTrackingIfActive(
     request: NeatQueueMatchCompletedRequest,
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    _neatQueueConfig: NeatQueueConfigRow,
+    expectedStartTime: string | undefined,
   ): Promise<void> {
     const { logService } = this;
 
+    if (expectedStartTime == null) {
+      return;
+    }
     try {
       const context = {
         userId: "", // Not needed for stop
@@ -1344,39 +1349,7 @@ export class NeatQueueService {
         queueNumber: request.match_number,
       };
 
-      // Check if the tracker is active before trying to stop it
-      try {
-        const statusResult = await this.liveTrackerService.getTrackerStatus(context);
-        if (
-          !statusResult?.state ||
-          (statusResult.state.status !== "active" && statusResult.state.status !== "paused")
-        ) {
-          logService.debug(
-            "Live tracker not active, no need to stop",
-            new Map([
-              ["guildId", request.guild],
-              ["channelId", request.channel],
-              ["queueNumber", request.match_number.toString()],
-              ["status", statusResult?.state.status ?? "not_found"],
-            ]),
-          );
-          return;
-        }
-      } catch {
-        // If the status check fails, the tracker might not exist or be in an error state
-        logService.debug(
-          "Live tracker status check failed, assuming no active tracker",
-          new Map([
-            ["guildId", request.guild],
-            ["channelId", request.channel],
-            ["queueNumber", request.match_number.toString()],
-          ]),
-        );
-        return;
-      }
-
-      // Stop the live tracker
-      const stopResult = await this.liveTrackerService.stopTracker(context);
+      const stopResult = await this.liveTrackerService.stopTracker(context, expectedStartTime);
 
       if (isSuccessResponse(stopResult)) {
         logService.info(
@@ -1420,12 +1393,19 @@ export class NeatQueueService {
     let errorOccurred = false;
     let seriesSource = "live-tracker";
     let mainFlowError: Error | null = null;
+    let trackerStatus: LiveTrackerStatusResponse | null = null;
     try {
       const timeline = await this.getTimeline(request, neatQueueConfig);
       timeline.push({ timestamp: new Date().toISOString(), event: request });
 
       try {
-        const liveTrackerSeries = await this.resolveSeriesFromLiveTracker(request);
+        trackerStatus = await this.liveTrackerService.getTrackerStatus({
+          userId: "",
+          guildId: request.guild,
+          channelId: request.channel,
+          queueNumber: request.match_number,
+        });
+        const liveTrackerSeries = await this.resolveSeriesFromLiveTracker(request, trackerStatus);
         if (liveTrackerSeries != null) {
           series = liveTrackerSeries;
         } else {
@@ -1461,6 +1441,9 @@ export class NeatQueueService {
         request,
         neatQueueConfig,
         series.map((match) => match.MatchId),
+        trackerStatus?.state.status === "active" || trackerStatus?.state.status === "paused"
+          ? trackerStatus.state.startTime
+          : undefined,
       );
     } catch (error) {
       cleanupError = error instanceof Error ? error : new Error(String(error));
@@ -1560,6 +1543,7 @@ export class NeatQueueService {
     request: NeatQueueMatchCompletedRequest,
     neatQueueConfig: NeatQueueConfigRow,
     seriesMatchIds: string[],
+    expectedStartTime: string | undefined,
   ): Promise<void> {
     const completedQueueState = await this.getQueueState(neatQueueConfig.GuildId, request.match_number);
     const allPlayerXuids = await this.extractXuidsWithFallback(completedQueueState.playersAssociationData);
@@ -1575,7 +1559,7 @@ export class NeatQueueService {
 
     await Promise.all([
       this.nudgeIndividualTrackersForMatchCompletion(request, neatQueueConfig, allPlayerXuids, seriesMatchIds),
-      this.stopLiveTrackingIfActive(request, neatQueueConfig),
+      this.stopLiveTrackingIfActive(request, expectedStartTime),
       this.clearTimeline(request, neatQueueConfig),
       this.deletePlayersMessageId(request, neatQueueConfig),
       this.haloService.updateDiscordAssociations(),
@@ -1615,14 +1599,16 @@ export class NeatQueueService {
     }
   }
 
-  private async resolveSeriesFromLiveTracker(request: NeatQueueMatchCompletedRequest): Promise<MatchStats[] | null> {
+  private async resolveSeriesFromLiveTracker(
+    request: NeatQueueMatchCompletedRequest,
+    liveTrackerStatus: LiveTrackerStatusResponse | null,
+  ): Promise<MatchStats[] | null> {
     const context = {
       userId: "", // Not needed for status check
       guildId: request.guild,
       channelId: request.channel,
       queueNumber: request.match_number,
     };
-    const liveTrackerStatus = await this.liveTrackerService.getTrackerStatus(context);
     if (liveTrackerStatus?.state.status !== "active") {
       this.logService.debug(
         "Live tracker is not active for MATCH_COMPLETED; falling back to timeline resolution",
@@ -1636,7 +1622,11 @@ export class NeatQueueService {
       return null;
     }
 
-    const refreshResult = await this.liveTrackerService.refreshTracker(context, true);
+    const refreshResult = await this.liveTrackerService.refreshTracker(
+      context,
+      true,
+      liveTrackerStatus.state.startTime,
+    );
     if (!isSuccessResponse(refreshResult)) {
       const failureDetails = this.getLiveTrackerRefreshFailureDetails(refreshResult);
       const logParams = new Map([
@@ -1652,6 +1642,9 @@ export class NeatQueueService {
         logParams,
       );
       return null;
+    }
+    if (refreshResult.state.startTime !== liveTrackerStatus.state.startTime) {
+      throw new Error("Live tracker session changed during completion refresh");
     }
 
     const {
@@ -1675,6 +1668,9 @@ export class NeatQueueService {
     const seriesData = await this.liveTrackerService.getSeriesData(context);
     if (seriesData === null) {
       throw new Error("Failed to get series data from live tracker");
+    }
+    if (seriesData.startTime !== liveTrackerStatus.state.startTime) {
+      throw new Error("Live tracker session changed while resolving completed series");
     }
 
     const series = seriesData.rawMatches as MatchStats[];

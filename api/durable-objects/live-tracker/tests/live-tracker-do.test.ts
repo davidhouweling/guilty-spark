@@ -1774,6 +1774,21 @@ describe("LiveTrackerDO", () => {
   });
 
   describe("handleStop()", () => {
+    it("does not stop a different source session", async () => {
+      const state = createMockTrackerState();
+      storageGetSpy.mockResolvedValue(state);
+      const response = await liveTrackerDO.fetch(
+        new Request("http://do/stop", {
+          method: "POST",
+          body: JSON.stringify({ expectedStartTime: "different-session" }),
+        }),
+      );
+
+      expect(response.status).toBe(409);
+      expect(trackerDeleteSpy).not.toHaveBeenCalled();
+      expect(storagePutSpy).not.toHaveBeenCalled();
+    });
+
     it("allows a new session to persist after a tracker stops in the same object", async () => {
       let persisted: LiveTrackerState | null = createMockTrackerState();
       storageGetSpy.mockImplementation(async (key) =>
@@ -2042,6 +2057,52 @@ describe("LiveTrackerDO", () => {
   });
 
   describe("handleRefresh()", () => {
+    it.each([
+      '{"matchCompleted":true,"expectedStartTime":""}',
+      '{"matchCompleted":"true","expectedStartTime":"session"}',
+      '{"matchCompleted":',
+    ])("rejects invalid refresh payloads without side effects: %s", async (body) => {
+      storageGetSpy.mockResolvedValue(createMockTrackerState());
+      const seriesSpy = vi.spyOn(services.haloService, "getSeriesFromDiscordQueue");
+      const response = await liveTrackerDO.fetch(new Request("http://do/refresh", { method: "POST", body }));
+
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: "Invalid refresh request" });
+      expect(storageGetSpy).not.toHaveBeenCalled();
+      expect(storagePutSpy).not.toHaveBeenCalled();
+      expect(seriesSpy).not.toHaveBeenCalled();
+    });
+
+    it.each([undefined, "", "  "])("accepts an empty manual refresh body: %s", async (body) => {
+      storageGetSpy.mockResolvedValue(createMockTrackerState());
+      vi.spyOn(services.discordService, "editMessage").mockResolvedValue(apiMessage);
+      const seriesSpy = vi.spyOn(services.haloService, "getSeriesFromDiscordQueue").mockResolvedValue([]);
+
+      const response = await liveTrackerDO.fetch(
+        new Request("http://do/refresh", { method: "POST", ...(body === undefined ? {} : { body }) }),
+      );
+
+      expect(response.status).toBe(200);
+      expect(seriesSpy).toHaveBeenCalledOnce();
+    });
+
+    it("does not run a completion lookup for a different source session", async () => {
+      const state = createMockTrackerState();
+      storageGetSpy.mockResolvedValue(state);
+      const seriesSpy = vi.spyOn(services.haloService, "getSeriesFromDiscordQueue");
+
+      const response = await liveTrackerDO.fetch(
+        new Request("http://do/refresh", {
+          method: "POST",
+          body: JSON.stringify({ matchCompleted: true, expectedStartTime: "different-session" }),
+        }),
+      );
+
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ success: false, error: "session_changed" });
+      expect(seriesSpy).not.toHaveBeenCalled();
+    });
+
     it.each([false, true])("uses fresh history only for completion: %s", async (matchCompleted) => {
       const trackerState = createMockTrackerState();
       storageGetSpy.mockResolvedValue(trackerState);

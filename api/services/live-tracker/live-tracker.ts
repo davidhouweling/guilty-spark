@@ -232,12 +232,15 @@ export class LiveTrackerService {
   /**
    * Stops an active live tracker
    */
-  async stopTracker(context: LiveTrackerContext): Promise<LiveTrackerStopResponse> {
+  async stopTracker(context: LiveTrackerContext, expectedStartTime?: string): Promise<LiveTrackerStopResponse> {
     this.logService.info("LiveTrackerService: Stopping live tracker", this.createLogParams(context));
 
     const doStub = this.getDurableObjectStub(context);
     const response = await doStub.fetch("http://do/stop", {
       method: "POST",
+      ...(expectedStartTime == null
+        ? {}
+        : { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expectedStartTime }) }),
     });
 
     if (!response.ok) {
@@ -254,12 +257,17 @@ export class LiveTrackerService {
   /**
    * Refreshes a live tracker manually
    */
-  async refreshTracker(context: LiveTrackerContext, matchCompleted?: boolean): Promise<LiveTrackerRefreshResponse> {
+  async refreshTracker(
+    context: LiveTrackerContext,
+    matchCompleted?: boolean,
+    expectedStartTime?: string,
+  ): Promise<LiveTrackerRefreshResponse> {
     this.logService.info("LiveTrackerService: Refreshing live tracker", this.createLogParams(context));
 
     const doStub = this.getDurableObjectStub(context);
     const request: LiveTrackerRefreshRequest = {
       matchCompleted: matchCompleted === true,
+      ...(expectedStartTime == null ? {} : { expectedStartTime }),
     };
     const response = await doStub.fetch("http://do/refresh", {
       method: "POST",
@@ -290,7 +298,12 @@ export class LiveTrackerService {
     const result = parsed.data;
 
     if (!response.ok) {
-      const message = response.status === 409 ? "Refresh already in progress" : "Refresh cooldown active";
+      const message =
+        "error" in result && result.error === "session_changed"
+          ? "Refresh tracker session changed"
+          : response.status === 409
+            ? "Refresh already in progress"
+            : "Refresh cooldown active";
       this.logService.warn(message, this.createLogParams(context));
       return result;
     }
