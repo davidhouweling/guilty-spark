@@ -18,6 +18,9 @@
   `api/services/halo/resilient-fetch.ts`, before adding concurrency or retry
   mechanisms. Preserve retries, honor `Retry-After` when present, and consider
   bounded or sequential requests; don't assume headers or duplicate coordination.
+- NeatQueue emits the queue-ended event once, as the final event for that
+  queue; no substitutions or other queue events follow it. A live tracker can
+  stop before its queue ends, which is not itself a queue-ended event.
 - When changing Worker environment bindings, regenerate types with
   `npx wrangler types` in both `api/` and `pages/` rather than editing generated
   declarations by hand. Never read secret files; if generation would expose or
