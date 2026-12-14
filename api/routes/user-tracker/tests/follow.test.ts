@@ -84,6 +84,7 @@ describe("/u/:gamertag follow routes", () => {
                 {
                   type: "user",
                   trackerId: "t1",
+                  displayName: "KnownTag",
                   gamertag: "KnownTag",
                   status: "active",
                   isLive: true,
@@ -119,6 +120,7 @@ describe("/u/:gamertag follow routes", () => {
           {
             type: "user",
             trackerId: "t1",
+            displayName: "KnownTag",
             gamertag: "KnownTag",
             status: "active",
             isLive: true,

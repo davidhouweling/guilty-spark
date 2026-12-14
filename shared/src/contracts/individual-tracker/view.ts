@@ -80,7 +80,8 @@ export type TrackerActiveSeriesContext = z.infer<typeof trackerActiveSeriesConte
 
 export const trackerLiveViewSchema = z.object({
   trackerId: z.string(),
-  gamertag: z.string(),
+  displayName: z.string(),
+  gamertag: z.string().nullable(),
   status: trackerStatusSchema,
   matches: z.array(trackerMatchSummarySchema),
   series: z.array(trackerSeriesGroupSchema),

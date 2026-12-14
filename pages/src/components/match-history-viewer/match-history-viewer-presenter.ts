@@ -209,6 +209,7 @@ export class MatchHistoryViewerPresenter {
 
     const view: TrackerViewState = {
       trackerId: `search:${xuid}`,
+      displayName: searchResult.gamertag,
       gamertag: searchResult.gamertag,
       status: "stopped",
       matches: [...matches],

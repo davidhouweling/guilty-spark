@@ -66,13 +66,13 @@ function IndividualTrackerViewerPageInternal({
       return;
     }
 
-    const gamertag = model.renderModel?.gamertag;
-    if (gamertag == null || gamertag === "") {
+    const displayName = model.renderModel?.displayName;
+    if (displayName == null || displayName === "") {
       return;
     }
 
-    document.title = `${gamertag} tracker - Guilty Spark`;
-  }, [model.renderModel?.gamertag, pageTitleVariant]);
+    document.title = `${displayName} tracker - Guilty Spark`;
+  }, [model.renderModel?.displayName, pageTitleVariant]);
 
   return (
     <ComponentLoader

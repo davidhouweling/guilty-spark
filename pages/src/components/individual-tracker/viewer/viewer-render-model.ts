@@ -590,6 +590,7 @@ export function buildViewerRenderModel(options: BuildViewerRenderModelOptions): 
 
   return {
     trackerId: view.trackerId,
+    displayName: view.displayName,
     gamertag: view.gamertag,
     status: view.status,
     isLive: view.isLive,
