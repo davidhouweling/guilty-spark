@@ -36,6 +36,7 @@ export type LiveTrackerMapsResponse = z.infer<typeof liveTrackerMapsContract.sch
 
 export const liveTrackerRefreshRequestSchema = z.object({
   matchCompleted: z.boolean().optional(),
+  expectedStartTime: z.string().min(1).optional(),
 });
 export type LiveTrackerRefreshRequest = z.infer<typeof liveTrackerRefreshRequestSchema>;
 
@@ -44,6 +45,7 @@ export const liveTrackerRefreshContract = defineContract(
     z.object({ success: z.literal(true), state: liveTrackerStateSchema }),
     z.object({ success: z.literal(false), error: z.literal("cooldown"), message: z.string() }),
     z.object({ success: z.literal(false), error: z.literal("in_progress"), message: z.string() }),
+    z.object({ success: z.literal(false), error: z.literal("session_changed"), message: z.string() }),
     z.object({ success: z.literal(false), state: liveTrackerStateSchema }),
   ]),
 );

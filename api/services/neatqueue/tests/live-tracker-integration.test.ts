@@ -735,12 +735,15 @@ describe("NeatQueueService Live Tracker Integration", () => {
         channelId: mockMatchCompletedRequest.channel,
         queueNumber: mockMatchCompletedRequest.match_number,
       });
-      expect(stopTrackerSpy).toHaveBeenCalledWith({
-        userId: "",
-        guildId: mockMatchCompletedRequest.guild,
-        channelId: mockMatchCompletedRequest.channel,
-        queueNumber: mockMatchCompletedRequest.match_number,
-      });
+      expect(stopTrackerSpy).toHaveBeenCalledWith(
+        {
+          userId: "",
+          guildId: mockMatchCompletedRequest.guild,
+          channelId: mockMatchCompletedRequest.channel,
+          queueNumber: mockMatchCompletedRequest.match_number,
+        },
+        mockStatusResponse.state.startTime,
+      );
     });
 
     it("refreshes live tracker with matchCompleted flag when active", async () => {
@@ -777,7 +780,7 @@ describe("NeatQueueService Live Tracker Integration", () => {
         rawMatches: [match1, match2],
         playersAssociationData: {},
         substitutions: [],
-        startTime: new Date().toISOString(),
+        startTime: mockStatusResponse.state.startTime,
         lastUpdateTime: new Date().toISOString(),
       });
       await callMatchCompletedJob(mockMatchCompletedRequest);
@@ -790,6 +793,7 @@ describe("NeatQueueService Live Tracker Integration", () => {
           queueNumber: mockMatchCompletedRequest.match_number,
         },
         true,
+        mockStatusResponse.state.startTime,
       );
     });
 
@@ -832,7 +836,7 @@ describe("NeatQueueService Live Tracker Integration", () => {
         rawMatches: [match1, match2],
         playersAssociationData: {},
         substitutions: [],
-        startTime: new Date().toISOString(),
+        startTime: mockStatusResponse.state.startTime,
         lastUpdateTime: new Date().toISOString(),
       });
       // Mock the series data fetching to verify it wasn't called
@@ -845,6 +849,7 @@ describe("NeatQueueService Live Tracker Integration", () => {
           queueNumber: mockMatchCompletedRequest.match_number,
         }),
         true,
+        mockStatusResponse.state.startTime,
       );
 
       // Verify that getSeriesFromDiscordQueue was NOT called since we used the refreshed data
@@ -855,6 +860,39 @@ describe("NeatQueueService Live Tracker Integration", () => {
         }),
         expect.any(Boolean),
       );
+    });
+
+    it("does not use a replacement session's series data", async () => {
+      const state = aFakeLiveTrackerStateWith({ status: "active", startTime: "original-session" });
+      getTrackerStatusSpy.mockResolvedValue({ state });
+      vi.spyOn(liveTrackerService, "refreshTracker").mockResolvedValue({ success: true, state });
+      const match = Preconditions.checkExists(getMatchStats("d81554d7-ddfe-44da-a6cb-000000000ctf"));
+      vi.spyOn(liveTrackerService, "getSeriesData").mockResolvedValue({
+        seriesId: { guildId: mockMatchCompletedRequest.guild, queueNumber: mockMatchCompletedRequest.match_number },
+        teams: [],
+        seriesScore: "0:0",
+        matchIds: [match.MatchId],
+        discoveredMatches: {},
+        rawMatches: [match],
+        playersAssociationData: {},
+        substitutions: [],
+        startTime: "replacement-session",
+        lastUpdateTime: new Date().toISOString(),
+      });
+      const validateSpy = vi.spyOn(haloService, "validateDiscordAssociationsFromMatches");
+
+      await callMatchCompletedJob(mockMatchCompletedRequest);
+
+      expect(validateSpy).not.toHaveBeenCalled();
+      expect(stopTrackerSpy).toHaveBeenCalledWith(expect.anything(), "original-session");
+    });
+
+    it("does not stop a tracker that appeared after the completion job checked", async () => {
+      getTrackerStatusSpy.mockResolvedValue(null);
+
+      await callMatchCompletedJob(mockMatchCompletedRequest);
+
+      expect(stopTrackerSpy).not.toHaveBeenCalled();
     });
   });
 });

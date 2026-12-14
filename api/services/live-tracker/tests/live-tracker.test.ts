@@ -328,6 +328,22 @@ describe("LiveTrackerService", () => {
   });
 
   describe("stopTracker", () => {
+    it("sends the expected session when stopping a specific tracker", async () => {
+      fetch.mockResolvedValue(
+        aFakeResponseWith({
+          json: vi.fn().mockResolvedValue({ success: true, state }),
+        }),
+      );
+
+      await service.stopTracker(liveTrackerContext, "session-start");
+
+      expect(fetch).toHaveBeenCalledWith("http://do/stop", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expectedStartTime: "session-start" }),
+      });
+    });
+
     it("stops a live tracker successfully", async () => {
       const mockResponse: LiveTrackerStopResponse = {
         success: true,
@@ -350,6 +366,22 @@ describe("LiveTrackerService", () => {
   });
 
   describe("refreshTracker", () => {
+    it("sends the expected session for a completion refresh", async () => {
+      fetch.mockResolvedValue(
+        aFakeResponseWith({
+          json: vi.fn().mockResolvedValue({ success: true, state }),
+        }),
+      );
+
+      await service.refreshTracker(liveTrackerContext, true, "session-start");
+
+      expect(fetch).toHaveBeenCalledWith("http://do/refresh", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ matchCompleted: true, expectedStartTime: "session-start" }),
+      });
+    });
+
     it("refreshes a live tracker successfully", async () => {
       const mockResponse: LiveTrackerRefreshResponse = {
         success: true,
