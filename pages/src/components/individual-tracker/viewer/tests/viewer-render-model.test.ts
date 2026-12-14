@@ -11,6 +11,28 @@ const TEAM_DEFAULT_HEX = "#FE3939";
 const ENEMY_DEFAULT_HEX = "#3B9DFF";
 
 describe("buildViewerRenderModel", () => {
+  it.each([
+    { sourceOutcome: "stopped" as const, knownResultsIncomplete: false, label: "Stopped" },
+    {
+      sourceOutcome: "completed" as const,
+      knownResultsIncomplete: true,
+      label: "Completed (results may be incomplete)",
+    },
+  ])(
+    "keeps a single-match followed series with its source status",
+    ({ sourceOutcome, knownResultsIncomplete, label }) => {
+      const view = aFakeTrackerViewStateWith({
+        hasActiveSeries: false,
+        matches: [aFakeTrackerMatchSummaryWith({ matchId: "m1" })],
+        series: [aFakeTrackerSeriesGroupWith({ matchIds: ["m1"], sourceOutcome, knownResultsIncomplete })],
+      });
+
+      expect(buildViewerRenderModel({ view }).timeline).toEqual([
+        expect.objectContaining({ type: "series", series: expect.objectContaining({ sourceStatusLabel: label }) }),
+      ]);
+    },
+  );
+
   it("normalizes an unavailable series score for tabs and overview", () => {
     const view = aFakeTrackerViewStateWith({
       matches: [aFakeTrackerMatchSummaryWith({ matchId: "m1" }), aFakeTrackerMatchSummaryWith({ matchId: "m2" })],
