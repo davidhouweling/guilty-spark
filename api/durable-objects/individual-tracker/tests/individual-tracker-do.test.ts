@@ -4351,6 +4351,88 @@ describe("IndividualTrackerDO", () => {
       expect(storagePutSpy).not.toHaveBeenCalled();
     });
 
+    it("persists delivered final matches and retains the completed series", async () => {
+      const state = aFakeIndividualTrackerInternalStateWith();
+      storageGetSpy.mockResolvedValue(state);
+      vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+      vi.spyOn(services.haloService, "getMatchDetails").mockResolvedValue([
+        { ...aFakeWinMatchStats(), MatchId: "source-match" },
+      ]);
+      vi.spyOn(services.haloService, "getMapName").mockResolvedValue("Recharge");
+      vi.spyOn(services.haloService, "getMapThumbnailUrlStrict").mockResolvedValue(null);
+      const adapter = aFakeWebSocketHibernationAdapter();
+      const broadcastSpy = vi.spyOn(adapter, "broadcast");
+      const tracker = new IndividualTrackerDO(mockState, env, () => services, adapter);
+      await tracker.fetch(followRequest());
+      broadcastSpy.mockClear();
+
+      const response = await tracker.fetch(
+        new Request("http://do/followed-terminal", {
+          method: "POST",
+          body: JSON.stringify({ ...source, status: "completed", knownResultsIncomplete: false }),
+        }),
+      );
+
+      expect(await response.json()).toEqual({ success: true, applied: true });
+      const persisted = lastPersistedState(storagePutSpy);
+      expect(broadcastSpy).toHaveBeenCalledOnce();
+      expect(Preconditions.checkExists(storagePutSpy.mock.invocationCallOrder.at(-1))).toBeLessThan(
+        Preconditions.checkExists(broadcastSpy.mock.invocationCallOrder[0]),
+      );
+      expect(persisted.activeSeries).toBeUndefined();
+      expect(persisted.selectedMatchIds).toContain("source-match");
+      expect(persisted.completedSeries).toHaveLength(1);
+      const completed = Preconditions.checkExists(persisted.completedSeries?.[0]);
+      expect(completed).toMatchObject({ isActive: false, endReason: "completed", matchIds: ["source-match"] });
+      expect(completed.followedSource?.terminalSnapshot?.knownResultsIncomplete).toBe(false);
+    });
+
+    it("retains an incomplete stopped series when final hydration fails", async () => {
+      const state = aFakeIndividualTrackerInternalStateWith();
+      storageGetSpy.mockResolvedValue(state);
+      vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+      vi.spyOn(services.haloService, "getMatchDetails").mockRejectedValue(new Error("unavailable"));
+      await individualTrackerDO.fetch(followRequest());
+
+      const response = await individualTrackerDO.fetch(
+        new Request("http://do/followed-terminal", {
+          method: "POST",
+          body: JSON.stringify({ ...source, status: "stopped", knownResultsIncomplete: false }),
+        }),
+      );
+
+      expect(await response.json()).toEqual({ success: true, applied: true });
+      const {completedSeries} = lastPersistedState(storagePutSpy);
+      expect(completedSeries).toHaveLength(1);
+      const completed = Preconditions.checkExists(completedSeries?.[0]);
+      expect(completed).toMatchObject({ endReason: "stopped", matchIds: [] });
+      expect(completed.followedSource?.matchIds).toEqual(["source-match"]);
+      expect(completed.followedSource?.terminalSnapshot?.knownResultsIncomplete).toBe(true);
+    });
+
+    it("ignores terminal delivery for a different source session", async () => {
+      const state = aFakeIndividualTrackerInternalStateWith();
+      storageGetSpy.mockResolvedValue(state);
+      vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+      await individualTrackerDO.fetch(followRequest());
+      storagePutSpy.mockClear();
+
+      const response = await individualTrackerDO.fetch(
+        new Request("http://do/followed-terminal", {
+          method: "POST",
+          body: JSON.stringify({
+            ...source,
+            startedAt: "different-session",
+            status: "completed",
+            knownResultsIncomplete: false,
+          }),
+        }),
+      );
+
+      expect(await response.json()).toEqual({ success: true, applied: false });
+      expect(storagePutSpy).not.toHaveBeenCalled();
+    });
+
     it("does not let the observer's matches or personal nudges alter the followed series", async () => {
       const state = aFakeIndividualTrackerInternalStateWith({
         startTime: "2024-11-26T11:59:00.000Z",

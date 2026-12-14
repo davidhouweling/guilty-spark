@@ -18,3 +18,12 @@ export const liveTrackerObserverSnapshotContract = defineContract(
   }),
 );
 export type LiveTrackerObserverSnapshot = z.infer<typeof liveTrackerObserverSnapshotContract.schema>;
+
+export const liveTrackerTerminalObserverSnapshotSchema = liveTrackerObserverSnapshotContract.schema.extend({
+  status: z.enum(["completed", "stopped"]),
+  knownResultsIncomplete: z.boolean(),
+});
+export type LiveTrackerTerminalObserverSnapshot = z.infer<typeof liveTrackerTerminalObserverSnapshotSchema>;
+export const liveTrackerTerminalDeliveryContract = defineContract(
+  z.object({ success: z.literal(true), applied: z.boolean() }),
+);

@@ -47,7 +47,14 @@ import type {
   SeriesQueueIdentity,
   SeriesSubstitutedPayload,
 } from "@guilty-spark/shared/contracts/durable-objects/individual-tracker/nudge";
-import type { LiveTrackerObserverSnapshot } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-snapshot";
+import type {
+  LiveTrackerObserverSnapshot,
+  LiveTrackerTerminalObserverSnapshot,
+} from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-snapshot";
+import {
+  liveTrackerTerminalDeliveryContract,
+  liveTrackerTerminalObserverSnapshotSchema,
+} from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-snapshot";
 import {
   analyzeMatchGroupings,
   buildMatchScore,
@@ -600,6 +607,9 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
           case "follow-series": {
             return await this.withStateLock(async () => this.handleFollowSeries(request));
           }
+          case "followed-terminal": {
+            return await this.withStateLock(async () => this.handleFollowedTerminal(request));
+          }
           case "end-series": {
             return await this.withStateLock(async () => this.handleEndSeries());
           }
@@ -850,7 +860,10 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
   }
 
-  private updateFollowedSeriesContext(series: ActiveSeries, snapshot: LiveTrackerObserverSnapshot): void {
+  private updateFollowedSeriesContext(
+    series: ActiveSeries,
+    snapshot: LiveTrackerObserverSnapshot | LiveTrackerTerminalObserverSnapshot,
+  ): void {
     series.teams = snapshot.teams.map((team) => ({
       ...team,
       name: series.teams.find((existing) => existing.id === team.id)?.name ?? team.name,
@@ -2542,6 +2555,64 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return followSeriesContract.toResponse({ success: true });
   }
 
+  private async handleFollowedTerminal(request: Request): Promise<Response> {
+    const parsed = await parseJsonBody(request, liveTrackerTerminalObserverSnapshotSchema, "Invalid terminal snapshot");
+    if (!parsed.success) {
+      return parsed.response;
+    }
+    const state = await this.getState();
+    const series = state?.activeSeries;
+    const snapshot = parsed.data;
+    if (
+      state?.status !== "active" ||
+      series?.followedSource == null ||
+      series.queue == null ||
+      !isSameQueue(series.queue, snapshot) ||
+      series.startedAt !== snapshot.startedAt
+    ) {
+      return liveTrackerTerminalDeliveryContract.toResponse({ success: true, applied: false });
+    }
+
+    await this.applyFollowedTerminal(state, series, snapshot);
+    await this.setState(state);
+    this.notifyUserTracker(state);
+    await this.broadcastViewState(state);
+    return liveTrackerTerminalDeliveryContract.toResponse({ success: true, applied: true });
+  }
+
+  private async applyFollowedTerminal(
+    state: IndividualTrackerInternalState,
+    series: ActiveSeries,
+    snapshot: LiveTrackerTerminalObserverSnapshot,
+  ): Promise<void> {
+    const followed = Preconditions.checkExists(series.followedSource);
+    let hydrationFailed = false;
+    try {
+      const hydration = await this.hydrateFollowedMatches(state, snapshot.matchIds);
+      const { newlyDiscovered } = this.mergeFollowedSummaries(state, series, snapshot.matchIds, hydration);
+      if (newlyDiscovered.length > 0) {
+        state.lastMatchDiscoveredAt = new Date().toISOString();
+      }
+    } catch (error) {
+      hydrationFailed = true;
+      this.logService.warn("IndividualTracker: terminal match hydration failed", new Map([["error", String(error)]]));
+      series.matchIds = snapshot.matchIds.filter((id) => state.discoveredMatches[id] != null);
+    }
+    followed.matchIds = [...snapshot.matchIds];
+    followed.terminalSnapshot = {
+      ...snapshot,
+      knownResultsIncomplete:
+        snapshot.knownResultsIncomplete ||
+        hydrationFailed ||
+        snapshot.matchIds.some((id) => state.discoveredMatches[id] == null),
+    };
+    this.updateFollowedSeriesContext(series, snapshot);
+    series.endReason = snapshot.status;
+    state.lastUpdateTime = new Date().toISOString();
+    await this.recomputeFollowedTotals(state);
+    this.retireActiveSeries(state);
+  }
+
   private async handleEndSeries(): Promise<Response> {
     const trackerState = await this.getState();
     if (trackerState == null) {
@@ -3150,7 +3221,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     if (state.activeSeries == null) {
       return;
     }
-    if (state.activeSeries.matchIds.length > 0) {
+    if (state.activeSeries.matchIds.length > 0 || state.activeSeries.endReason != null) {
       state.completedSeries = [...(state.completedSeries ?? []), { ...state.activeSeries, isActive: false }];
     }
     delete state.activeSeries;
