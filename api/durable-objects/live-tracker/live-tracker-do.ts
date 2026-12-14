@@ -2412,8 +2412,31 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
   }
 
   private mergeTerminatingDiscoveries(state: LiveTrackerState, terminatingState: LiveTrackerState): void {
+    const persistedMatchIds = new Set(state.matchIds);
+    const terminatingMatchIds = new Set(terminatingState.matchIds);
+    const hasNewMatches = terminatingState.matchIds.some((matchId) => !persistedMatchIds.has(matchId));
+    const hasPersistedOnlyMatches = state.matchIds.some((matchId) => !terminatingMatchIds.has(matchId));
     state.matchIds = [...new Set([...terminatingState.matchIds, ...state.matchIds])];
     state.discoveredMatches = { ...terminatingState.discoveredMatches, ...state.discoveredMatches };
+    if (hasNewMatches) {
+      state.seriesScore = hasPersistedOnlyMatches ? null : terminatingState.seriesScore;
+    }
+
+    for (const [playerId, terminatingCapture] of Object.entries(terminatingState.playersAssociationData)) {
+      const persistedCapture = state.playersAssociationData[playerId];
+      if (
+        terminatingCapture.xboxId == null ||
+        terminatingCapture.xboxId === "" ||
+        (persistedCapture?.xboxId != null && persistedCapture.xboxId !== "")
+      ) {
+        continue;
+      }
+      state.playersAssociationData[playerId] = {
+        ...(persistedCapture ?? terminatingCapture),
+        xboxId: terminatingCapture.xboxId,
+        gamertag: persistedCapture?.gamertag ?? terminatingCapture.gamertag,
+      };
+    }
   }
 
   private async broadcastStopMessage(state: LiveTrackerState): Promise<void> {
