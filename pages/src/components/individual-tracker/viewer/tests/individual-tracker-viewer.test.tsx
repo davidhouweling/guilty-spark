@@ -773,6 +773,38 @@ describe("IndividualTrackerViewer", () => {
     expect(screen.getByRole("list", { name: "Series score tiles" })).toHaveTextContent("Slayer: Live Fire");
   });
 
+  it("shows a stopped empty series without saying it is still active", () => {
+    const view = aFakeTrackerViewStateWith({
+      hasActiveSeries: false,
+      matches: [],
+      series: [
+        aFakeTrackerSeriesGroupWith({
+          id: "stopped",
+          matchIds: [],
+          sourceOutcome: "stopped",
+          sourceStartedAt: "2024-01-01T00:00:00.000Z",
+        }),
+      ],
+    });
+    const model = aModel(view);
+    render(
+      <IndividualTrackerViewer
+        renderModel={model}
+        connectionStatus="connected"
+        expandedEntryKeys={new Set(["series:stopped"])}
+        entryStates={new Map()}
+        canManage={true}
+        refreshPending={false}
+        onToggleEntry={() => undefined}
+        onBackToManage={() => undefined}
+        onRefresh={() => undefined}
+      />,
+    );
+    expect(screen.getByText("No tracked matches are available for this series.")).toBeInTheDocument();
+    expect(screen.getByText("Stopped")).toBeInTheDocument();
+    expect(screen.queryByText("Series is active and waiting for the first tracked match.")).not.toBeInTheDocument();
+  });
+
   it("renders additional tracked matches message when active pre-series has no grouped series matches", () => {
     const view = aFakeTrackerViewStateWith({
       matches: [aFakeTrackerMatchSummaryWith({ matchId: "m-1", mapName: "Aquarius" })],

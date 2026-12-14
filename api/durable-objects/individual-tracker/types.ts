@@ -123,6 +123,7 @@ export interface IndividualTrackerSeriesGroup {
   teams?: SeriesTeam[];
   plannedMaps?: LiveTrackerMap[] | undefined;
   sourceOutcome?: "completed" | "stopped" | undefined;
+  sourceStartedAt?: string | undefined;
   knownResultsIncomplete?: boolean | undefined;
 }
 
