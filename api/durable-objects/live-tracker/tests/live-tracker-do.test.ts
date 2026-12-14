@@ -2647,6 +2647,22 @@ describe("LiveTrackerDO", () => {
         expect(storagePutSpy).not.toHaveBeenCalled();
       });
 
+      it.each(["missing", "stopped"])("rejects registration when the source is %s", async (source) => {
+        const state = createMockTrackerState();
+        state.status = "stopped";
+        storageGetSpy.mockResolvedValue(source === "missing" ? null : state);
+
+        const response = await liveTrackerDO.fetch(
+          new Request("http://do/observer-followers", {
+            method: "POST",
+            body: JSON.stringify({ startedAt: state.startTime, followerId: "observer-1" }),
+          }),
+        );
+
+        expect(response.status).toBe(409);
+        expect(storagePutSpy).not.toHaveBeenCalled();
+      });
+
       it("does not copy a previous session's followers into the new session", async () => {
         const state = createMockTrackerState();
         storageGetSpy.mockImplementation(async (key) =>
