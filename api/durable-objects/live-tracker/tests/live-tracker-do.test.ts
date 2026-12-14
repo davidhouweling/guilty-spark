@@ -4790,6 +4790,54 @@ describe("LiveTrackerDO", () => {
   });
 
   describe("Refresh Lock Mechanism", () => {
+    it.each(["success", "failure"])(
+      "reschedules alarms during a long completion and resumes polling after %s",
+      async (outcome) => {
+        let storedState = createAlarmTestTrackerState();
+        storageGetSpy.mockImplementation(async (key) =>
+          Promise.resolve(key === "trackerState" ? structuredClone(storedState) : null),
+        );
+        storagePutSpy.mockImplementation(async (key, value) => {
+          if (key === "trackerState") {
+            storedState = structuredClone(value);
+          }
+          await Promise.resolve();
+        });
+        vi.spyOn(services.discordService, "editMessage").mockResolvedValue(apiMessage);
+        const started = Promise.withResolvers<boolean>();
+        const release = Promise.withResolvers<boolean>();
+        const seriesSpy = vi.spyOn(services.haloService, "getSeriesFromDiscordQueue");
+        seriesSpy.mockImplementationOnce(async () => {
+          started.resolve(true);
+          await release.promise;
+          if (outcome === "failure") {
+            throw new Error("Completion lookup failed");
+          }
+          return [];
+        });
+        seriesSpy.mockResolvedValue([]);
+
+        const completion = liveTrackerDO.fetch(
+          new Request("http://do/refresh", { method: "POST", body: JSON.stringify({ matchCompleted: true }) }),
+        );
+        await started.promise;
+        vi.advanceTimersByTime(61000);
+        await liveTrackerDO.alarm();
+
+        expect(seriesSpy).toHaveBeenCalledTimes(1);
+        expect(storageSetAlarmSpy).toHaveBeenCalledOnce();
+        expect(storageSetAlarmSpy).toHaveBeenCalledWith(expect.any(Number));
+        expect(Number(storageSetAlarmSpy.mock.calls[0]?.[0])).toBeGreaterThan(Date.now());
+
+        release.resolve(true);
+        expect((await completion).status).toBe(outcome === "success" ? 200 : 500);
+        await liveTrackerDO.alarm();
+
+        expect(seriesSpy).toHaveBeenCalledTimes(2);
+        expect(seriesSpy).toHaveBeenLastCalledWith(expect.anything(), true, { bypassHistoryCache: false });
+      },
+    );
+
     it.each(["alarm", "manual"])("waits for an in-flight %s before performing the completion lookup", async (kind) => {
       let storedState = createAlarmTestTrackerState();
       const completionRead = Promise.withResolvers<boolean>();
