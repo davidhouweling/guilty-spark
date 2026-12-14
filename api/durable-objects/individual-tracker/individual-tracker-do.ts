@@ -2587,24 +2587,37 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
   ): Promise<void> {
     const followed = Preconditions.checkExists(series.followedSource);
     let hydrationFailed = false;
-    try {
-      const hydration = await this.hydrateFollowedMatches(state, snapshot.matchIds);
+    for (const matchId of snapshot.matchIds) {
+      let hydration: FollowedMatchHydration;
+      try {
+        hydration = await this.hydrateFollowedMatches(state, [matchId]);
+      } catch (error) {
+        hydrationFailed = true;
+        this.logService.warn(
+          "IndividualTracker: terminal match hydration failed",
+          new Map([
+            ["matchId", matchId],
+            ["error", String(error)],
+          ]),
+        );
+        continue;
+      }
       const { newlyDiscovered } = this.mergeFollowedSummaries(state, series, snapshot.matchIds, hydration);
       if (newlyDiscovered.length > 0) {
         state.lastMatchDiscoveredAt = new Date().toISOString();
       }
-    } catch (error) {
-      hydrationFailed = true;
-      this.logService.warn("IndividualTracker: terminal match hydration failed", new Map([["error", String(error)]]));
-      series.matchIds = snapshot.matchIds.filter((id) => state.discoveredMatches[id] != null);
     }
+    series.matchIds = snapshot.matchIds.filter((id) => state.discoveredMatches[id] != null);
     followed.matchIds = [...snapshot.matchIds];
     followed.terminalSnapshot = {
       ...snapshot,
       knownResultsIncomplete:
         snapshot.knownResultsIncomplete ||
         hydrationFailed ||
-        snapshot.matchIds.some((id) => state.discoveredMatches[id] == null),
+        snapshot.matchIds.some((id) => {
+          const summary = state.discoveredMatches[id];
+          return summary == null || summary.score === "" || summary.teamOutcomes == null;
+        }),
     };
     this.updateFollowedSeriesContext(series, snapshot);
     series.endReason = snapshot.status;

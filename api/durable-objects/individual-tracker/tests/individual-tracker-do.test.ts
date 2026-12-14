@@ -4402,11 +4402,77 @@ describe("IndividualTrackerDO", () => {
       );
 
       expect(await response.json()).toEqual({ success: true, applied: true });
-      const {completedSeries} = lastPersistedState(storagePutSpy);
+      const { completedSeries } = lastPersistedState(storagePutSpy);
       expect(completedSeries).toHaveLength(1);
       const completed = Preconditions.checkExists(completedSeries?.[0]);
       expect(completed).toMatchObject({ endReason: "stopped", matchIds: [] });
       expect(completed.followedSource?.matchIds).toEqual(["source-match"]);
+      expect(completed.followedSource?.terminalSnapshot?.knownResultsIncomplete).toBe(true);
+    });
+
+    it("retains successfully hydrated matches on both sides of a failed match", async () => {
+      const state = aFakeIndividualTrackerInternalStateWith();
+      storageGetSpy.mockResolvedValue(state);
+      vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+      const matchSpy = vi.spyOn(services.haloService, "getMatchDetails").mockImplementation(async (matchIds) => {
+        const matchId = Preconditions.checkExists(matchIds[0]);
+        if (matchId === "failed-match") {
+          return Promise.reject(new Error("unavailable"));
+        }
+        return Promise.resolve([{ ...aFakeWinMatchStats(), MatchId: matchId }]);
+      });
+      vi.spyOn(services.haloService, "getMapName").mockResolvedValue("Recharge");
+      vi.spyOn(services.haloService, "getMapThumbnailUrlStrict").mockResolvedValue(null);
+      await individualTrackerDO.fetch(followRequest());
+
+      const response = await individualTrackerDO.fetch(
+        new Request("http://do/followed-terminal", {
+          method: "POST",
+          body: JSON.stringify({
+            ...source,
+            matchIds: ["first-match", "failed-match", "last-match"],
+            status: "completed",
+            knownResultsIncomplete: false,
+          }),
+        }),
+      );
+
+      expect(await response.json()).toEqual({ success: true, applied: true });
+      expect(matchSpy).toHaveBeenCalledWith(["last-match"], undefined, { bypassCache: true });
+      const persisted = lastPersistedState(storagePutSpy);
+      const completed = Preconditions.checkExists(persisted.completedSeries?.[0]);
+      expect(completed.matchIds).toEqual(["first-match", "last-match"]);
+      expect(persisted.selectedMatchIds).toEqual(["first-match", "last-match"]);
+      expect(completed.followedSource?.terminalSnapshot?.knownResultsIncomplete).toBe(true);
+    });
+
+    it.each([
+      { score: "", teamOutcomes: [2, 3] },
+      { score: "50:42", teamOutcomes: null },
+    ])("marks an unrepaired result incomplete: %s", async (result) => {
+      const state = aFakeIndividualTrackerInternalStateWith({
+        matchIds: ["source-match"],
+        discoveredMatches: {
+          "source-match": aFakeIndividualTrackerMatchSummaryWith({ matchId: "source-match", ...result }),
+        },
+      });
+      storageGetSpy.mockResolvedValue(state);
+      vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+      vi.spyOn(services.haloService, "getMatchDetails").mockRejectedValue(
+        new RequestError(new URL("https://example.com"), new Response("", { status: 404 })),
+      );
+      await individualTrackerDO.fetch(followRequest());
+
+      const response = await individualTrackerDO.fetch(
+        new Request("http://do/followed-terminal", {
+          method: "POST",
+          body: JSON.stringify({ ...source, status: "completed", knownResultsIncomplete: false }),
+        }),
+      );
+
+      expect(await response.json()).toEqual({ success: true, applied: true });
+      const completed = Preconditions.checkExists(lastPersistedState(storagePutSpy).completedSeries?.[0]);
+      expect(completed.matchIds).toEqual(["source-match"]);
       expect(completed.followedSource?.terminalSnapshot?.knownResultsIncomplete).toBe(true);
     });
 
