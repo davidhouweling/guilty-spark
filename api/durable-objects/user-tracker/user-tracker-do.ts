@@ -504,7 +504,7 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       await Promise.all(
         nonStopped.map(async (row): Promise<TrackerDirectoryEntry> => {
           const doState = await fetchTrackerDoViewState(this.env, row.UserId, row.TrackerId, statsHighlightSlots);
-          return toTrackerView(row, doState);
+          return { ...toTrackerView(row, doState), type: "user" };
         }),
       )
     ).filter((entry) => entry.status !== "stopped");
@@ -895,15 +895,18 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     const statsHighlightSlots = nextStatsHighlightSlots;
 
     const dirtyTrackerUpdates = await Promise.all(
-      Array.from(trackerIdsToRefresh, async (trackerId) => {
-        const row = rowsByTrackerId.get(trackerId);
-        if (row == null) {
-          return { trackerId, tracker: null };
-        }
+      Array.from(
+        trackerIdsToRefresh,
+        async (trackerId): Promise<{ trackerId: string; tracker: TrackerDirectoryEntry | null }> => {
+          const row = rowsByTrackerId.get(trackerId);
+          if (row == null) {
+            return { trackerId, tracker: null };
+          }
 
-        const doState = await fetchTrackerDoViewState(this.env, row.UserId, row.TrackerId, statsHighlightSlots);
-        return { trackerId, tracker: toTrackerView(row, doState) };
-      }),
+          const doState = await fetchTrackerDoViewState(this.env, row.UserId, row.TrackerId, statsHighlightSlots);
+          return { trackerId, tracker: { ...toTrackerView(row, doState), type: "user" } };
+        },
+      ),
     );
 
     for (const update of dirtyTrackerUpdates) {

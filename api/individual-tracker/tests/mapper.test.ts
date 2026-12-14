@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { IndividualTrackerViewState } from "@guilty-spark/shared/contracts/durable-objects/individual-tracker/management";
-import { toTrackerView } from "../mapper";
+import { toTracker, toTrackerView } from "../mapper";
 
 const row = {
   TrackerId: "tracker-1",
@@ -75,5 +75,11 @@ describe("toTrackerView", () => {
     }));
 
     expect(toTrackerView(row, state).series[0]?.sourceStartedAt).toBe("2024-11-26T11:00:00.000Z");
+  });
+
+  describe("toTracker", () => {
+    it("identifies a player tracker as a user tracker", () => {
+      expect(toTracker(row, null)).toMatchObject({ type: "user", trackerId: "tracker-1", xuid: "xuid-1" });
+    });
   });
 });

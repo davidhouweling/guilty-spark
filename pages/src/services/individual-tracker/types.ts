@@ -168,6 +168,7 @@ export interface IndividualTrackerConnection {
 }
 
 export interface TrackerReference {
+  readonly type: "user";
   readonly trackerId: string;
   readonly gamertag: string;
   readonly xuid: string;

@@ -3,7 +3,9 @@ import { streamerViewSettingsSchema } from "../../individual-tracker/streamer-vi
 import { defineContract, defineMessageContract } from "../base";
 import { trackerViewStateSchema } from "./view";
 
-export const trackerDirectoryEntrySchema = trackerViewStateSchema.omit({ streamerSettings: true });
+export const trackerDirectoryEntrySchema = trackerViewStateSchema
+  .omit({ streamerSettings: true })
+  .extend({ type: z.literal("user") });
 export type TrackerDirectoryEntry = z.infer<typeof trackerDirectoryEntrySchema>;
 
 export const trackerDirectorySchema = z.object({
