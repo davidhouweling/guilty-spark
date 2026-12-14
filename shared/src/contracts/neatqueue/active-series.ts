@@ -23,6 +23,8 @@ export const activeSeriesSummarySchema = z.object({
   subtitle: z.string(),
   guildIconUrl: z.string().nullable(),
   startedAt: z.string().optional(),
+  // The source DO session identity; unlike startedAt, this is not the NeatQueue context timestamp.
+  trackerStartedAt: z.string().min(1),
   teams: z.array(activeSeriesTeamSchema),
 });
 export type ActiveSeriesSummary = z.infer<typeof activeSeriesSummarySchema>;
