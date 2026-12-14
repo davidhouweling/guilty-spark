@@ -196,6 +196,7 @@ describe("IndividualTrackerDO", () => {
       );
       const result = await individualTrackerStartContract.fromResponse(response);
       expect(result.importResult).toBeUndefined();
+      expect(lastPersistedState(storagePutSpy).type).toBe("user");
       expect(storageGetSpy).not.toHaveBeenCalled();
       expect(getClientForUser).not.toHaveBeenCalled();
       expect(waitUntilSpy).toHaveBeenCalledOnce();
@@ -566,6 +567,7 @@ describe("IndividualTrackerDO", () => {
 
       expect(Object.keys(body.state).sort()).toEqual(
         [
+          "type",
           "gamertag",
           "hasActiveSeries",
           "idleTimeoutHours",
@@ -631,7 +633,7 @@ describe("IndividualTrackerDO", () => {
         expect(body.state.searchStartTime).toBeDefined();
         expect(body.state).not.toHaveProperty("checkCount");
         expect(body.state).not.toHaveProperty("lastMatchDiscoveredAt");
-        expect(Object.keys(body.state)).toHaveLength(10);
+        expect(Object.keys(body.state)).toHaveLength(11);
       }
     });
   });
