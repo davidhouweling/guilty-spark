@@ -934,7 +934,10 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     // A completed series' late-discovered final game must not also be attached to the next series.
     const seriesClaimedMatchIds = new Set([
       ...(trackerState.activeSeries?.matchIds ?? []),
-      ...(trackerState.completedSeries ?? []).flatMap((series) => series.matchIds),
+      ...(trackerState.completedSeries ?? []).flatMap((series) => [
+        ...series.matchIds,
+        ...(series.followedSource?.terminalSnapshot?.matchIds ?? []),
+      ]),
     ]);
 
     let skippedAlreadyKnown = 0;
@@ -3223,7 +3226,12 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
           (series) => series.queue != null && payload.queue != null && isSameQueue(series.queue, payload.queue),
         );
 
-    if (endedSeries != null && payload.matchIds != null && payload.matchIds.length > 0) {
+    if (
+      endedSeries != null &&
+      endedSeries.followedSource?.terminalSnapshot == null &&
+      payload.matchIds != null &&
+      payload.matchIds.length > 0
+    ) {
       endedSeries.matchIds = [...payload.matchIds];
     }
     if (endsActiveSeries) {

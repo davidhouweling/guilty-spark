@@ -4539,15 +4539,16 @@ describe("IndividualTrackerDO", () => {
       expect(state.activeSeries).toBeUndefined();
     });
 
-    it("starts a separate ordinary series for a substitution after terminal delivery", async () => {
-      const state = aFakeIndividualTrackerInternalStateWith();
+    it("keeps a late source match out of the ordinary series started by a substitution", async () => {
+      const state = aFakeIndividualTrackerInternalStateWith({ searchStartTime: "2024-11-26T11:00:00.000Z" });
       storageGetSpy.mockResolvedValue(state);
       vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+      vi.spyOn(services.haloService, "getMatchDetails").mockRejectedValue(new Error("unavailable"));
       await individualTrackerDO.fetch(followRequest());
       await individualTrackerDO.fetch(
         new Request("http://do/followed-terminal", {
           method: "POST",
-          body: JSON.stringify({ ...source, matchIds: [], status: "stopped", knownResultsIncomplete: false }),
+          body: JSON.stringify({ ...source, status: "stopped", knownResultsIncomplete: false }),
         }),
       );
       const retained = lastPersistedState(storagePutSpy).completedSeries?.slice();
@@ -4570,6 +4571,45 @@ describe("IndividualTrackerDO", () => {
       expect(persisted.activeSeries).toMatchObject({ title: "Series", matchIds: [], isActive: true });
       expect(persisted.activeSeries?.followedSource).toBeUndefined();
       expect(persisted.activeSeries?.endReason).toBeUndefined();
+      ownerClient.getPlayerMatches
+        .mockResolvedValueOnce([aFakePlayerMatch("source-match", "2024-11-26T11:30:00.000Z")])
+        .mockResolvedValueOnce([]);
+
+      await individualTrackerDO.alarm();
+
+      expect(state.matchIds).toContain("source-match");
+      expect(state.activeSeries?.matchIds).toEqual([]);
+      expect(state.completedSeries).toEqual(retained);
+    });
+
+    it("does not overwrite a retained terminal series with a later ended nudge", async () => {
+      const state = aFakeIndividualTrackerInternalStateWith();
+      storageGetSpy.mockResolvedValue(state);
+      vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+      vi.spyOn(services.haloService, "getMatchDetails").mockResolvedValue([
+        { ...aFakeWinMatchStats(), MatchId: "source-match" },
+      ]);
+      vi.spyOn(services.haloService, "getMapName").mockResolvedValue("Recharge");
+      vi.spyOn(services.haloService, "getMapThumbnailUrlStrict").mockResolvedValue(null);
+      await individualTrackerDO.fetch(followRequest());
+      await individualTrackerDO.fetch(
+        new Request("http://do/followed-terminal", {
+          method: "POST",
+          body: JSON.stringify({ ...source, status: "stopped", knownResultsIncomplete: false }),
+        }),
+      );
+
+      const response = await individualTrackerDO.fetch(
+        new Request("http://do/nudge", {
+          method: "POST",
+          body: JSON.stringify({ type: "ended", queue, matchIds: ["later-match"] }),
+        }),
+      );
+
+      expect(response.status).toBe(200);
+      const completed = Preconditions.checkExists(lastPersistedState(storagePutSpy).completedSeries?.[0]);
+      expect(completed.matchIds).toEqual(["source-match"]);
+      expect(completed.followedSource?.terminalSnapshot?.matchIds).toEqual(["source-match"]);
     });
 
     it("ignores terminal delivery for a different source session", async () => {
