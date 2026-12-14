@@ -113,6 +113,30 @@ describe("createResilientFetch", () => {
       expect(response.headers.get("x-gs-kv-cache")).toBe("HIT");
     });
 
+    it("bypasses KV reads and writes for fresh player history, including Request inputs", async () => {
+      const url = "https://halostats.svc.halowaypoint.com/hi/players/xuid(123)/matches?start=0";
+      kvGetSpy.mockResolvedValue({
+        status: 200,
+        headers: [["content-type", "application/json"]],
+        body: JSON.stringify({ source: "stale" }),
+      });
+      fetchSpy.mockResolvedValue(
+        aFakeResponseWith({
+          status: 200,
+          body: { source: "fresh" },
+          headers: { "content-type": "application/json", "cache-control": "max-age=60" },
+        }),
+      );
+      const resilientFetch = createResilientFetch({ env, logService });
+
+      const response = await resilientFetch(new Request(url, { cache: "no-store" }));
+
+      expect(await response.json()).toEqual({ source: "fresh" });
+      expect(kvGetSpy).not.toHaveBeenCalled();
+      expect(kvPutSpy).not.toHaveBeenCalled();
+      expect(fetchSpy).toHaveBeenCalledOnce();
+    });
+
     it("stores successful Halo Waypoint JSON responses into KV", async () => {
       kvGetSpy.mockResolvedValue(null);
       fetchSpy.mockResolvedValue(
@@ -693,6 +717,40 @@ describe("createResilientFetch", () => {
 
   describe("in-flight request sharing", () => {
     const url = "https://halostats.svc.halowaypoint.com/hi/matches/abc-123/stats";
+
+    it("does not share a fresh player-history request with an earlier in-flight lookup", async () => {
+      const historyUrl = "https://halostats.svc.halowaypoint.com/hi/players/xuid(123)/matches";
+      let releaseFirst: (response: Response) => void = () => {
+        throw new Error("First request was not started");
+      };
+      let signalStarted: () => void = () => {
+        throw new Error("First request was not initialized");
+      };
+      const firstStarted = new Promise<void>((resolve) => {
+        signalStarted = resolve;
+      });
+      kvGetSpy.mockResolvedValue(null);
+      fetchSpy
+        .mockImplementationOnce(
+          async () =>
+            await new Promise<Response>((resolve) => {
+              releaseFirst = resolve;
+              signalStarted();
+            }),
+        )
+        .mockResolvedValueOnce(aFakeResponseWith({ status: 200, body: { source: "fresh" } }));
+      const resilientFetch = createResilientFetch({ env, logService });
+
+      const earlier = resilientFetch(historyUrl);
+      await firstStarted;
+      const fresh = await resilientFetch(historyUrl, { cache: "no-store" });
+      releaseFirst(aFakeResponseWith({ status: 200, body: { source: "earlier" } }));
+
+      expect(await fresh.json()).toEqual({ source: "fresh" });
+      expect(await (await earlier).json()).toEqual({ source: "earlier" });
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(fetchSpy).toHaveBeenLastCalledWith(historyUrl, expect.objectContaining({ cache: "no-store" }));
+    });
 
     it("shares one network request between concurrent identical GETs", async () => {
       kvGetSpy.mockResolvedValue(null);

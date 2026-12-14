@@ -2042,6 +2042,32 @@ describe("LiveTrackerDO", () => {
   });
 
   describe("handleRefresh()", () => {
+    it.each([false, true])("uses fresh history only for completion: %s", async (matchCompleted) => {
+      const trackerState = createMockTrackerState();
+      storageGetSpy.mockResolvedValue(trackerState);
+      vi.spyOn(services.discordService, "editMessage").mockResolvedValue(apiMessage);
+      const getSeriesSpy = vi.spyOn(services.haloService, "getSeriesFromDiscordQueue").mockResolvedValue([]);
+
+      const response = await liveTrackerDO.fetch(
+        new Request("http://do/refresh", { method: "POST", body: JSON.stringify({ matchCompleted }) }),
+      );
+
+      expect(response.status).toBe(200);
+      expect(getSeriesSpy).toHaveBeenCalledWith(expect.anything(), true, { bypassHistoryCache: matchCompleted });
+    });
+
+    it("reports a failed completion lookup instead of returning stale results as success", async () => {
+      const trackerState = createMockTrackerState();
+      storageGetSpy.mockResolvedValue(trackerState);
+      vi.spyOn(services.haloService, "getSeriesFromDiscordQueue").mockRejectedValue(new Error("Network error"));
+
+      const response = await liveTrackerDO.fetch(
+        new Request("http://do/refresh", { method: "POST", body: JSON.stringify({ matchCompleted: true }) }),
+      );
+
+      expect(response.status).toBe(500);
+    });
+
     it("keeps Generate Maps on the live embed during refreshes", async () => {
       const trackerState = createMockTrackerState();
       storageGetSpy.mockImplementation(async (key) => Promise.resolve(key === "trackerState" ? trackerState : null));
@@ -4450,6 +4476,7 @@ describe("LiveTrackerDO", () => {
           teams: expect.any(Array) as { name: string; playerIds: string[] }[],
         }),
         true,
+        { bypassHistoryCache: false },
       );
     });
 
@@ -4757,6 +4784,7 @@ describe("LiveTrackerDO", () => {
           ],
         }),
         true,
+        { bypassHistoryCache: false },
       );
     });
   });

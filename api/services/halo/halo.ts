@@ -120,11 +120,12 @@ export class HaloService {
   async getSeriesFromDiscordQueue(
     queueData: SeriesData,
     doNotUpdateDiscordAssociations = false,
+    options?: { bypassHistoryCache?: boolean | undefined },
   ): Promise<MatchStats[]> {
     const shouldUpdateDiscordAssociations =
       !doNotUpdateDiscordAssociations && differenceInMinutes(queueData.endDateTime, queueData.startDateTime) > 10;
     const users = queueData.teams.flat();
-    await this.populateUserCache(users, queueData.startDateTime, queueData.endDateTime);
+    await this.populateUserCache(users, queueData.startDateTime, queueData.endDateTime, options?.bypassHistoryCache);
 
     const usersToSearch = Array.from(this.userCache.values()).filter(
       (user) => user.GamesRetrievable === GamesRetrievable.YES,
@@ -145,6 +146,7 @@ export class HaloService {
       usersToSearch,
       queueData.startDateTime,
       queueData.endDateTime,
+      options?.bypassHistoryCache,
     );
     if (!matchesForUsers.length) {
       if (shouldUpdateDiscordAssociations) {
@@ -1204,7 +1206,12 @@ export class HaloService {
     this.playerMatchesCache.clear();
   }
 
-  private async populateUserCache(users: MatchPlayer[], startDate: Date, endDate: Date): Promise<void> {
+  private async populateUserCache(
+    users: MatchPlayer[],
+    startDate: Date,
+    endDate: Date,
+    bypassHistoryCache = false,
+  ): Promise<void> {
     const processResult = async (
       processedUsers: MatchPlayer[],
       associationReason: AssociationReason,
@@ -1220,7 +1227,8 @@ export class HaloService {
             ? Preconditions.checkExists(this.userCache.get(discordId)).DiscordDisplayNameSearched
             : null;
       const xboxId = fulfilled && result.value.xuid ? result.value.xuid : "";
-      const playerMatches = xboxId != "" ? await this.getPlayerMatchesByRange(xboxId, startDate, endDate) : [];
+      const playerMatches =
+        xboxId != "" ? await this.getPlayerMatchesByRange(xboxId, startDate, endDate, bypassHistoryCache) : [];
 
       this.userCache.set(discordId, {
         DiscordId: discordId,
@@ -1429,13 +1437,26 @@ export class HaloService {
     type?: MatchType,
     count?: number,
     start?: number,
+    options?: { bypassCache?: boolean | undefined },
   ): Promise<PlayerMatchHistory[]> {
     const matches = await this.playerMatchesRateLimiter.execute(async () =>
-      this.infiniteClient.getPlayerMatches(playerXuid, type, count, start, {
-        cf: {
-          cacheTtlByStatus: { "200-299": TimeInSeconds["1_MINUTE"], 404: TimeInSeconds["1_MINUTE"], "500-599": 0 },
-        },
-      }),
+      this.infiniteClient.getPlayerMatches(
+        playerXuid,
+        type,
+        count,
+        start,
+        options?.bypassCache === true
+          ? { cache: "no-store" }
+          : {
+              cf: {
+                cacheTtlByStatus: {
+                  "200-299": TimeInSeconds["1_MINUTE"],
+                  404: TimeInSeconds["1_MINUTE"],
+                  "500-599": 0,
+                },
+              },
+            },
+      ),
     );
 
     return matches;
@@ -1445,6 +1466,7 @@ export class HaloService {
     xboxUserId: string,
     startDate: Date,
     endDate: Date,
+    bypassHistoryCache = false,
   ): Promise<PlayerMatchHistory[]> {
     const history = this.playerMatchesCache.get(xboxUserId) ?? [];
 
@@ -1452,7 +1474,9 @@ export class HaloService {
       history.length === 0 ||
       isAfter(new Date(Preconditions.checkExists(history[history.length - 1]).MatchInfo.StartTime), startDate)
     ) {
-      const matches = await this.getPlayerMatches(xboxUserId, MatchType.Custom, 25, history.length);
+      const matches = await this.getPlayerMatches(xboxUserId, MatchType.Custom, 25, history.length, {
+        bypassCache: bypassHistoryCache,
+      });
       history.push(...matches);
 
       if (matches.length === 0) {
@@ -1472,11 +1496,18 @@ export class HaloService {
     return matchesCloseToDate;
   }
 
-  private async getMatchesForUsers(users: DiscordAssociationsRow[], startDate: Date, endDate: Date): Promise<string[]> {
+  private async getMatchesForUsers(
+    users: DiscordAssociationsRow[],
+    startDate: Date,
+    endDate: Date,
+    bypassHistoryCache = false,
+  ): Promise<string[]> {
     const userMatches = new Map<string, PlayerMatchHistory[]>();
 
     for (const user of users) {
-      const playerMatches = user.XboxId ? await this.getPlayerMatchesByRange(user.XboxId, startDate, endDate) : [];
+      const playerMatches = user.XboxId
+        ? await this.getPlayerMatchesByRange(user.XboxId, startDate, endDate, bypassHistoryCache)
+        : [];
 
       if (playerMatches.length) {
         userMatches.set(user.DiscordId, playerMatches);

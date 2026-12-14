@@ -607,7 +607,10 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
         trackerState.lastRefreshAttempt = new Date().toISOString();
 
         const skipMessageUpdate = body.matchCompleted === true;
-        await this.executeTrackerUpdate(trackerState, { skipMessageUpdate });
+        await this.executeTrackerUpdate(trackerState, {
+          skipMessageUpdate,
+          bypassHistoryCache: body.matchCompleted === true,
+        });
 
         return this.createRefreshSuccessResponse(trackerState);
       } catch (error) {
@@ -1341,14 +1344,14 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
 
   private async executeTrackerUpdate(
     trackerState: LiveTrackerState,
-    options: { skipMessageUpdate?: boolean } = {},
+    options: { skipMessageUpdate?: boolean; bypassHistoryCache?: boolean } = {},
   ): Promise<void> {
-    const { skipMessageUpdate = false } = options;
+    const { skipMessageUpdate = false, bypassHistoryCache = false } = options;
 
     let enrichedMatches: LiveTrackerMatchSummary[] = [];
 
     try {
-      enrichedMatches = await this.fetchAndMergeSeriesData(trackerState);
+      enrichedMatches = await this.fetchAndMergeSeriesData(trackerState, bypassHistoryCache);
       if (this.disposedSessions.has(trackerState.startTime)) {
         return;
       }
@@ -1357,6 +1360,10 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       if (this.disposedSessions.has(trackerState.startTime)) {
         return;
       }
+      if (bypassHistoryCache) {
+        throw error;
+      }
+
       this.logService.warn("Failed to fetch series data, using empty data", new Map([["error", String(error)]]));
       this.handleError(trackerState, String(error));
 
@@ -1451,7 +1458,10 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     return false;
   }
 
-  private async fetchAndMergeSeriesData(trackerState: LiveTrackerState): Promise<LiveTrackerMatchSummary[]> {
+  private async fetchAndMergeSeriesData(
+    trackerState: LiveTrackerState,
+    bypassHistoryCache = false,
+  ): Promise<LiveTrackerMatchSummary[]> {
     try {
       await hydrateMissingPlayerIdentities(trackerState, this.databaseService);
       const teams: SeriesData["teams"] = trackerState.teams.map((team) =>
@@ -1482,6 +1492,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
           endDateTime,
         },
         true,
+        { bypassHistoryCache },
       );
 
       const matchCountBefore = Object.keys(trackerState.discoveredMatches).length;
