@@ -143,7 +143,7 @@ describe("LiveTrackerDO captured pre-series batch", () => {
 
   it("returns not-found after a real stop removes the captured roster without retaining a marker", async () => {
     expect((await liveTrackerDO.fetch(new Request("https://live-tracker/stop"))).status).toBe(200);
-    expect(storageDeleteSpy).toHaveBeenCalledWith(["trackerState", "plannedMaps", "mapsCleared"]);
+    expect(storageDeleteSpy).toHaveBeenCalledWith(["trackerState", "plannedMaps", "mapsCleared", "observerFollowers"]);
     const response = await liveTrackerDO.fetch(new Request("https://live-tracker/pre-series"));
     expect(response.status).toBe(404);
     expect(response.headers.get("Cache-Control")).toBe("no-store");

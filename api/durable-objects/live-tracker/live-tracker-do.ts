@@ -42,6 +42,10 @@ import type { LiveTrackerMap } from "@guilty-spark/shared/contracts/durable-obje
 import type { LiveTrackerRefreshRequest } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/management";
 import { liveTrackerSeriesDataContract } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/series-data";
 import { liveTrackerObserverSnapshotContract } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-snapshot";
+import {
+  liveTrackerObserverFollowerContract,
+  liveTrackerObserverFollowerRequestSchema,
+} from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-followers";
 import { errorContract } from "@guilty-spark/shared/contracts/error";
 import { livePreSeriesContract } from "@guilty-spark/shared/contracts/stats/pre-series";
 import type { LivePreSeriesPlayer } from "@guilty-spark/shared/contracts/stats/pre-series";
@@ -82,6 +86,12 @@ const ERROR_THRESHOLD_MINUTES = 10;
 const CHANNEL_NAME_SCORE_SUFFIX_PATTERN = /(?:┊.+| \(\p{Decimal_Number}+:\p{Decimal_Number}+\))+$/u;
 const REFRESH_COOLDOWN_MS = 30 * 1000;
 const REFRESH_STALE_TIMEOUT_MS = 1 * 60 * 1000;
+const OBSERVER_FOLLOWERS_KEY = "observerFollowers";
+
+interface ObserverFollowers {
+  startedAt: string;
+  followerIds: string[];
+}
 const CONDENSED_WEBSOCKET_TAG = "live-tracker:format:condensed";
 
 export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
@@ -162,6 +172,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
           }
           case "observer-snapshot": {
             return await this.handleGetObserverSnapshot(request);
+          }
+          case "observer-followers": {
+            return await this.handleObserverFollowers(request);
           }
           case "pre-series": {
             return await this.handleGetPreSeries(request);
@@ -1049,6 +1062,41 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       return new Response("Not Found", { status: 404, headers: { "Cache-Control": "no-store" } });
     }
     return liveTrackerObserverSnapshotContract.toResponse(snapshot, { noStore: true });
+  }
+
+  private async handleObserverFollowers(request: Request): Promise<Response> {
+    if (request.method !== "POST" && request.method !== "DELETE") {
+      return new Response("Method Not Allowed", { status: 405 });
+    }
+    const parsed = await parseJsonBody(request, liveTrackerObserverFollowerRequestSchema, "Invalid follower request");
+    if (!parsed.success) {
+      return parsed.response;
+    }
+    const { startedAt, followerId } = parsed.data;
+    const registered = await this.state.storage.transaction(async (txn) => {
+      const state = await txn.get<LiveTrackerState>("trackerState");
+      if (
+        state == null ||
+        state.status === "stopped" ||
+        state.startTime !== startedAt ||
+        this.disposedSessions.has(startedAt)
+      ) {
+        return false;
+      }
+      const saved = await txn.get<ObserverFollowers>(OBSERVER_FOLLOWERS_KEY);
+      const followerIds = new Set(saved?.startedAt === startedAt ? saved.followerIds : []);
+      if (request.method === "POST") {
+        followerIds.add(followerId);
+      } else {
+        followerIds.delete(followerId);
+      }
+      await txn.put(OBSERVER_FOLLOWERS_KEY, { startedAt, followerIds: [...followerIds] });
+      return true;
+    });
+    if (!registered) {
+      return new Response("Tracker session unavailable", { status: 409 });
+    }
+    return liveTrackerObserverFollowerContract.toResponse({ success: true });
   }
 
   private async getState(): Promise<LiveTrackerState | null> {
@@ -2251,7 +2299,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       if (currentState?.startTime !== trackerState.startTime) {
         return;
       }
-      await transaction.delete(["trackerState", "plannedMaps", "mapsCleared"]);
+      await transaction.delete(["trackerState", "plannedMaps", "mapsCleared", OBSERVER_FOLLOWERS_KEY]);
       await transaction.deleteAlarm();
     });
   }
