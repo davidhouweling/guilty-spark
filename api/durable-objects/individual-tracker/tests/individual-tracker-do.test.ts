@@ -4539,7 +4539,7 @@ describe("IndividualTrackerDO", () => {
       expect(state.activeSeries).toBeUndefined();
     });
 
-    it("keeps a late source match out of the ordinary series started by a substitution", async () => {
+    it("keeps a late completed-source match out of a new ordinary series", async () => {
       const state = aFakeIndividualTrackerInternalStateWith({ searchStartTime: "2024-11-26T11:00:00.000Z" });
       storageGetSpy.mockResolvedValue(state);
       vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
@@ -4548,7 +4548,7 @@ describe("IndividualTrackerDO", () => {
       await individualTrackerDO.fetch(
         new Request("http://do/followed-terminal", {
           method: "POST",
-          body: JSON.stringify({ ...source, status: "stopped", knownResultsIncomplete: false }),
+          body: JSON.stringify({ ...source, status: "completed", knownResultsIncomplete: false }),
         }),
       );
       const retained = lastPersistedState(storagePutSpy).completedSeries?.slice();
