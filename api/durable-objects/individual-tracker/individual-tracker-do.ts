@@ -51,6 +51,7 @@ import type {
   LiveTrackerObserverSnapshot,
   LiveTrackerTerminalObserverSnapshot,
 } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-snapshot";
+import type { LiveTrackerObserverFollowerRequest } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-followers";
 import {
   liveTrackerTerminalDeliveryContract,
   liveTrackerTerminalObserverSnapshotSchema,
@@ -2534,6 +2535,9 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     if (source.guildId !== guildId || source.queueNumber !== queueNumber) {
       throw new Error("Live tracker snapshot does not match the requested queue");
     }
+    // The state lock holds terminal deliveries until the followed state is persisted.
+    const follower = { startedAt: source.startedAt, followerId: this.state.id.toString() };
+    await this.services.liveTrackerService.updateObserverFollower(guildId, queueNumber, follower, "register");
     this.retireActiveSeries(state);
     state.activeSeries = {
       queue,
@@ -2551,11 +2555,31 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       plannedMaps: source.plannedMaps,
     };
     state.lastUpdateTime = new Date().toISOString();
-    await this.setState(state);
+    try {
+      await this.setState(state);
+    } catch (error) {
+      await this.unregisterFailedFollow(guildId, queueNumber, follower);
+      throw error;
+    }
     await this.state.storage.setAlarm(Date.now());
     this.notifyUserTracker(state);
     await this.broadcastViewState(state);
     return followSeriesContract.toResponse({ success: true });
+  }
+
+  private async unregisterFailedFollow(
+    guildId: string,
+    queueNumber: number,
+    follower: LiveTrackerObserverFollowerRequest,
+  ): Promise<void> {
+    try {
+      await this.services.liveTrackerService.updateObserverFollower(guildId, queueNumber, follower, "unregister");
+    } catch (error) {
+      this.logService.warn(
+        "IndividualTracker: Failed to remove follower registration after persistence failure",
+        new Map([["error", String(error)]]),
+      );
+    }
   }
 
   private async handleFollowedTerminal(request: Request): Promise<Response> {
