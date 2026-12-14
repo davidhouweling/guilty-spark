@@ -40,6 +40,11 @@ import type { LiveTrackerSeriesDataResponse } from "@guilty-spark/shared/contrac
 import { liveTrackerSeriesDataContract } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/series-data";
 import { liveTrackerObserverSnapshotContract } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-snapshot";
 import type { LiveTrackerObserverSnapshot } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-snapshot";
+import {
+  liveTrackerObserverFollowerContract,
+  liveTrackerObserverFollowerRequestSchema,
+} from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-followers";
+import type { LiveTrackerObserverFollowerRequest } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-followers";
 import type { LiveTrackerDO } from "../../durable-objects/live-tracker/live-tracker-do";
 import type {
   LiveTrackerState,
@@ -680,10 +685,32 @@ export class LiveTrackerService {
     if (response.status === 404) {
       return null;
     }
+
     if (!response.ok) {
       throw new Error(`Failed to get live tracker observer snapshot: ${response.status.toString()}`);
     }
     return liveTrackerObserverSnapshotContract.fromResponse(response);
+  }
+
+  async updateObserverFollower(
+    guildId: string,
+    queueNumber: number,
+    follower: LiveTrackerObserverFollowerRequest,
+    action: "register" | "unregister",
+  ): Promise<void> {
+    const payload = liveTrackerObserverFollowerRequestSchema.parse(follower);
+    const response = await this.getDurableObjectStubForQueue(guildId, queueNumber).fetch(
+      "http://do/observer-followers",
+      {
+        method: action === "register" ? "POST" : "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      },
+    );
+    if (!response.ok) {
+      throw new Error(`Failed to ${action} live tracker follower: ${response.status.toString()}`);
+    }
+    await liveTrackerObserverFollowerContract.fromResponse(response);
   }
 
   private getDurableObjectStub(context: LiveTrackerContext): DurableObjectStub<LiveTrackerDO> {

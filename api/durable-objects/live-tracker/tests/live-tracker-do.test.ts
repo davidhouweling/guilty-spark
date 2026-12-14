@@ -334,7 +334,15 @@ describe("LiveTrackerDO", () => {
   let env: Env;
   let fakeWebSocketAdapter: FakeWebSocketHibernationAdapter;
   let storageGetSpy: MockInstance<
-    (key: string) => Promise<LiveTrackerState | { maps: LiveTrackerMap[]; token: string } | boolean | null>
+    (
+      key: string,
+    ) => Promise<
+      | LiveTrackerState
+      | { maps: LiveTrackerMap[]; token: string }
+      | { startedAt: string; followerIds: string[] }
+      | boolean
+      | null
+    >
   >;
   let storagePutSpy: MockInstance<(key: string, value: LiveTrackerState) => Promise<void>>;
   let storageSetAlarmSpy: MockInstance<typeof mockStorage.setAlarm>;
@@ -525,7 +533,12 @@ describe("LiveTrackerDO", () => {
         token: "00000000-0000-4000-8000-000000000001",
       });
       expect(storagePutSpy).toHaveBeenCalledWith("trackerState", expect.any(Object));
-      expect(trackerDeleteSpy).not.toHaveBeenCalledWith(["trackerState", "plannedMaps", "mapsCleared"]);
+      expect(trackerDeleteSpy).not.toHaveBeenCalledWith([
+        "trackerState",
+        "plannedMaps",
+        "mapsCleared",
+        "observerFollowers",
+      ]);
       await expect(liveTrackerMapsUpdateContract.fromResponse(saveResponse)).resolves.toEqual({
         success: true,
         wasClearedByUser: false,
@@ -2023,7 +2036,12 @@ describe("LiveTrackerDO", () => {
       const data: { success: boolean; state: unknown } = await response.json();
       expect(data.success).toBe(true);
       expect(data.state).toBeDefined();
-      expect(trackerDeleteSpy).toHaveBeenCalledWith(["trackerState", "plannedMaps", "mapsCleared"]);
+      expect(trackerDeleteSpy).toHaveBeenCalledWith([
+        "trackerState",
+        "plannedMaps",
+        "mapsCleared",
+        "observerFollowers",
+      ]);
       expect(storageDeleteAlarmSpy).toHaveBeenCalled();
     });
 
@@ -2051,7 +2069,12 @@ describe("LiveTrackerDO", () => {
       expect(data.state).toBeDefined();
       expect(data.embedData).toBeUndefined();
       expect(getSeriesFromDiscordQueueSpy).not.toHaveBeenCalled();
-      expect(trackerDeleteSpy).toHaveBeenCalledWith(["trackerState", "plannedMaps", "mapsCleared"]);
+      expect(trackerDeleteSpy).toHaveBeenCalledWith([
+        "trackerState",
+        "plannedMaps",
+        "mapsCleared",
+        "observerFollowers",
+      ]);
       expect(storageDeleteAlarmSpy).toHaveBeenCalled();
     });
   });
@@ -2581,6 +2604,75 @@ describe("LiveTrackerDO", () => {
       expect(data).toEqual({ state: trackerState });
     });
 
+    describe("observer follower registry", () => {
+      it("registers once and removes a follower within the source session", async () => {
+        const state = createMockTrackerState();
+        let followers: { startedAt: string; followerIds: string[] } | null = null;
+        storageGetSpy.mockImplementation(async (key) =>
+          Promise.resolve(key === "trackerState" ? state : key === "observerFollowers" ? followers : null),
+        );
+        const payload = JSON.stringify({ startedAt: state.startTime, followerId: "observer-1" });
+        const register = async (): Promise<Response> =>
+          liveTrackerDO.fetch(new Request("http://do/observer-followers", { method: "POST", body: payload }));
+
+        expect((await register()).status).toBe(200);
+        expect(storagePutSpy).toHaveBeenLastCalledWith("observerFollowers", {
+          startedAt: state.startTime,
+          followerIds: ["observer-1"],
+        });
+        followers = { startedAt: state.startTime, followerIds: ["observer-1"] };
+        expect((await register()).status).toBe(200);
+        expect(storagePutSpy).toHaveBeenLastCalledWith("observerFollowers", followers);
+        expect(
+          (await liveTrackerDO.fetch(new Request("http://do/observer-followers", { method: "DELETE", body: payload })))
+            .status,
+        ).toBe(200);
+        expect(storagePutSpy).toHaveBeenLastCalledWith("observerFollowers", {
+          startedAt: state.startTime,
+          followerIds: [],
+        });
+      });
+
+      it("rejects a registration for a replaced session without altering the registry", async () => {
+        const state = createMockTrackerState();
+        storageGetSpy.mockResolvedValue(state);
+        const response = await liveTrackerDO.fetch(
+          new Request("http://do/observer-followers", {
+            method: "POST",
+            body: JSON.stringify({ startedAt: "old-session", followerId: "observer-1" }),
+          }),
+        );
+
+        expect(response.status).toBe(409);
+        expect(storagePutSpy).not.toHaveBeenCalled();
+      });
+
+      it("does not copy a previous session's followers into the new session", async () => {
+        const state = createMockTrackerState();
+        storageGetSpy.mockImplementation(async (key) =>
+          Promise.resolve(
+            key === "trackerState"
+              ? state
+              : key === "observerFollowers"
+                ? { startedAt: "old-session", followerIds: ["old-observer"] }
+                : null,
+          ),
+        );
+        const response = await liveTrackerDO.fetch(
+          new Request("http://do/observer-followers", {
+            method: "POST",
+            body: JSON.stringify({ startedAt: state.startTime, followerId: "new-observer" }),
+          }),
+        );
+
+        expect(response.status).toBe(200);
+        expect(storagePutSpy).toHaveBeenCalledWith("observerFollowers", {
+          startedAt: state.startTime,
+          followerIds: ["new-observer"],
+        });
+      });
+    });
+
     describe("observer snapshot", () => {
       it("returns current roster, match IDs and maps without Discord identities", async () => {
         const state = createMockTrackerState();
@@ -3042,7 +3134,12 @@ describe("LiveTrackerDO", () => {
       await liveTrackerDO.alarm();
 
       expect(storageDeleteAlarmSpy).toHaveBeenCalled();
-      expect(trackerDeleteSpy).toHaveBeenCalledWith(["trackerState", "plannedMaps", "mapsCleared"]);
+      expect(trackerDeleteSpy).toHaveBeenCalledWith([
+        "trackerState",
+        "plannedMaps",
+        "mapsCleared",
+        "observerFollowers",
+      ]);
       expect(storageSetAlarmSpy).not.toHaveBeenCalled();
     });
 
@@ -3064,7 +3161,12 @@ describe("LiveTrackerDO", () => {
       await liveTrackerDO.alarm();
 
       expect(storageDeleteAlarmSpy).toHaveBeenCalled();
-      expect(trackerDeleteSpy).toHaveBeenCalledWith(["trackerState", "plannedMaps", "mapsCleared"]);
+      expect(trackerDeleteSpy).toHaveBeenCalledWith([
+        "trackerState",
+        "plannedMaps",
+        "mapsCleared",
+        "observerFollowers",
+      ]);
       expect(storageSetAlarmSpy).not.toHaveBeenCalled();
     });
 

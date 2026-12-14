@@ -710,6 +710,32 @@ describe("LiveTrackerService", () => {
       expect(fetch).toHaveBeenCalledWith("http://do/observer-snapshot", { method: "GET" });
     });
 
+    describe("updateObserverFollower", () => {
+      it.each([
+        ["register", "POST"],
+        ["unregister", "DELETE"],
+      ] as const)("%s sends a session-bound request", async (action, method) => {
+        fetch.mockResolvedValue(aFakeResponseWith({ json: vi.fn().mockResolvedValue({ success: true }) }));
+        const follower = { startedAt: "source-session", followerId: "observer-id" };
+
+        await service.updateObserverFollower("guild", 42, follower, action);
+
+        expect(fetch).toHaveBeenCalledWith("http://do/observer-followers", {
+          method,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(follower),
+        });
+      });
+
+      it("surfaces registration failures", async () => {
+        fetch.mockResolvedValue(aFakeResponseWith({ ok: false, status: 409 }));
+
+        await expect(
+          service.updateObserverFollower("guild", 42, { startedAt: "old-session", followerId: "id" }, "register"),
+        ).rejects.toThrow("Failed to register live tracker follower: 409");
+      });
+    });
+
     it("distinguishes a missing source from an upstream failure", async () => {
       fetch.mockResolvedValueOnce(aFakeResponseWith({ ok: false, status: 404 }));
       fetch.mockResolvedValueOnce(aFakeResponseWith({ ok: false, status: 500 }));
