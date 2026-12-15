@@ -148,6 +148,6 @@ describe("LiveTrackerDO captured pre-series batch", () => {
     expect(response.status).toBe(404);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(await livePreSeriesContract.fromResponse(response)).toEqual({ status: "not-found" });
-    expect(storagePutSpy).not.toHaveBeenCalled();
+    expect(storagePutSpy).toHaveBeenCalledWith("trackerState", expect.objectContaining({ status: "stopped" }));
   });
 });

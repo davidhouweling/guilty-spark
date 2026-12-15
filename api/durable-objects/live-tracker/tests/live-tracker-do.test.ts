@@ -15,6 +15,7 @@ import {
   liveTrackerMapsUpdateContract,
 } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/management";
 import type { LiveTrackerMap } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/maps";
+import { liveTrackerTerminalObserverSnapshotSchema } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-snapshot";
 import { LiveTrackerDO } from "../live-tracker-do";
 import { installFakeServicesWith } from "../../../services/fakes/services";
 import { aFakeEnvWith } from "../../../base/fakes/env.fake";
@@ -992,6 +993,41 @@ describe("LiveTrackerDO", () => {
   });
 
   describe("handleStart()", () => {
+    it("delivers the replaced session to its followers without carrying them into the new session", async () => {
+      const previous = createMockTrackerState();
+      previous.startTime = "2024-11-26T11:00:00.000Z";
+      storageGetSpy.mockImplementation(async (key) =>
+        Promise.resolve(
+          key === "trackerState"
+            ? previous
+            : key === "observerFollowers"
+              ? { startedAt: previous.startTime, followerIds: ["observer-1"] }
+              : null,
+        ),
+      );
+      const follower = env.INDIVIDUAL_TRACKER_DO.get(env.INDIVIDUAL_TRACKER_DO.idFromString("observer-1"));
+      const delivery = vi.spyOn(follower, "fetch").mockResolvedValue(Response.json({ success: true, applied: true }));
+      vi.spyOn(services.discordService, "updateDeferredReply").mockResolvedValue(apiMessage);
+
+      const response = await liveTrackerDO.fetch(
+        new Request("http://do/start", { method: "POST", body: JSON.stringify(createMockStartData()) }),
+      );
+
+      expect(response.status).toBe(200);
+      expect(trackerDeleteSpy).toHaveBeenCalledWith("observerFollowers");
+      const body = delivery.mock.calls[0]?.[1]?.body;
+      expect(typeof body).toBe("string");
+      if (typeof body !== "string") {
+        throw new Error("Expected terminal snapshot");
+      }
+      expect(JSON.parse(body)).toMatchObject({
+        startedAt: previous.startTime,
+        status: "stopped",
+        guildId: previous.guildId,
+        queueNumber: previous.queueNumber,
+      });
+    });
+
     it.each([
       ["loading message", "replacement"],
       ["loading message", "stop and restart"],
@@ -1787,6 +1823,116 @@ describe("LiveTrackerDO", () => {
   });
 
   describe("handleStop()", () => {
+    it("persists and broadcasts the final state before best-effort delivery and deletion", async () => {
+      const state = createMockTrackerState();
+      state.matchIds = ["final-match"];
+      state.playersAssociationData = {
+        player1: aFakePlayerAssociationDataWith({
+          discordId: "private-discord-id",
+          xboxId: "123",
+          gamertag: "Player1",
+        }),
+      };
+      storageGetSpy.mockImplementation(async (key) =>
+        Promise.resolve(
+          key === "trackerState"
+            ? state
+            : key === "observerFollowers"
+              ? { startedAt: state.startTime, followerIds: ["observer-1", "observer-2"] }
+              : null,
+        ),
+      );
+      configureWebSocketRecipients([aFakeWebSocket()], []);
+      vi.spyOn(services.discordService, "getGuild").mockResolvedValue(guild);
+      const broadcast = vi.spyOn(fakeWebSocketAdapter, "broadcast");
+      const follower = env.INDIVIDUAL_TRACKER_DO.get(env.INDIVIDUAL_TRACKER_DO.idFromString("observer-1"));
+      const delivery = vi
+        .spyOn(follower, "fetch")
+        .mockRejectedValueOnce(new Error("unavailable"))
+        .mockResolvedValueOnce(Response.json({ success: true, applied: true }));
+      const warning = vi.spyOn(services.logService, "warn");
+
+      const response = await liveTrackerDO.fetch(new Request("http://do/stop", { method: "POST" }));
+
+      expect(response.status).toBe(200);
+      expect(delivery).toHaveBeenCalledTimes(2);
+      expect(warning).toHaveBeenCalledWith(
+        "LiveTracker: Failed to deliver terminal observer snapshot",
+        expect.any(Map),
+      );
+      expect(Preconditions.checkExists(storagePutSpy.mock.invocationCallOrder[0])).toBeLessThan(
+        Preconditions.checkExists(broadcast.mock.invocationCallOrder[0]),
+      );
+      expect(Preconditions.checkExists(broadcast.mock.invocationCallOrder[0])).toBeLessThan(
+        Preconditions.checkExists(delivery.mock.invocationCallOrder[0]),
+      );
+      expect(trackerDeleteSpy).toHaveBeenNthCalledWith(1, "observerFollowers");
+      expect(Preconditions.checkExists(trackerDeleteSpy.mock.invocationCallOrder[0])).toBeLessThan(
+        Preconditions.checkExists(delivery.mock.invocationCallOrder[0]),
+      );
+      expect(Preconditions.checkExists(delivery.mock.invocationCallOrder[1])).toBeLessThan(
+        Preconditions.checkExists(trackerDeleteSpy.mock.invocationCallOrder[1]),
+      );
+      const body = delivery.mock.calls[1]?.[1]?.body;
+      expect(typeof body).toBe("string");
+      if (typeof body !== "string") {
+        throw new Error("Expected terminal snapshot");
+      }
+      expect(JSON.parse(body)).toMatchObject({
+        status: "stopped",
+        matchIds: ["final-match"],
+        teams: [{ players: [{ xboxId: "123", gamertag: "Player1" }] }, { players: [{ xboxId: null, gamertag: null }] }],
+      });
+      expect(body).not.toContain("private-discord-id");
+    });
+
+    it("does not redeliver snapshots when final storage cleanup fails", async () => {
+      const state = createMockTrackerState();
+      let persistedState: LiveTrackerState | null = structuredClone(state);
+      let followers: { startedAt: string; followerIds: string[] } | null = {
+        startedAt: state.startTime,
+        followerIds: ["observer-1"],
+      };
+      storageGetSpy.mockImplementation(async (key) =>
+        Promise.resolve(
+          key === "trackerState"
+            ? persistedState == null
+              ? null
+              : structuredClone(persistedState)
+            : key === "observerFollowers" && followers != null
+              ? structuredClone(followers)
+              : null,
+        ),
+      );
+      storagePutSpy.mockImplementation(async (key, value) => {
+        if (key === "trackerState") {
+          persistedState = structuredClone(value);
+        }
+        return Promise.resolve();
+      });
+      trackerDeleteSpy.mockImplementation(async (key) => {
+        if (Array.isArray(key)) {
+          if (key.includes("trackerState")) {
+            return Promise.reject(new Error("Tracker cleanup failed"));
+          }
+          return Promise.resolve(0);
+        }
+        if (key === "observerFollowers") {
+          followers = null;
+        }
+        return Promise.resolve(1);
+      });
+      const follower = env.INDIVIDUAL_TRACKER_DO.get(env.INDIVIDUAL_TRACKER_DO.idFromString("observer-1"));
+      const delivery = vi.spyOn(follower, "fetch").mockResolvedValue(Response.json({ success: true, applied: true }));
+
+      expect((await liveTrackerDO.fetch(new Request("http://do/stop", { method: "POST" }))).status).toBe(500);
+      expect(persistedState.status).toBe("stopped");
+      expect(followers).toBeNull();
+
+      expect((await liveTrackerDO.fetch(new Request("http://do/stop", { method: "POST" }))).status).toBe(500);
+      expect(delivery).toHaveBeenCalledOnce();
+    });
+
     it("does not stop a different source session", async () => {
       const state = createMockTrackerState();
       storageGetSpy.mockResolvedValue(state);
@@ -2964,7 +3110,7 @@ describe("LiveTrackerDO", () => {
       await liveTrackerDO.alarm();
 
       expect(storageSetAlarmSpy).not.toHaveBeenCalled();
-      expect(storagePutSpy).not.toHaveBeenCalled();
+      expect(storagePutSpy).toHaveBeenCalledWith("trackerState", expect.objectContaining({ status: "stopped" }));
     });
 
     it("handles alarm when tracker is paused", async () => {
@@ -3213,6 +3359,88 @@ describe("LiveTrackerDO", () => {
         "observerFollowers",
       ]);
       expect(storageSetAlarmSpy).not.toHaveBeenCalled();
+    });
+
+    it("preserves matches discovered by a terminating alarm with cloned storage reads", async () => {
+      const trackerState = createAlarmTestTrackerState(createEightPlayerSetup());
+      trackerState.playersAssociationData = {
+        user1: aFakePlayerAssociationDataWith({ discordId: "user1", xboxId: null }),
+        user2: aFakePlayerAssociationDataWith({ discordId: "user2", xboxId: "222" }),
+      };
+      let persistedState: LiveTrackerState | null = structuredClone(trackerState);
+      let injectConcurrentCapture = true;
+      const followers = { startedAt: trackerState.startTime, followerIds: ["observer-1"] };
+      storageGetSpy.mockImplementation(async (key) =>
+        Promise.resolve(
+          key === "trackerState"
+            ? persistedState == null
+              ? null
+              : structuredClone(persistedState)
+            : key === "observerFollowers"
+              ? structuredClone(followers)
+              : null,
+        ),
+      );
+      storagePutSpy.mockImplementation(async (key, value) => {
+        if (key === "trackerState") {
+          persistedState = structuredClone(value);
+          if (injectConcurrentCapture) {
+            injectConcurrentCapture = false;
+            persistedState.playersAssociationData["user2"] = aFakePlayerAssociationDataWith({
+              discordId: "user2",
+              xboxId: "333",
+            });
+          }
+        }
+        return Promise.resolve();
+      });
+
+      const matchId = "9535b946-f30c-4a43-b852-000000slayer";
+      const match = Preconditions.checkExists(getMatchStats(matchId));
+      vi.spyOn(services.haloService, "getSeriesFromDiscordQueue").mockResolvedValue([match]);
+      vi.spyOn(services.haloService, "getSeriesScore").mockReturnValue("1:0");
+      vi.spyOn(services.haloService, "getGameTypeAndMap").mockResolvedValue("Slayer on Aquarius");
+      vi.spyOn(haloDuration, "getReadableDuration").mockReturnValue("5:00");
+      vi.spyOn(services.haloService, "getMatchScore").mockReturnValue({ gameScore: "50:49", gameSubScore: null });
+      vi.spyOn(services.databaseService, "getDiscordAssociations")
+        .mockResolvedValueOnce([])
+        .mockResolvedValue([aFakeDiscordAssociationsRow({ DiscordId: "user1", XboxId: "111" })]);
+      const appDataGetSpy: MockInstance = vi.spyOn(env.APP_DATA, "get");
+      appDataGetSpy.mockResolvedValue(match);
+      vi.spyOn(services.discordService, "editMessage").mockRejectedValue(
+        new DiscordError(404, { code: 10003, message: "Unknown channel" }),
+      );
+      vi.spyOn(services.discordService, "createMessage").mockRejectedValue(
+        new DiscordError(404, { code: 10003, message: "Unknown channel" }),
+      );
+      vi.spyOn(services.discordService, "getGuild").mockResolvedValue(guild);
+
+      const socket = aFakeWebSocket();
+      configureWebSocketRecipients([socket], []);
+      const follower = env.INDIVIDUAL_TRACKER_DO.get(env.INDIVIDUAL_TRACKER_DO.idFromString("observer-1"));
+      const delivery = vi.spyOn(follower, "fetch").mockResolvedValue(Response.json({ success: true, applied: true }));
+
+      await liveTrackerDO.alarm();
+
+      const payload = delivery.mock.calls[0]?.[1]?.body;
+      expect(typeof payload).toBe("string");
+      if (typeof payload !== "string") {
+        throw new Error("Expected terminal snapshot");
+      }
+      const parsedPayload: unknown = JSON.parse(payload);
+      const snapshot = liveTrackerTerminalObserverSnapshotSchema.parse(parsedPayload);
+      expect(snapshot).toMatchObject({ status: "stopped", matchIds: [matchId] });
+      expect(snapshot.teams[0]?.players).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ xboxId: "111" }),
+          expect.objectContaining({ xboxId: "333" }),
+        ]),
+      );
+      const finalMessage = tryParseLiveTrackerMessage(
+        Preconditions.checkExists(fakeWebSocketAdapter.broadcasts.at(-1)),
+      );
+      expect(finalMessage?.data.matchSummaries).toEqual(expect.arrayContaining([expect.objectContaining({ matchId })]));
+      expect(finalMessage?.data.seriesScore).toBe("1:0");
     });
 
     it("handles Discord update error and continues", async () => {

@@ -41,7 +41,14 @@ import {
 import type { LiveTrackerMap } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/maps";
 import type { LiveTrackerRefreshRequest } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/management";
 import { liveTrackerSeriesDataContract } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/series-data";
-import { liveTrackerObserverSnapshotContract } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-snapshot";
+import {
+  liveTrackerObserverSnapshotContract,
+  liveTrackerTerminalDeliveryContract,
+} from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-snapshot";
+import type {
+  LiveTrackerObserverSnapshot,
+  LiveTrackerTerminalObserverSnapshot,
+} from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-snapshot";
 import {
   liveTrackerObserverFollowerContract,
   liveTrackerObserverFollowerRequestSchema,
@@ -90,6 +97,11 @@ const OBSERVER_FOLLOWERS_KEY = "observerFollowers";
 
 interface ObserverFollowers {
   startedAt: string;
+  followerIds: string[];
+}
+
+interface ObserverTerminalDelivery {
+  snapshot: LiveTrackerTerminalObserverSnapshot;
   followerIds: string[];
 }
 const CONDENSED_WEBSOCKET_TAG = "live-tracker:format:condensed";
@@ -388,10 +400,18 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       playersAssociationData: startRequest.playersAssociationData as Record<string, PlayerAssociationData>,
     };
 
-    // The storage input gate prevents old events resuming before the session is invalidated.
-    await this.state.storage.put("trackerState", trackerState);
-    if (previousState != null) {
-      this.disposedSessions.add(previousState.startTime);
+    const replaced = await this.replaceSession(trackerState);
+    if (replaced === false) {
+      return new Response("Tracker session changed; retry shortly", { status: 409 });
+    }
+    if (replaced.previousStartTime != null) {
+      this.disposedSessions.add(replaced.previousStartTime);
+    }
+    if (replaced.delivery != null) {
+      await this.deliverObserverTerminal(replaced.delivery);
+    }
+    if (this.disposedSessions.has(startTime)) {
+      return new Response("Tracker was stopped or replaced during startup", { status: 409 });
     }
     await this.broadcastStateUpdate(trackerState);
     if (this.disposedSessions.has(startTime)) {
@@ -1040,23 +1060,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
         return null;
       }
       const saved = await txn.get<LiveTrackerMap[] | { maps: LiveTrackerMap[]; token: string }>("plannedMaps");
-      return {
-        guildId: state.guildId,
-        queueNumber: state.queueNumber,
-        status: state.isPaused ? "paused" : state.status,
-        startedAt: state.startTime,
-        lastUpdateTime: state.lastUpdateTime,
-        teams: this.getDisplayState(state).teams.map((team, id) => ({
-          id,
-          name: team.name,
-          players: team.playerIds.map((playerId) => ({
-            gamertag: state.playersAssociationData[playerId]?.gamertag ?? null,
-            xboxId: state.playersAssociationData[playerId]?.xboxId ?? null,
-          })),
-        })),
-        matchIds: state.matchIds,
-        plannedMaps: saved == null ? [] : Array.isArray(saved) ? saved : saved.maps,
-      };
+      return this.createObserverSnapshot(state, saved);
     });
     if (snapshot == null) {
       return new Response("Not Found", { status: 404, headers: { "Cache-Control": "no-store" } });
@@ -1064,6 +1068,89 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     return liveTrackerObserverSnapshotContract.toResponse(snapshot, { noStore: true });
   }
 
+  private createObserverSnapshot(
+    state: LiveTrackerState,
+    saved: LiveTrackerMap[] | { maps: LiveTrackerMap[]; token: string } | null | undefined,
+  ): LiveTrackerObserverSnapshot {
+    return {
+      guildId: state.guildId,
+      queueNumber: state.queueNumber,
+      status: state.isPaused || state.status === "paused" ? "paused" : "active",
+      startedAt: state.startTime,
+      lastUpdateTime: state.lastUpdateTime,
+      teams: this.getDisplayState(state).teams.map((team, id) => ({
+        id,
+        name: team.name,
+        players: team.playerIds.map((playerId) => ({
+          gamertag: state.playersAssociationData[playerId]?.gamertag ?? null,
+          xboxId: state.playersAssociationData[playerId]?.xboxId ?? null,
+        })),
+      })),
+      matchIds: state.matchIds,
+      plannedMaps: saved == null ? [] : Array.isArray(saved) ? saved : saved.maps,
+    };
+  }
+
+  private async getObserverTerminal(
+    transaction: DurableObjectTransaction,
+    state: LiveTrackerState,
+  ): Promise<ObserverTerminalDelivery | null> {
+    const followers = await transaction.get<ObserverFollowers>(OBSERVER_FOLLOWERS_KEY);
+    if (followers?.startedAt !== state.startTime || followers.followerIds.length === 0) {
+      return null;
+    }
+    const maps = await transaction.get<LiveTrackerMap[] | { maps: LiveTrackerMap[]; token: string }>("plannedMaps");
+    return {
+      snapshot: { ...this.createObserverSnapshot(state, maps), status: "stopped", knownResultsIncomplete: false },
+      followerIds: followers.followerIds,
+    };
+  }
+
+  private async replaceSession(
+    state: LiveTrackerState,
+  ): Promise<{ previousStartTime: string | null; delivery: ObserverTerminalDelivery | null } | false> {
+    return await this.state.storage.transaction(async (transaction) => {
+      const current = await transaction.get<LiveTrackerState>("trackerState");
+      if (
+        this.disposal != null ||
+        current?.startTime === state.startTime ||
+        this.disposedSessions.has(state.startTime)
+      ) {
+        return false;
+      }
+      const delivery = current == null ? null : await this.getObserverTerminal(transaction, current);
+      await transaction.put("trackerState", state);
+      if (current != null) {
+        await transaction.delete(OBSERVER_FOLLOWERS_KEY);
+      }
+      return { previousStartTime: current?.startTime ?? null, delivery };
+    });
+  }
+
+  private async deliverObserverTerminal(delivery: ObserverTerminalDelivery): Promise<void> {
+    for (const followerId of delivery.followerIds) {
+      try {
+        const id = this.env.INDIVIDUAL_TRACKER_DO.idFromString(followerId);
+        const response = await this.env.INDIVIDUAL_TRACKER_DO.get(id).fetch("http://do/followed-terminal", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(delivery.snapshot),
+        });
+        if (!response.ok) {
+          throw new Error(`Terminal delivery returned ${response.status.toString()}`);
+        }
+        await liveTrackerTerminalDeliveryContract.fromResponse(response);
+      } catch (error) {
+        this.logService.warn(
+          "LiveTracker: Failed to deliver terminal observer snapshot",
+          new Map([
+            ["followerId", followerId],
+            ["error", String(error)],
+          ]),
+        );
+      }
+    }
+  }
   private async handleObserverFollowers(request: Request): Promise<Response> {
     if (request.method !== "POST" && request.method !== "DELETE") {
       return new Response("Method Not Allowed", { status: 405 });
@@ -2281,9 +2368,29 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       ]),
     );
 
-    trackerState.status = "stopped";
     this.disposedSessions.add(trackerState.startTime);
-    await this.broadcastStopMessage(trackerState);
+    const terminal = await this.state.storage.transaction(async (transaction) => {
+      const state = await transaction.get<LiveTrackerState>("trackerState");
+      if (state?.startTime !== trackerState.startTime) {
+        return null;
+      }
+      this.mergeTerminatingDiscoveries(state, trackerState);
+      state.status = "stopped";
+      const delivery = await this.getObserverTerminal(transaction, state);
+      await transaction.put("trackerState", state);
+      const followers = await transaction.get<ObserverFollowers>(OBSERVER_FOLLOWERS_KEY);
+      if (followers?.startedAt === state.startTime) {
+        await transaction.delete(OBSERVER_FOLLOWERS_KEY);
+      }
+      return { state, delivery };
+    });
+    if (terminal == null) {
+      return;
+    }
+    await this.broadcastStopMessage(terminal.state);
+    if (terminal.delivery != null) {
+      await this.deliverObserverTerminal(terminal.delivery);
+    }
 
     try {
       await this.resetChannelName(trackerState);
@@ -2302,6 +2409,34 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       await transaction.delete(["trackerState", "plannedMaps", "mapsCleared", OBSERVER_FOLLOWERS_KEY]);
       await transaction.deleteAlarm();
     });
+  }
+
+  private mergeTerminatingDiscoveries(state: LiveTrackerState, terminatingState: LiveTrackerState): void {
+    const persistedMatchIds = new Set(state.matchIds);
+    const terminatingMatchIds = new Set(terminatingState.matchIds);
+    const hasNewMatches = terminatingState.matchIds.some((matchId) => !persistedMatchIds.has(matchId));
+    const hasPersistedOnlyMatches = state.matchIds.some((matchId) => !terminatingMatchIds.has(matchId));
+    state.matchIds = [...new Set([...terminatingState.matchIds, ...state.matchIds])];
+    state.discoveredMatches = { ...terminatingState.discoveredMatches, ...state.discoveredMatches };
+    if (hasNewMatches) {
+      state.seriesScore = hasPersistedOnlyMatches ? null : terminatingState.seriesScore;
+    }
+
+    for (const [playerId, terminatingCapture] of Object.entries(terminatingState.playersAssociationData)) {
+      const persistedCapture = state.playersAssociationData[playerId];
+      if (
+        terminatingCapture.xboxId == null ||
+        terminatingCapture.xboxId === "" ||
+        (persistedCapture?.xboxId != null && persistedCapture.xboxId !== "")
+      ) {
+        continue;
+      }
+      state.playersAssociationData[playerId] = {
+        ...(persistedCapture ?? terminatingCapture),
+        xboxId: terminatingCapture.xboxId,
+        gamertag: persistedCapture?.gamertag ?? terminatingCapture.gamertag,
+      };
+    }
   }
 
   private async broadcastStopMessage(state: LiveTrackerState): Promise<void> {
