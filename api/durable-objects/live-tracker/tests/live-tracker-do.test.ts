@@ -400,6 +400,10 @@ describe("LiveTrackerDO", () => {
     it("schedules retries for the expected active source session", async () => {
       const trackerState = createMockTrackerState();
       storageGetSpy.mockResolvedValue(trackerState);
+      configureWebSocketRecipients([aFakeWebSocket()], []);
+      const getGuildSpy = vi
+        .spyOn(services.discordService, "getGuild")
+        .mockRejectedValue(new Error("WebSocket state formatting failed"));
       const completion = { matchIds: ["timeline-match"], knownResultsIncomplete: true };
       const endDateTime = "2024-11-26T10:48:00.000Z";
 
@@ -417,6 +421,7 @@ describe("LiveTrackerDO", () => {
         pendingCompletion: { attempts: 1, endDateTime, completion },
       });
       expect(storageSetAlarmSpy).toHaveBeenCalledWith(Date.now() + 60_000);
+      expect(getGuildSpy).not.toHaveBeenCalled();
 
       const repeatedResponse = await liveTrackerDO.fetch(
         new Request("http://do/defer-completion", {
@@ -2462,6 +2467,44 @@ describe("LiveTrackerDO", () => {
       );
 
       expect(response.status).toBe(500);
+    });
+
+    it("keeps completion refresh successful when score calculation fails", async () => {
+      const trackerState = createMockTrackerState();
+      storageGetSpy.mockResolvedValue(trackerState);
+      const seriesLookup = vi.spyOn(services.haloService, "getSeriesFromDiscordQueue").mockResolvedValue([]);
+      vi.spyOn(services.haloService, "getSeriesScore").mockImplementation(() => {
+        throw new Error("Score calculation failed");
+      });
+
+      const response = await liveTrackerDO.fetch(
+        new Request("http://do/refresh", {
+          method: "POST",
+          body: JSON.stringify({ matchCompleted: true, endDateTime: "2024-11-26T10:48:00.000Z" }),
+        }),
+      );
+
+      expect(response.status).toBe(200);
+      expect(seriesLookup).toHaveBeenCalledOnce();
+      await expect(response.json()).resolves.toMatchObject({ success: true, state: { seriesScore: null } });
+    });
+
+    it("keeps completion refresh successful when WebSocket formatting fails", async () => {
+      const trackerState = createMockTrackerState();
+      storageGetSpy.mockResolvedValue(trackerState);
+      configureWebSocketRecipients([aFakeWebSocket()], []);
+      vi.spyOn(services.discordService, "getGuild").mockRejectedValue(new Error("WebSocket state formatting failed"));
+      vi.spyOn(services.haloService, "getSeriesFromDiscordQueue").mockResolvedValue([]);
+      vi.spyOn(services.haloService, "getSeriesScore").mockReturnValue("0:0");
+
+      const response = await liveTrackerDO.fetch(
+        new Request("http://do/refresh", {
+          method: "POST",
+          body: JSON.stringify({ matchCompleted: true, endDateTime: "2024-11-26T10:48:00.000Z" }),
+        }),
+      );
+
+      expect(response.status).toBe(200);
     });
 
     it("reports warning failures as incomplete during a completion lookup", async () => {

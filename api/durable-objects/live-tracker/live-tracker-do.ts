@@ -439,16 +439,20 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     try {
       await this.computeAndUpdateSeriesScore(trackerState);
     } catch (error) {
-      trackerState.seriesScore = null;
-      this.logService.warn(
-        "Failed to recompute live tracker score for terminal delivery",
-        new Map([
-          ["queueNumber", trackerState.queueNumber.toString()],
-          ["error", String(error)],
-        ]),
-      );
-      Sentry.captureException(error);
+      this.markSeriesScoreUnavailable(trackerState, error);
     }
+  }
+
+  private markSeriesScoreUnavailable(trackerState: LiveTrackerState, error: unknown): void {
+    trackerState.seriesScore = null;
+    this.logService.warn(
+      "Failed to calculate live tracker score; leaving it unavailable",
+      new Map([
+        ["queueNumber", trackerState.queueNumber.toString()],
+        ["error", String(error)],
+      ]),
+    );
+    Sentry.captureException(error);
   }
 
   private async handleStart(request: Request): Promise<Response> {
@@ -762,7 +766,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
             (previousCompletion?.knownResultsIncomplete ?? false) || parsed.data.completion.knownResultsIncomplete,
         },
       };
-      await this.setState(state);
+      await this.state.storage.put("trackerState", state);
       await this.state.storage.setAlarm(addMilliseconds(new Date(), COMPLETION_RETRY_INTERVAL_MS).getTime());
 
       return liveTrackerDeferCompletionContract.toResponse({
@@ -849,12 +853,20 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       return this.createRefreshInProgressResponse();
     }
 
-    if (body.matchCompleted === true && body.endDateTime != null) {
-      trackerState.completionEndDateTime ??= body.endDateTime;
+    if (body.matchCompleted === true) {
+      trackerState.completionEndDateTime ??= body.endDateTime ?? new Date().toISOString();
     }
     trackerState.refreshInProgress = true;
     trackerState.refreshStartedAt = new Date().toISOString();
-    await this.setState(trackerState);
+    if (
+      body.matchCompleted === true ||
+      trackerState.completionEndDateTime != null ||
+      trackerState.pendingCompletion != null
+    ) {
+      await this.state.storage.put("trackerState", trackerState);
+    } else {
+      await this.setState(trackerState);
+    }
 
     try {
       if (trackerState.status === "stopped") {
@@ -1793,8 +1805,18 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     trackerState.lastUpdateTime = currentTime.toISOString();
 
     const previousSeriesScore = trackerState.seriesScore;
-    const { seriesScore, seriesScoreWithEmoji, completedGameCount } =
-      await this.computeAndUpdateSeriesScore(trackerState);
+    let scoreData: Awaited<ReturnType<typeof this.computeAndUpdateSeriesScore>>;
+    try {
+      scoreData = await this.computeAndUpdateSeriesScore(trackerState);
+    } catch (error) {
+      if (trackerState.completionEndDateTime == null && trackerState.pendingCompletion == null) {
+        throw error;
+      }
+
+      this.markSeriesScoreUnavailable(trackerState, error);
+      return;
+    }
+    const { seriesScore, seriesScoreWithEmoji, completedGameCount } = scoreData;
     if (this.disposedSessions.has(trackerState.startTime)) {
       return;
     }
