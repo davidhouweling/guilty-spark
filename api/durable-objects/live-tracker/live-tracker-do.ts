@@ -392,7 +392,6 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     let discoverySucceeded = false;
     try {
       await this.fetchAndMergeSeriesData(trackerState, true, new Date(pendingCompletion.endDateTime));
-      await this.computeAndUpdateSeriesScore(trackerState);
       this.handleSuccess(trackerState);
       discoverySucceeded = true;
     } catch (error) {
@@ -406,9 +405,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       );
     }
 
-    if (!discoverySucceeded) {
-      await this.recomputeSeriesScoreBestEffort(trackerState);
-    }
+    await this.recomputeSeriesScoreBestEffort(trackerState);
 
     try {
       if (discoverySucceeded) {
