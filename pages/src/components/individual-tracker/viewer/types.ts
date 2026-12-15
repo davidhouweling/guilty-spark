@@ -35,6 +35,7 @@ export interface ViewerSeriesTab {
   readonly id: string;
   readonly title: string;
   readonly subtitle: string;
+  readonly sourceStatusLabel?: string | undefined;
   readonly guildIconUrl?: string | null;
   readonly isActive: boolean;
   readonly teams: readonly ViewerSeriesTeam[];

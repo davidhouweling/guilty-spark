@@ -54,4 +54,14 @@ describe("toTrackerView", () => {
     expect(view.series[0]?.plannedMaps).toEqual([{ mode: "Slayer", map: "Live Fire" }]);
     expect(view.activeSeriesContext?.plannedMaps).toEqual([{ mode: "Slayer", map: "Live Fire" }]);
   });
+
+  it.each([
+    { sourceOutcome: "completed" as const, knownResultsIncomplete: true },
+    { sourceOutcome: "stopped" as const, knownResultsIncomplete: false },
+  ])("preserves followed-series outcome and completeness", (outcome) => {
+    const state = aViewState();
+    state.series = state.series.map((series) => ({ ...series, ...outcome }));
+
+    expect(toTrackerView(row, state).series[0]).toMatchObject(outcome);
+  });
 });

@@ -3357,6 +3357,14 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
         guildIconUrl,
         ...(teams !== undefined ? { teams } : {}),
         ...(seriesContext?.plannedMaps != null ? { plannedMaps: seriesContext.plannedMaps } : {}),
+        ...(seriesContext?.endReason != null
+          ? {
+              sourceOutcome: seriesContext.endReason,
+              knownResultsIncomplete:
+                seriesContext.followedSource?.terminalSnapshot?.knownResultsIncomplete === true ||
+                (seriesContext.followedSource?.matchIds.some((id) => state.discoveredMatches[id] == null) ?? false),
+            }
+          : {}),
       };
     });
 

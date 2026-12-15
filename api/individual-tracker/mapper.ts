@@ -117,6 +117,8 @@ function toTrackerSeriesGroup(group: TrackerSeriesGroup): TrackerSeriesGroup {
     guildIconUrl: group.guildIconUrl,
     ...(group.teams != null ? { teams: group.teams.map(toTrackerSeriesTeam) } : {}),
     ...(group.plannedMaps !== undefined ? { plannedMaps: group.plannedMaps } : {}),
+    ...(group.sourceOutcome !== undefined ? { sourceOutcome: group.sourceOutcome } : {}),
+    ...(group.knownResultsIncomplete !== undefined ? { knownResultsIncomplete: group.knownResultsIncomplete } : {}),
   };
 }
 
