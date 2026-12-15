@@ -869,6 +869,21 @@ describe("NeatQueueService Live Tracker Integration", () => {
       });
     });
 
+    it("uses successful timeline discovery for a paused source tracker", async () => {
+      const state = aFakeLiveTrackerStateWith({ status: "paused", matchIds: [] });
+      getTrackerStatusSpy.mockResolvedValue({ state });
+      const refreshTrackerSpy = vi.spyOn(liveTrackerService, "refreshTracker");
+      vi.spyOn(haloService, "getSeriesFromDiscordQueue").mockResolvedValue([]);
+
+      await callMatchCompletedJob({ ...mockMatchCompletedRequest, teams: [] });
+
+      expect(refreshTrackerSpy).not.toHaveBeenCalled();
+      expect(stopTrackerSpy).toHaveBeenCalledWith(expect.anything(), state.startTime, {
+        matchIds: [],
+        knownResultsIncomplete: false,
+      });
+    });
+
     it("marks final discovery incomplete when the completion refresh fails", async () => {
       const state = aFakeLiveTrackerStateWith({ status: "active", matchIds: ["known-match"] });
       getTrackerStatusSpy.mockResolvedValue({ state });

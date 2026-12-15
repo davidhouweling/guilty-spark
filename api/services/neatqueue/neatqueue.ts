@@ -1414,6 +1414,7 @@ export class NeatQueueService {
     let errorOccurred = false;
     let seriesSource = "live-tracker";
     let finalDiscoverySucceeded = false;
+    let timelineDiscoverySucceeded = false;
     let timelineDiscoveryIncomplete = false;
     let mainFlowError: Error | null = null;
     let trackerStatus: LiveTrackerStatusResponse | null = null;
@@ -1445,6 +1446,7 @@ export class NeatQueueService {
           } = await this.getSeriesDataFromTimeline(timeline, neatQueueConfig);
           series = timelineSeries;
           timelineDiscoveryIncomplete = knownResultsIncomplete;
+          timelineDiscoverySucceeded = finalSegmentError == null && !knownResultsIncomplete;
           if (finalSegmentError != null) {
             errorOccurred = true;
             this.logService.warn(
@@ -1504,7 +1506,10 @@ export class NeatQueueService {
         ? undefined
         : {
             matchIds: seriesMatchIds,
-            knownResultsIncomplete: errorOccurred || !finalDiscoverySucceeded || timelineDiscoveryIncomplete,
+            knownResultsIncomplete:
+              errorOccurred ||
+              (trackerStatus?.state.status === "paused" ? !timelineDiscoverySucceeded : !finalDiscoverySucceeded) ||
+              timelineDiscoveryIncomplete,
           };
     const deferUntilDiscovery = trackerStatus?.state.status === "active" && !finalDiscoverySucceeded;
     await this.finishLiveTrackingIfActive(
