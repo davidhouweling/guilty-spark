@@ -407,7 +407,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     }
 
     if (!discoverySucceeded) {
-      await this.recomputeDeferredCompletionSeriesScore(trackerState);
+      await this.recomputeSeriesScoreBestEffort(trackerState);
     }
 
     try {
@@ -437,13 +437,13 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     }
   }
 
-  private async recomputeDeferredCompletionSeriesScore(trackerState: LiveTrackerState): Promise<void> {
+  private async recomputeSeriesScoreBestEffort(trackerState: LiveTrackerState): Promise<void> {
     try {
       await this.computeAndUpdateSeriesScore(trackerState);
     } catch (error) {
       trackerState.seriesScore = null;
       this.logService.warn(
-        "Failed to recompute live tracker score after deferred discovery",
+        "Failed to recompute live tracker score for terminal delivery",
         new Map([
           ["queueNumber", trackerState.queueNumber.toString()],
           ["error", String(error)],
@@ -1877,7 +1877,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       );
 
       const startDateTime = new Date(trackerState.searchStartTime);
-      const seriesEndDateTime = endDateTime ?? new Date();
+      const completionEndDateTime =
+        trackerState.pendingCompletion == null ? endDateTime : new Date(trackerState.pendingCompletion.endDateTime);
+      const seriesEndDateTime = completionEndDateTime ?? new Date();
 
       // Clear the in-memory caches so each fetch cycle is deterministic on a warm DO instance.
       // playerMatchesCache: ensures we refetch from page 0 of match history
@@ -2576,7 +2578,11 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
                 completion.knownResultsIncomplete || state.matchIds.some((id) => !completion.matchIds.includes(id)),
             };
       if (completion != null) {
+        const hasCompletionOnlyMatches = completion.matchIds.some((id) => !state.matchIds.includes(id));
         state.matchIds = [...new Set([...state.matchIds, ...completion.matchIds])];
+        if (hasCompletionOnlyMatches) {
+          await this.recomputeSeriesScoreBestEffort(state);
+        }
       }
       const delivery = await this.getObserverTerminal(transaction, state, finalCompletion);
       await transaction.put("trackerState", state);

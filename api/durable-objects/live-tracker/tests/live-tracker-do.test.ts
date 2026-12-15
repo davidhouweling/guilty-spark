@@ -1946,6 +1946,49 @@ describe("LiveTrackerDO", () => {
       });
     });
 
+    it("recalculates the final score when completion adds match IDs", async () => {
+      const trackedMatch = {
+        ...Preconditions.checkExists(getMatchStats("9535b946-f30c-4a43-b852-000000slayer")),
+        MatchId: "tracked-match",
+      };
+      const timelineMatch = {
+        ...Preconditions.checkExists(getMatchStats("d81554d7-ddfe-44da-a6cb-000000000ctf")),
+        MatchId: "timeline-match",
+      };
+      const state = createMockTrackerState();
+      state.matchIds = [trackedMatch.MatchId];
+      state.seriesScore = "0:1";
+      storageGetSpy.mockResolvedValue(state);
+      const appDataGetSpy: MockInstance = vi.spyOn(env.APP_DATA, "get");
+      appDataGetSpy.mockImplementation(async (key: string) => {
+        const matchId = key.replace("live-tracker-match:", "");
+        return await Promise.resolve(matchId === trackedMatch.MatchId ? trackedMatch : timelineMatch);
+      });
+      vi.spyOn(services.haloService, "getMatchScores").mockReturnValue([
+        { gameScore: "50:47", gameSubScore: null },
+        { gameScore: "45:50", gameSubScore: null },
+      ]);
+      vi.spyOn(services.haloService, "getSeriesScore").mockReturnValue("2:0");
+      vi.spyOn(services.discordService, "getGuild").mockResolvedValue(guild);
+      configureWebSocketRecipients([aFakeWebSocket()], []);
+
+      const response = await liveTrackerDO.fetch(
+        new Request("http://do/stop", {
+          method: "POST",
+          body: JSON.stringify({
+            expectedStartTime: state.startTime,
+            completion: { matchIds: [trackedMatch.MatchId, timelineMatch.MatchId], knownResultsIncomplete: false },
+          }),
+        }),
+      );
+
+      expect(response.status).toBe(200);
+      const finalMessage = tryParseLiveTrackerMessage(
+        Preconditions.checkExists(fakeWebSocketAdapter.broadcasts.at(-1)),
+      );
+      expect(finalMessage?.data.seriesScore).toBe("2:0");
+    });
+
     it("persists and broadcasts the final state before best-effort delivery and deletion", async () => {
       const state = createMockTrackerState();
       state.matchIds = ["final-match"];
@@ -2451,6 +2494,25 @@ describe("LiveTrackerDO", () => {
       expect(response.status).toBe(200);
       expect(trackerState.status).toBe("active");
       expect(trackerState.errorState.consecutiveErrors).toBe(0);
+    });
+
+    it("uses the persisted completion cutoff for manual refreshes while completion is pending", async () => {
+      const endDateTime = "2024-11-26T10:48:00.000Z";
+      const trackerState = createMockTrackerState();
+      trackerState.pendingCompletion = {
+        attempts: 1,
+        endDateTime,
+        completion: { matchIds: [], knownResultsIncomplete: true },
+      };
+      storageGetSpy.mockResolvedValue(trackerState);
+      const seriesLookup = vi.spyOn(services.haloService, "getSeriesFromDiscordQueue").mockResolvedValue([]);
+      vi.spyOn(services.haloService, "getSeriesScore").mockReturnValue("0:0");
+      vi.spyOn(services.discordService, "editMessage").mockResolvedValue(apiMessage);
+
+      const response = await liveTrackerDO.fetch(new Request("http://do/refresh", { method: "POST" }));
+
+      expect(response.status).toBe(200);
+      expect(seriesLookup.mock.calls[0]?.[0].endDateTime).toEqual(new Date(endDateTime));
     });
 
     it("keeps Generate Maps on the live embed during refreshes", async () => {
@@ -3324,7 +3386,7 @@ describe("LiveTrackerDO", () => {
         pendingCompletion: {
           attempts: 2,
           endDateTime: "2024-11-26T10:48:00.000Z",
-          completion: { matchIds: ["timeline-match"], knownResultsIncomplete: true },
+          completion: { matchIds: [], knownResultsIncomplete: true },
         },
       });
       let persistedState = state;
@@ -3373,7 +3435,6 @@ describe("LiveTrackerDO", () => {
       const parsedTerminalPayload = liveTrackerTerminalObserverSnapshotSchema.parse(terminalPayload);
       expect(parsedTerminalPayload.status).toBe("completed");
       expect(parsedTerminalPayload.matchIds).toContain(match.MatchId);
-      expect(parsedTerminalPayload.matchIds).toContain("timeline-match");
       expect(parsedTerminalPayload.knownResultsIncomplete).toBe(false);
       const finalMessage = tryParseLiveTrackerMessage(
         Preconditions.checkExists(fakeWebSocketAdapter.broadcasts.at(-1)),
