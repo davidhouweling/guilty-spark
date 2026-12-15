@@ -3403,18 +3403,48 @@ describe("LiveTrackerDO", () => {
     });
 
     it.each([
-      { scoreThrows: false, expectedScore: "1:0" },
-      { scoreThrows: true, expectedScore: null },
+      {
+        scenario: "scores are available",
+        scoreThrows: false,
+        matchScoreThrows: false,
+        stateFormattingThrows: false,
+        expectedScore: "1:0",
+        expectedMatchScore: "50:47",
+      },
+      {
+        scenario: "the series score is unavailable",
+        scoreThrows: true,
+        matchScoreThrows: false,
+        stateFormattingThrows: false,
+        expectedScore: null,
+        expectedMatchScore: "50:47",
+      },
+      {
+        scenario: "a per-game score cannot be formatted",
+        scoreThrows: false,
+        matchScoreThrows: true,
+        stateFormattingThrows: false,
+        expectedScore: null,
+        expectedMatchScore: "*Unknown Score*",
+      },
+      {
+        scenario: "state formatting fails while the retry lock is set",
+        scoreThrows: false,
+        matchScoreThrows: false,
+        stateFormattingThrows: true,
+        expectedScore: "1:0",
+        expectedMatchScore: "50:47",
+      },
     ])(
-      "completes deferred discovery independently of scoring failure: $scoreThrows",
-      async ({ scoreThrows, expectedScore }) => {
+      "completes deferred discovery when $scenario",
+      async ({ scoreThrows, matchScoreThrows, stateFormattingThrows, expectedScore, expectedMatchScore }) => {
         const match = Preconditions.checkExists(getMatchStats("9535b946-f30c-4a43-b852-000000slayer"));
         const state = createAlarmTestTrackerState({
           ...createEightPlayerSetup(),
           matchIds: [match.MatchId],
-          discoveredMatches: {
-            [match.MatchId]: aMatchSummaryWith({ matchId: match.MatchId, gameScore: "0:1" }),
-          },
+          discoveredMatches: matchScoreThrows
+            ? {}
+            : { [match.MatchId]: aMatchSummaryWith({ matchId: match.MatchId, gameScore: "0:1" }) },
           seriesScore: "0:1",
           pendingCompletion: {
             attempts: 2,
@@ -3453,11 +3483,28 @@ describe("LiveTrackerDO", () => {
         } else {
           getSeriesScoreSpy.mockReturnValue("1:0");
         }
-        vi.spyOn(services.haloService, "getMatchScores").mockReturnValue([{ gameScore: "50:47", gameSubScore: null }]);
+        const getMatchScoresSpy = vi.spyOn(services.haloService, "getMatchScores");
+        if (matchScoreThrows) {
+          getMatchScoresSpy.mockImplementation(() => {
+            throw new Error("Per-match score formatting failed");
+          });
+        } else {
+          getMatchScoresSpy.mockReturnValue([{ gameScore: "50:47", gameSubScore: null }]);
+        }
         vi.spyOn(services.haloService, "getGameTypeAndMap").mockResolvedValue("Slayer on Aquarius");
-        vi.spyOn(services.haloService, "getMatchScore").mockReturnValue({ gameScore: "50:47", gameSubScore: null });
+        const getMatchScoreSpy = vi.spyOn(services.haloService, "getMatchScore");
+        if (matchScoreThrows) {
+          getMatchScoreSpy.mockImplementation(() => {
+            throw new Error("Per-game score formatting failed");
+          });
+        } else {
+          getMatchScoreSpy.mockReturnValue({ gameScore: "50:47", gameSubScore: null });
+        }
         vi.spyOn(services.haloService, "getMapThumbnailUrl").mockResolvedValue(null);
-        vi.spyOn(services.discordService, "getGuild").mockResolvedValue(guild);
+        const getGuildSpy = vi.spyOn(services.discordService, "getGuild").mockResolvedValue(guild);
+        if (stateFormattingThrows) {
+          getGuildSpy.mockRejectedValueOnce(new Error("State formatting failed"));
+        }
         configureWebSocketRecipients([aFakeWebSocket()], []);
 
         await liveTrackerDO.alarm();
@@ -3481,7 +3528,7 @@ describe("LiveTrackerDO", () => {
         );
         expect(finalMessage?.data.seriesScore).toBe(expectedScore);
         expect(finalMessage?.data.matchSummaries).toEqual(
-          expect.arrayContaining([expect.objectContaining({ matchId: match.MatchId, gameScore: "50:47" })]),
+          expect.arrayContaining([expect.objectContaining({ matchId: match.MatchId, gameScore: expectedMatchScore })]),
         );
       },
     );

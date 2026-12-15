@@ -387,7 +387,8 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     };
     trackerState.refreshInProgress = true;
     trackerState.refreshStartedAt = new Date().toISOString();
-    await this.setState(trackerState);
+    // The retry lock is internal; discovery must not depend on WebSocket formatting.
+    await this.state.storage.put("trackerState", trackerState);
 
     let discoverySucceeded = false;
     try {
@@ -1981,7 +1982,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       }
 
       const duration = getReadableDuration(match.MatchInfo.Duration, locale);
-      const { gameScore, gameSubScore } = this.haloService.getMatchScore(match, locale, matches);
+      const { gameScore, gameSubScore } = this.getMatchScoreForTracker(trackerState, match, locale, matches);
 
       let gameType = "*Unknown Game Type*";
       let gameMap = "*Unknown Map*";
@@ -2030,6 +2031,31 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       };
 
       trackerState.discoveredMatches[match.MatchId] = enrichedMatch;
+    }
+  }
+
+  private getMatchScoreForTracker(
+    trackerState: LiveTrackerState,
+    match: MatchStats,
+    locale: string,
+    matches: MatchStats[],
+  ): { gameScore: string; gameSubScore: string | null } {
+    try {
+      return this.haloService.getMatchScore(match, locale, matches);
+    } catch (error) {
+      if (trackerState.completionEndDateTime == null && trackerState.pendingCompletion == null) {
+        throw error;
+      }
+
+      this.logService.warn(
+        "Failed to format match score during completion",
+        new Map([
+          ["matchId", match.MatchId],
+          ["error", String(error)],
+        ]),
+      );
+      Sentry.captureException(error);
+      return { gameScore: "*Unknown Score*", gameSubScore: null };
     }
   }
 
