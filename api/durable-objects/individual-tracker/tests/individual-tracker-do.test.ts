@@ -4287,6 +4287,11 @@ describe("IndividualTrackerDO", () => {
   });
 
   describe("handleFollowSeries()", () => {
+    let followerSpy: MockInstance<typeof services.liveTrackerService.updateObserverFollower>;
+    beforeEach(() => {
+      followerSpy = vi.spyOn(services.liveTrackerService, "updateObserverFollower").mockResolvedValue(undefined);
+    });
+
     const queue = { guildId: "guild-1", queueNumber: 42 };
     const source: LiveTrackerObserverSnapshot = {
       ...queue,
@@ -4329,7 +4334,73 @@ describe("IndividualTrackerDO", () => {
       state.activeSeries = Preconditions.checkExists(lastPersistedState(storagePutSpy).activeSeries);
       expect((await individualTrackerDO.fetch(followRequest())).status).toBe(200);
       expect(snapshotSpy).toHaveBeenCalledOnce();
+      expect(followerSpy).toHaveBeenCalledOnce();
+      expect(followerSpy).toHaveBeenCalledWith(
+        queue.guildId,
+        queue.queueNumber,
+        { startedAt: source.startedAt, followerId: mockState.id.toString() },
+        "register",
+      );
       expect(storagePutSpy).toHaveBeenCalledOnce();
+    });
+
+    it("leaves the existing series intact when the source ends before registration", async () => {
+      const state = aFakeIndividualTrackerInternalStateWith();
+      const existingSeries: ActiveSeries = {
+        title: "Existing",
+        subtitle: null,
+        guildIconUrl: null,
+        teams: [],
+        matchIds: [],
+        startedAt: "previous",
+        isActive: true,
+      };
+      state.activeSeries = existingSeries;
+      storageGetSpy.mockResolvedValue(state);
+      vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+      followerSpy.mockRejectedValue(new Error("Tracker session unavailable"));
+
+      expect((await individualTrackerDO.fetch(followRequest())).status).toBe(500);
+      expect(state.activeSeries).toBe(existingSeries);
+      expect(storagePutSpy).not.toHaveBeenCalled();
+    });
+
+    it("removes the registration if the followed state cannot be persisted", async () => {
+      storageGetSpy.mockResolvedValue(aFakeIndividualTrackerInternalStateWith());
+      vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+      storagePutSpy.mockRejectedValueOnce(new Error("storage unavailable"));
+
+      expect((await individualTrackerDO.fetch(followRequest())).status).toBe(500);
+      expect(followerSpy).toHaveBeenCalledTimes(2);
+      expect(followerSpy).toHaveBeenLastCalledWith(
+        queue.guildId,
+        queue.queueNumber,
+        { startedAt: source.startedAt, followerId: mockState.id.toString() },
+        "unregister",
+      );
+    });
+
+    it("applies a terminal delivery that arrives before registration returns", async () => {
+      const state = aFakeIndividualTrackerInternalStateWith();
+      storageGetSpy.mockResolvedValue(state);
+      const emptySource = { ...source, matchIds: [] };
+      vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(emptySource);
+      let terminal: Promise<Response> | undefined;
+      followerSpy.mockImplementation(async () => {
+        terminal = individualTrackerDO.fetch(
+          new Request("http://do/followed-terminal", {
+            method: "POST",
+            body: JSON.stringify({ ...emptySource, status: "completed", knownResultsIncomplete: false }),
+          }),
+        );
+        await Promise.resolve();
+      });
+
+      expect((await individualTrackerDO.fetch(followRequest())).status).toBe(200);
+      expect(await (await Preconditions.checkExists(terminal)).json()).toEqual({ success: true, applied: true });
+      expect(lastPersistedState(storagePutSpy).completedSeries).toMatchObject([
+        { isActive: false, endReason: "completed", startedAt: source.startedAt },
+      ]);
     });
 
     it("does not replace the current series when the source is missing or fails", async () => {
