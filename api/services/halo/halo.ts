@@ -1525,7 +1525,7 @@ export class HaloService {
     );
 
     if (!userMatches.size) {
-      if (this.playerMatchesCache.values().some((matches) => matches.length > 0)) {
+      if (users.some((user) => user.XboxId !== "" && this.playerMatchesCache.has(user.XboxId))) {
         throw noMatchesInDateRangeError;
       } else {
         throw noMatchError;

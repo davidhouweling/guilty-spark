@@ -115,6 +115,27 @@ describe("Halo service", () => {
       await expect(haloService.getSeriesFromDiscordQueue(queueData)).rejects.toBe(noMatchesInDateRangeError);
     });
 
+    it("identifies a cold empty history response for cached users as an empty result", async () => {
+      const queueData = getNeatQueueSeriesData();
+      const players = queueData.teams.flat();
+      vi.spyOn(databaseService, "getDiscordAssociations").mockResolvedValue(
+        players.map((player) =>
+          aFakeDiscordAssociationsRow({
+            DiscordId: player.id,
+            XboxId: `xuid-${player.id}`,
+            GamesRetrievable: GamesRetrievable.YES,
+            AssociationReason: AssociationReason.CONNECTED,
+          }),
+        ),
+      );
+      const getPlayerMatchesSpy = vi.spyOn(infiniteClient, "getPlayerMatches").mockResolvedValue([]);
+
+      await expect(haloService.getSeriesFromDiscordQueue(queueData, true, { bypassHistoryCache: true })).rejects.toBe(
+        noMatchesInDateRangeError,
+      );
+      expect(getPlayerMatchesSpy).toHaveBeenCalled();
+    });
+
     it("keeps each game similarity association on its own xuid when cached and fetched users are reordered", async () => {
       vi.spyOn(databaseService, "getDiscordAssociations").mockImplementation(async (discordIds: string[]) =>
         Promise.resolve(
