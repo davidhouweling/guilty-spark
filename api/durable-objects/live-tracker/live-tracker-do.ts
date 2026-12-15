@@ -692,7 +692,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
   }
 
   private async handleStop(request: Request): Promise<Response> {
-    if (this.completionInProgress) {
+    if (this.isCompletionInProgress()) {
       return new Response("Tracker completion is in progress", { status: 409 });
     }
 
@@ -709,6 +709,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     if (!trackerState) {
       return new Response("Not Found", { status: 404 });
     }
+    if (this.isCompletionInProgress()) {
+      return new Response("Tracker completion is in progress", { status: 409 });
+    }
     if (expectedStartTime != null && trackerState.startTime !== expectedStartTime) {
       return new Response("Tracker session changed", { status: 409 });
     }
@@ -723,6 +726,10 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     await this.dispose(trackerState, "Explicitly stopped via handleStop", finalCompletion);
 
     return this.createStopResponse(trackerState);
+  }
+
+  private isCompletionInProgress(): boolean {
+    return this.completionInProgress;
   }
 
   private async handleDeferCompletion(request: Request): Promise<Response> {

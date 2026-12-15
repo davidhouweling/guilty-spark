@@ -475,6 +475,83 @@ describe("LiveTrackerDO", () => {
       expect(trackerState.status).toBe("active");
       expect(trackerState.pendingCompletion).toBeDefined();
     });
+
+    it("prevents a stop that started first from racing deferred completion", async () => {
+      const trackerState = createMockTrackerState();
+      const lookupStarted = Promise.withResolvers<boolean>();
+      const releaseLookup = Promise.withResolvers<boolean>();
+      const stopStateRead = Promise.withResolvers<boolean>();
+      const releaseStopStateRead = Promise.withResolvers<boolean>();
+      let holdStopStateRead = false;
+      storageGetSpy.mockImplementation(async (key) => {
+        if (key === "trackerState" && holdStopStateRead) {
+          holdStopStateRead = false;
+          stopStateRead.resolve(true);
+          await releaseStopStateRead.promise;
+        }
+        return key === "trackerState" ? trackerState : null;
+      });
+      vi.spyOn(services.haloService, "getSeriesFromDiscordQueue").mockImplementation(async () => {
+        lookupStarted.resolve(true);
+        await releaseLookup.promise;
+        return [];
+      });
+      vi.spyOn(services.haloService, "getSeriesScore").mockReturnValue("0:0");
+      vi.spyOn(services.discordService, "editMessage").mockResolvedValue(apiMessage);
+
+      const refresh = liveTrackerDO.fetch(new Request("http://do/refresh", { method: "POST" }));
+      await lookupStarted.promise;
+
+      const stopBodyRead = Promise.withResolvers<boolean>();
+      const releaseStopBody = Promise.withResolvers<boolean>();
+      const stopRequest = new Request("http://do/stop", {
+        method: "POST",
+        body: JSON.stringify({ expectedStartTime: trackerState.startTime }),
+      });
+      vi.spyOn(stopRequest, "json").mockImplementation(async () => {
+        stopBodyRead.resolve(true);
+        await releaseStopBody.promise;
+        return { expectedStartTime: trackerState.startTime };
+      });
+      const stopping = liveTrackerDO.fetch(stopRequest);
+      await stopBodyRead.promise;
+      holdStopStateRead = true;
+      releaseStopBody.resolve(true);
+      await stopStateRead.promise;
+
+      const deferredBodyRead = Promise.withResolvers<boolean>();
+      const releaseDeferredBody = Promise.withResolvers<boolean>();
+      const deferredRequest = new Request("http://do/defer-completion", {
+        method: "POST",
+        body: JSON.stringify({
+          expectedStartTime: trackerState.startTime,
+          endDateTime: "2024-11-26T10:48:00.000Z",
+          completion: { matchIds: [], knownResultsIncomplete: true },
+        }),
+      });
+      vi.spyOn(deferredRequest, "json").mockImplementation(async () => {
+        deferredBodyRead.resolve(true);
+        await releaseDeferredBody.promise;
+        return {
+          expectedStartTime: trackerState.startTime,
+          endDateTime: "2024-11-26T10:48:00.000Z",
+          completion: { matchIds: [], knownResultsIncomplete: true },
+        };
+      });
+      const deferred = liveTrackerDO.fetch(deferredRequest);
+      await deferredBodyRead.promise;
+      releaseDeferredBody.resolve(true);
+      await Promise.resolve();
+      await Promise.resolve();
+      releaseStopStateRead.resolve(true);
+
+      expect((await stopping).status).toBe(409);
+      releaseLookup.resolve(true);
+      expect((await refresh).status).toBe(200);
+      expect((await deferred).status).toBe(200);
+      expect(trackerState.status).toBe("active");
+      expect(trackerState.pendingCompletion).toBeDefined();
+    });
   });
 
   describe("fetch()", () => {
