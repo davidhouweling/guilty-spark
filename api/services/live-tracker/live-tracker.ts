@@ -6,6 +6,7 @@ import type {
   LiveTrackerPauseResponse,
   LiveTrackerResumeResponse,
   LiveTrackerStopResponse,
+  LiveTrackerDeferCompletionResponse,
   LiveTrackerCompletion,
   LiveTrackerEmbedData,
 } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/lifecycle";
@@ -14,6 +15,7 @@ import {
   liveTrackerPauseContract,
   liveTrackerResumeContract,
   liveTrackerStopContract,
+  liveTrackerDeferCompletionContract,
 } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/lifecycle";
 import type {
   LiveTrackerRefreshResponse,
@@ -265,6 +267,29 @@ export class LiveTrackerService {
     const result = await liveTrackerStopContract.fromResponse(response);
     this.logService.info("LiveTrackerService: Live tracker stopped successfully", this.createLogParams(context));
     return result;
+  }
+
+  async deferTrackerCompletion(
+    context: LiveTrackerContext,
+    expectedStartTime: string,
+    completion: LiveTrackerCompletion,
+  ): Promise<LiveTrackerDeferCompletionResponse> {
+    this.logService.info("LiveTrackerService: Deferring tracker completion", this.createLogParams(context));
+
+    const doStub = this.getDurableObjectStub(context);
+    const response = await doStub.fetch("http://do/defer-completion", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ expectedStartTime, completion }),
+    });
+
+    if (!response.ok) {
+      const error = `Failed to defer live tracker completion: ${response.status.toString()}`;
+      this.logService.error(error, this.createLogParams(context));
+      throw new Error(error);
+    }
+
+    return await liveTrackerDeferCompletionContract.fromResponse(response);
   }
 
   /**

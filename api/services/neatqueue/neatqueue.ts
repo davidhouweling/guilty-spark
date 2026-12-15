@@ -1334,10 +1334,11 @@ export class NeatQueueService {
     }
   }
 
-  private async stopLiveTrackingIfActive(
+  private async finishLiveTrackingIfActive(
     request: NeatQueueMatchCompletedRequest,
     expectedStartTime: string | undefined,
     completion?: LiveTrackerCompletion,
+    deferUntilDiscovery = false,
   ): Promise<void> {
     const { logService } = this;
 
@@ -1346,14 +1347,26 @@ export class NeatQueueService {
     }
     try {
       const context = {
-        userId: "", // Not needed for stop
+        userId: "", // Not needed for tracker completion
         guildId: request.guild,
         channelId: request.channel,
         queueNumber: request.match_number,
       };
 
-      const stopResult = await this.liveTrackerService.stopTracker(context, expectedStartTime, completion);
+      if (deferUntilDiscovery && completion != null) {
+        await this.liveTrackerService.deferTrackerCompletion(context, expectedStartTime, completion);
+        logService.info(
+          `Deferred live tracker completion for queue ${request.match_number.toString()}`,
+          new Map([
+            ["guildId", request.guild],
+            ["channelId", request.channel],
+            ["queueNumber", request.match_number.toString()],
+          ]),
+        );
+        return;
+      }
 
+      const stopResult = await this.liveTrackerService.stopTracker(context, expectedStartTime, completion);
       if (isSuccessResponse(stopResult)) {
         logService.info(
           `Auto-stopped live tracker for completed queue ${request.match_number.toString()}`,
@@ -1457,16 +1470,15 @@ export class NeatQueueService {
     } catch (error) {
       cleanupError = error instanceof Error ? error : new Error(String(error));
     }
-    await this.stopLiveTrackingIfActive(
-      request,
-      expectedStartTime,
+    const completion =
       request.winning_team_index === -1
         ? undefined
         : {
             matchIds: seriesMatchIds,
             knownResultsIncomplete: errorOccurred || !finalDiscoverySucceeded || timelineDiscoveryIncomplete,
-          },
-    );
+          };
+    const deferUntilDiscovery = trackerStatus?.state.status === "active" && !finalDiscoverySucceeded;
+    await this.finishLiveTrackingIfActive(request, expectedStartTime, completion, deferUntilDiscovery);
 
     if (mainFlowError != null) {
       if (cleanupError != null) {

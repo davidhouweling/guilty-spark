@@ -166,3 +166,18 @@ export const liveTrackerStopContract = defineContract(
   }),
 );
 export type LiveTrackerStopResponse = z.infer<typeof liveTrackerStopContract.schema>;
+
+export const liveTrackerDeferCompletionRequestSchema = z.object({
+  expectedStartTime: z.string().min(1),
+  completion: liveTrackerCompletionSchema,
+});
+export type LiveTrackerDeferCompletionRequest = z.infer<typeof liveTrackerDeferCompletionRequestSchema>;
+
+export const liveTrackerDeferCompletionContract = defineContract(
+  z.object({
+    success: z.literal(true),
+    deferred: z.literal(true),
+    state: liveTrackerStateSchema,
+  }),
+);
+export type LiveTrackerDeferCompletionResponse = z.infer<typeof liveTrackerDeferCompletionContract.schema>;

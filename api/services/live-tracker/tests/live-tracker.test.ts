@@ -386,6 +386,26 @@ describe("LiveTrackerService", () => {
     });
   });
 
+  describe("deferTrackerCompletion", () => {
+    it("persists a completion request for the expected source session", async () => {
+      const completion = { matchIds: ["final-match"], knownResultsIncomplete: true };
+      fetch.mockResolvedValue(
+        aFakeResponseWith({
+          json: vi.fn().mockResolvedValue({ success: true, deferred: true, state }),
+        }),
+      );
+
+      const result = await service.deferTrackerCompletion(liveTrackerContext, "session-start", completion);
+
+      expect(result).toEqual({ success: true, deferred: true, state });
+      expect(fetch).toHaveBeenCalledWith("http://do/defer-completion", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expectedStartTime: "session-start", completion }),
+      });
+    });
+  });
+
   describe("refreshTracker", () => {
     it("sends the expected session for a completion refresh", async () => {
       fetch.mockResolvedValue(

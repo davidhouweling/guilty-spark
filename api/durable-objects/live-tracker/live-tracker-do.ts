@@ -19,6 +19,8 @@ import {
   liveTrackerResumeContract,
   liveTrackerStopContract,
   liveTrackerStopRequestSchema,
+  liveTrackerDeferCompletionContract,
+  liveTrackerDeferCompletionRequestSchema,
 } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/lifecycle";
 import type {
   LiveTrackerEmbedData,
@@ -84,6 +86,8 @@ const ALARM_INTERVAL_MS = DISPLAY_INTERVAL_MS - EXECUTION_BUFFER_MS; // Execute 
 
 // Inactivity threshold for considering a tracker stale (e.g. if Halo API isn't returning new data, players have stopped playing the queue, or if the tracker is between matches and not being refreshed)
 const STALE_TRACKER_THRESHOLD_MINUTES = 180;
+const COMPLETION_RETRY_INTERVAL_MS = 60 * 1000;
+const COMPLETION_MAX_ATTEMPTS = 3;
 
 // Error handling constants for exponential backoff
 const NORMAL_INTERVAL_MINUTES = 3;
@@ -166,6 +170,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
           case "stop": {
             return await this.handleStop(request);
           }
+          case "defer-completion": {
+            return await this.handleDeferCompletion(request);
+          }
           case "refresh": {
             return await this.handleRefresh(request);
           }
@@ -217,7 +224,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
   async alarm(): Promise<void> {
     if (this.completionInProgress) {
       const state = await this.getState();
-      if (state?.status === "active" && !state.isPaused) {
+      if (state?.pendingCompletion != null) {
+        await this.state.storage.setAlarm(addMilliseconds(new Date(), COMPLETION_RETRY_INTERVAL_MS).getTime());
+      } else if (state?.status === "active" && !state.isPaused) {
         await this.state.storage.setAlarm(addMilliseconds(new Date(), this.getNextAlarmInterval(state)).getTime());
       }
       return;
@@ -232,7 +241,18 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
 
       const trackerState = await this.getState();
       if (trackerState?.status === "stopped") {
-        await this.dispose(trackerState, "Tracker stopped, disposing on alarm");
+        await this.dispose(
+          trackerState,
+          "Tracker stopped, disposing on alarm",
+          trackerState.pendingCompletion == null
+            ? undefined
+            : { ...trackerState.pendingCompletion.completion, knownResultsIncomplete: true },
+        );
+        return;
+      }
+
+      if (trackerState?.pendingCompletion != null) {
+        await this.retryDeferredCompletion(trackerState);
         return;
       }
 
@@ -348,6 +368,69 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
         });
       }
     });
+  }
+
+  private async retryDeferredCompletion(trackerState: LiveTrackerState): Promise<void> {
+    const { pendingCompletion } = trackerState;
+    if (pendingCompletion == null) {
+      return;
+    }
+
+    if (this.checkAndHandleStaleLock(trackerState)) {
+      await this.state.storage.setAlarm(addMilliseconds(new Date(), COMPLETION_RETRY_INTERVAL_MS).getTime());
+      return;
+    }
+
+    trackerState.pendingCompletion = {
+      ...pendingCompletion,
+      attempts: pendingCompletion.attempts + 1,
+    };
+    trackerState.refreshInProgress = true;
+    trackerState.refreshStartedAt = new Date().toISOString();
+    await this.setState(trackerState);
+
+    let discoverySucceeded = false;
+    try {
+      await this.fetchAndMergeSeriesData(trackerState, true);
+      this.handleSuccess(trackerState);
+      discoverySucceeded = true;
+    } catch (error) {
+      this.logService.warn(
+        "Deferred live tracker completion discovery failed",
+        new Map([
+          ["queueNumber", trackerState.queueNumber.toString()],
+          ["attempt", trackerState.pendingCompletion.attempts.toString()],
+          ["error", String(error)],
+        ]),
+      );
+    }
+
+    try {
+      if (discoverySucceeded) {
+        await this.dispose(trackerState, "Deferred completion discovery succeeded", {
+          matchIds: [...new Set([...pendingCompletion.completion.matchIds, ...trackerState.matchIds])],
+          knownResultsIncomplete: false,
+        });
+      } else if (trackerState.pendingCompletion.attempts >= COMPLETION_MAX_ATTEMPTS) {
+        await this.dispose(trackerState, "Deferred completion discovery attempts exhausted", {
+          ...pendingCompletion.completion,
+          knownResultsIncomplete: true,
+        });
+      } else {
+        await this.state.storage.setAlarm(addMilliseconds(new Date(), COMPLETION_RETRY_INTERVAL_MS).getTime());
+      }
+    } finally {
+      if (!this.disposedSessions.has(trackerState.startTime)) {
+        const currentState = await this.getState();
+        if (currentState?.startTime === trackerState.startTime) {
+          await this.setState({
+            ...currentState,
+            refreshInProgress: false,
+            refreshStartedAt: undefined,
+          });
+        }
+      }
+    }
   }
 
   private async handleStart(request: Request): Promise<Response> {
@@ -587,6 +670,10 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
   }
 
   private async handleStop(request: Request): Promise<Response> {
+    if (this.completionInProgress) {
+      return new Response("Tracker completion is in progress", { status: 409 });
+    }
+
     let expectedStartTime: string | undefined;
     let completion: LiveTrackerCompletion | undefined;
     if (request.body != null) {
@@ -606,9 +693,64 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
 
     trackerState.status = "stopped";
 
-    await this.dispose(trackerState, "Explicitly stopped via handleStop", completion);
+    const finalCompletion =
+      completion ??
+      (trackerState.pendingCompletion == null
+        ? undefined
+        : { ...trackerState.pendingCompletion.completion, knownResultsIncomplete: true });
+    await this.dispose(trackerState, "Explicitly stopped via handleStop", finalCompletion);
 
     return this.createStopResponse(trackerState);
+  }
+
+  private async handleDeferCompletion(request: Request): Promise<Response> {
+    const parsed = await parseJsonBody(
+      request,
+      liveTrackerDeferCompletionRequestSchema,
+      "Invalid deferred completion request",
+    );
+    if (!parsed.success) {
+      return parsed.response;
+    }
+
+    if (this.completionInProgress) {
+      return new Response("Tracker completion is in progress", { status: 409 });
+    }
+
+    this.completionInProgress = true;
+    try {
+      await Promise.all(this.refreshOperations);
+      const state = await this.getState();
+      if (state == null) {
+        return new Response("Not Found", { status: 404 });
+      }
+      if (state.startTime !== parsed.data.expectedStartTime) {
+        return this.createSessionChangedResponse();
+      }
+      if (state.status === "stopped") {
+        return new Response("Tracker is already stopped", { status: 409 });
+      }
+
+      const previousCompletion = state.pendingCompletion?.completion;
+      state.pendingCompletion = {
+        attempts: state.pendingCompletion?.attempts ?? 1,
+        completion: {
+          matchIds: [...new Set([...(previousCompletion?.matchIds ?? []), ...parsed.data.completion.matchIds])],
+          knownResultsIncomplete:
+            (previousCompletion?.knownResultsIncomplete ?? false) || parsed.data.completion.knownResultsIncomplete,
+        },
+      };
+      await this.setState(state);
+      await this.state.storage.setAlarm(addMilliseconds(new Date(), COMPLETION_RETRY_INTERVAL_MS).getTime());
+
+      return liveTrackerDeferCompletionContract.toResponse({
+        success: true,
+        deferred: true,
+        state: this.getDisplayState(state),
+      });
+    } finally {
+      this.completionInProgress = false;
+    }
   }
 
   private async handleRefresh(request: Request): Promise<Response> {
@@ -1736,7 +1878,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       if (error instanceof EndUserError && error.errorType === EndUserErrorType.WARNING) {
         this.logService.warn("Warning while fetching series data", new Map([["error", error.message]]));
 
-        if (bypassHistoryCache) {
+        if (bypassHistoryCache && error !== noMatchesInDateRangeError) {
           throw error;
         }
         return Object.values(trackerState.discoveredMatches);

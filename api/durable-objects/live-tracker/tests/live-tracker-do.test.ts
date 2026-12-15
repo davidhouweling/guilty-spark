@@ -396,6 +396,66 @@ describe("LiveTrackerDO", () => {
     });
   });
 
+  describe("handleDeferCompletion()", () => {
+    it("schedules retries for the expected active source session", async () => {
+      const trackerState = createMockTrackerState();
+      storageGetSpy.mockResolvedValue(trackerState);
+      const completion = { matchIds: ["timeline-match"], knownResultsIncomplete: true };
+
+      const response = await liveTrackerDO.fetch(
+        new Request("http://do/defer-completion", {
+          method: "POST",
+          body: JSON.stringify({ expectedStartTime: trackerState.startTime, completion }),
+        }),
+      );
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject({ success: true, deferred: true });
+      expect(trackerState).toMatchObject({
+        status: "active",
+        pendingCompletion: { attempts: 1, completion },
+      });
+      expect(storageSetAlarmSpy).toHaveBeenCalledWith(Date.now() + 60_000);
+    });
+
+    it("prevents stopping the tracker while deferred completion is being persisted", async () => {
+      const trackerState = createMockTrackerState();
+      const stateRead = Promise.withResolvers<boolean>();
+      const releaseStateRead = Promise.withResolvers<boolean>();
+      storageGetSpy.mockImplementation(async (key) => {
+        if (key === "trackerState") {
+          stateRead.resolve(true);
+          await releaseStateRead.promise;
+          return trackerState;
+        }
+        return null;
+      });
+      const deferredCompletion = liveTrackerDO.fetch(
+        new Request("http://do/defer-completion", {
+          method: "POST",
+          body: JSON.stringify({
+            expectedStartTime: trackerState.startTime,
+            completion: { matchIds: [], knownResultsIncomplete: true },
+          }),
+        }),
+      );
+      await stateRead.promise;
+
+      const stopResponse = await liveTrackerDO.fetch(
+        new Request("http://do/stop", {
+          method: "POST",
+          body: JSON.stringify({ expectedStartTime: trackerState.startTime }),
+        }),
+      );
+      releaseStateRead.resolve(true);
+
+      expect(stopResponse.status).toBe(409);
+      expect((await deferredCompletion).status).toBe(200);
+      expect(trackerState.status).toBe("active");
+      expect(trackerState.pendingCompletion).toBeDefined();
+    });
+  });
+
   describe("fetch()", () => {
     it("routes to handleStart for /start endpoint", async () => {
       storageGetSpy.mockResolvedValue(null);
@@ -2355,6 +2415,8 @@ describe("LiveTrackerDO", () => {
       const trackerState = createMockTrackerState();
       trackerState.matchIds = ["known-match"];
       trackerState.discoveredMatches = { "known-match": aMatchSummaryWith({ matchId: "known-match" }) };
+      trackerState.errorState.consecutiveErrors = 2;
+      trackerState.errorState.backoffMinutes = 5;
       storageGetSpy.mockResolvedValue(trackerState);
       vi.spyOn(services.haloService, "getSeriesFromDiscordQueue").mockRejectedValue(noMatchesInDateRangeError);
 
@@ -2363,6 +2425,8 @@ describe("LiveTrackerDO", () => {
       );
 
       expect(response.status).toBe(200);
+      expect(trackerState.status).toBe("active");
+      expect(trackerState.errorState.consecutiveErrors).toBe(0);
     });
 
     it("keeps Generate Maps on the live embed during refreshes", async () => {
@@ -3167,6 +3231,114 @@ describe("LiveTrackerDO", () => {
   });
 
   describe("alarm()", () => {
+    it("retries deferred completion twice before delivering an incomplete terminal result", async () => {
+      const state = createAlarmTestTrackerState({
+        matchIds: ["known-match"],
+        pendingCompletion: {
+          attempts: 1,
+          completion: { matchIds: ["timeline-match"], knownResultsIncomplete: true },
+        },
+      });
+      let persistedState = state;
+      storageGetSpy.mockImplementation(async (key) => {
+        if (key === "trackerState") {
+          return Promise.resolve(structuredClone(persistedState));
+        }
+        if (key === "observerFollowers") {
+          return Promise.resolve({ startedAt: state.startTime, followerIds: ["observer-1"] });
+        }
+        return Promise.resolve(null);
+      });
+      storagePutSpy.mockImplementation(async (key, value) => {
+        if (key === "trackerState") {
+          persistedState = structuredClone(value);
+        }
+        return Promise.resolve();
+      });
+      const follower = env.INDIVIDUAL_TRACKER_DO.get(env.INDIVIDUAL_TRACKER_DO.idFromString("observer-1"));
+      const terminalDelivery = vi
+        .spyOn(follower, "fetch")
+        .mockResolvedValue(Response.json({ success: true, applied: true }));
+      const seriesLookup = vi
+        .spyOn(services.haloService, "getSeriesFromDiscordQueue")
+        .mockRejectedValue(new Error("History unavailable"));
+
+      await liveTrackerDO.alarm();
+
+      expect(persistedState.status).toBe("active");
+      expect(persistedState.pendingCompletion?.attempts).toBe(2);
+      expect(terminalDelivery).not.toHaveBeenCalled();
+      expect(storageSetAlarmSpy).toHaveBeenCalledWith(Date.now() + 60_000);
+
+      await liveTrackerDO.alarm();
+
+      expect(seriesLookup).toHaveBeenCalledTimes(2);
+      expect(terminalDelivery).toHaveBeenCalledOnce();
+      const requestBody = terminalDelivery.mock.calls[0]?.[1]?.body;
+      if (typeof requestBody !== "string") {
+        throw new Error("Expected terminal completion payload");
+      }
+      const terminalPayload: unknown = JSON.parse(requestBody);
+      const parsedTerminalPayload = liveTrackerTerminalObserverSnapshotSchema.parse(terminalPayload);
+      expect(parsedTerminalPayload.status).toBe("completed");
+      expect(parsedTerminalPayload.matchIds).toContain("known-match");
+      expect(parsedTerminalPayload.matchIds).toContain("timeline-match");
+      expect(parsedTerminalPayload.knownResultsIncomplete).toBe(true);
+    });
+
+    it("delivers a complete terminal result when a deferred retry discovers the series", async () => {
+      const state = createAlarmTestTrackerState({
+        matchIds: ["known-match"],
+        pendingCompletion: {
+          attempts: 1,
+          completion: { matchIds: ["timeline-match"], knownResultsIncomplete: true },
+        },
+      });
+      let persistedState = state;
+      storageGetSpy.mockImplementation(async (key) => {
+        if (key === "trackerState") {
+          return Promise.resolve(structuredClone(persistedState));
+        }
+        if (key === "observerFollowers") {
+          return Promise.resolve({ startedAt: state.startTime, followerIds: ["observer-1"] });
+        }
+        return Promise.resolve(null);
+      });
+      storagePutSpy.mockImplementation(async (key, value) => {
+        if (key === "trackerState") {
+          persistedState = structuredClone(value);
+        }
+        return Promise.resolve();
+      });
+      const follower = env.INDIVIDUAL_TRACKER_DO.get(env.INDIVIDUAL_TRACKER_DO.idFromString("observer-1"));
+      const terminalDelivery = vi
+        .spyOn(follower, "fetch")
+        .mockResolvedValue(Response.json({ success: true, applied: true }));
+      const seriesLookup = vi
+        .spyOn(services.haloService, "getSeriesFromDiscordQueue")
+        .mockRejectedValueOnce(new Error("History not ready"))
+        .mockResolvedValue([]);
+
+      await liveTrackerDO.alarm();
+      expect(persistedState.pendingCompletion?.attempts).toBe(2);
+      expect(terminalDelivery).not.toHaveBeenCalled();
+
+      await liveTrackerDO.alarm();
+
+      expect(seriesLookup).toHaveBeenCalledTimes(2);
+      expect(terminalDelivery).toHaveBeenCalledOnce();
+      const requestBody = terminalDelivery.mock.calls[0]?.[1]?.body;
+      if (typeof requestBody !== "string") {
+        throw new Error("Expected terminal completion payload");
+      }
+      const terminalPayload: unknown = JSON.parse(requestBody);
+      const parsedTerminalPayload = liveTrackerTerminalObserverSnapshotSchema.parse(terminalPayload);
+      expect(parsedTerminalPayload.status).toBe("completed");
+      expect(parsedTerminalPayload.matchIds).toContain("known-match");
+      expect(parsedTerminalPayload.matchIds).toContain("timeline-match");
+      expect(parsedTerminalPayload.knownResultsIncomplete).toBe(false);
+    });
+
     it("handles alarm when tracker is inactive", async () => {
       const state = aFakeStateWith({
         status: "stopped",
