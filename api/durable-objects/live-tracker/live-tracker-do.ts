@@ -71,6 +71,7 @@ import { EndUserError, EndUserErrorType } from "../../base/end-user-error";
 import { applyRosterSubstitution } from "../../base/roster-substitution";
 import { DiscordError } from "../../services/discord/discord-error";
 import { MapsPostType } from "../../services/database/types/guild_config";
+import { noMatchesInDateRangeError } from "../../services/halo/types";
 import type { SeriesData } from "../../services/halo/types";
 import type { LiveTrackerState } from "./types";
 import { getConfiguredScores } from "./configured-scores";
@@ -1587,7 +1588,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       if (this.disposedSessions.has(trackerState.startTime)) {
         return;
       }
-      if (bypassHistoryCache) {
+      if (bypassHistoryCache && error !== noMatchesInDateRangeError) {
         throw error;
       }
 

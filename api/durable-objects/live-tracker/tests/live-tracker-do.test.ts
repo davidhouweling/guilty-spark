@@ -25,7 +25,7 @@ import { aGuildMemberWith, apiMessage, guild } from "../../../services/discord/f
 import { aFakeDiscordAssociationsRow, aFakeGuildConfigRow } from "../../../services/database/fakes/database.fake";
 import { MapsPostType } from "../../../services/database/types/guild_config";
 import { getMatchStats } from "../../../services/halo/fakes/data";
-import { noMatchError } from "../../../services/halo/types";
+import { noMatchError, noMatchesInDateRangeError } from "../../../services/halo/types";
 import {
   aFakeConfiguredTeamContextWith,
   aFakeSeriesDetailMatchWith,
@@ -2349,6 +2349,20 @@ describe("LiveTrackerDO", () => {
       );
 
       expect(response.status).toBe(500);
+    });
+
+    it("keeps completion refresh successful when history has no matches in the queue window", async () => {
+      const trackerState = createMockTrackerState();
+      trackerState.matchIds = ["known-match"];
+      trackerState.discoveredMatches = { "known-match": aMatchSummaryWith({ matchId: "known-match" }) };
+      storageGetSpy.mockResolvedValue(trackerState);
+      vi.spyOn(services.haloService, "getSeriesFromDiscordQueue").mockRejectedValue(noMatchesInDateRangeError);
+
+      const response = await liveTrackerDO.fetch(
+        new Request("http://do/refresh", { method: "POST", body: JSON.stringify({ matchCompleted: true }) }),
+      );
+
+      expect(response.status).toBe(200);
     });
 
     it("keeps Generate Maps on the live embed during refreshes", async () => {

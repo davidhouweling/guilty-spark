@@ -28,6 +28,7 @@ import { aFakeDiscordServiceWith } from "../../discord/fakes/discord.fake";
 import { guild, textChannel, guildMember } from "../../discord/fakes/data";
 import { aFakeHaloServiceWith } from "../../halo/fakes/halo.fake";
 import { aFakeLeaderboardServiceWith } from "../../leaderboard/fakes/leaderboard.fake";
+import { noMatchesInDateRangeError } from "../../halo/types";
 import { getMatchStats } from "../../halo/fakes/data";
 import { aFakeLiveTrackerServiceWith } from "../../live-tracker/fakes/live-tracker.fake";
 import type { LiveTrackerService } from "../../live-tracker/live-tracker";
@@ -907,6 +908,52 @@ describe("NeatQueueService Live Tracker Integration", () => {
         knownResultsIncomplete: true,
       });
     });
+
+    it.each([
+      { lookupError: new Error("Historical segment lookup failed"), expectedIncomplete: true },
+      { lookupError: noMatchesInDateRangeError, expectedIncomplete: false },
+    ])(
+      "records partial timeline discovery as incomplete: $expectedIncomplete",
+      async ({ lookupError, expectedIncomplete }) => {
+        const state = aFakeLiveTrackerStateWith({ status: "active", matchIds: [] });
+        getTrackerStatusSpy.mockResolvedValue({ state });
+        vi.spyOn(liveTrackerService, "refreshTracker").mockResolvedValue({ success: true, state });
+        vi.spyOn(liveTrackerService, "getSeriesData").mockResolvedValue({
+          seriesId: { guildId: mockMatchCompletedRequest.guild, queueNumber: mockMatchCompletedRequest.match_number },
+          teams: [],
+          seriesScore: "0:0",
+          matchIds: [],
+          discoveredMatches: {},
+          rawMatches: [],
+          playersAssociationData: {},
+          substitutions: [],
+          startTime: state.startTime,
+          lastUpdateTime: state.lastUpdateTime,
+        });
+        const queueState = aFakeNeatQueueStateWith({
+          timeline: [
+            {
+              timestamp: "2024-11-26T10:40:00.000Z",
+              event: { ...getFakeNeatQueueData("teamsCreated"), teams: [] },
+            },
+            {
+              timestamp: "2024-11-26T10:45:00.000Z",
+              event: getFakeNeatQueueData("substitution"),
+            },
+          ],
+        });
+        vi.spyOn(env.APP_DATA, "get").mockImplementation(() => queueState as never);
+        vi.spyOn(discordService, "getUsers").mockResolvedValue([]);
+        vi.spyOn(haloService, "getSeriesFromDiscordQueue").mockRejectedValueOnce(lookupError).mockResolvedValue([]);
+
+        await callMatchCompletedJob({ ...mockMatchCompletedRequest, teams: [] });
+
+        expect(stopTrackerSpy).toHaveBeenCalledWith(expect.anything(), state.startTime, {
+          matchIds: [],
+          knownResultsIncomplete: expectedIncomplete,
+        });
+      },
+    );
 
     it("does not use a replacement session's series data", async () => {
       const state = aFakeLiveTrackerStateWith({ status: "active", startTime: "original-session" });

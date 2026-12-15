@@ -25,6 +25,7 @@ import type {
 import type { DatabaseService } from "../database/database";
 import type { NeatQueueConfigRow } from "../database/types/neat_queue_config";
 import { NeatQueuePostSeriesDisplayMode } from "../database/types/neat_queue_config";
+import { noMatchesInDateRangeError } from "../halo/types";
 import { NEAT_QUEUE_BOT_USER_ID } from "../discord/discord";
 import type { DiscordService } from "../discord/discord";
 import type { HaloService } from "../halo/halo";
@@ -1395,6 +1396,7 @@ export class NeatQueueService {
     let errorOccurred = false;
     let seriesSource = "live-tracker";
     let finalDiscoverySucceeded = false;
+    let timelineDiscoveryIncomplete = false;
     let mainFlowError: Error | null = null;
     let trackerStatus: LiveTrackerStatusResponse | null = null;
     try {
@@ -1414,7 +1416,12 @@ export class NeatQueueService {
           series = liveTrackerSeries;
         } else {
           seriesSource = "timeline";
-          series = await this.getSeriesDataFromTimeline(timeline, neatQueueConfig);
+          const { series: timelineSeries, knownResultsIncomplete } = await this.getSeriesDataFromTimeline(
+            timeline,
+            neatQueueConfig,
+          );
+          series = timelineSeries;
+          timelineDiscoveryIncomplete = knownResultsIncomplete;
         }
       } catch (error) {
         this.logService.warn(
@@ -1457,7 +1464,7 @@ export class NeatQueueService {
         ? undefined
         : {
             matchIds: seriesMatchIds,
-            knownResultsIncomplete: errorOccurred || !finalDiscoverySucceeded,
+            knownResultsIncomplete: errorOccurred || !finalDiscoverySucceeded || timelineDiscoveryIncomplete,
           },
     );
 
@@ -2204,8 +2211,9 @@ export class NeatQueueService {
   private async getSeriesDataFromTimeline(
     timeline: NeatQueueTimelineEvent[],
     neatQueueConfig: NeatQueueConfigRow,
-  ): Promise<MatchStats[]> {
+  ): Promise<{ series: MatchStats[]; knownResultsIncomplete: boolean }> {
     const series: MatchStats[] = [];
+    let knownResultsIncomplete = false;
     let seriesTeams: NeatQueuePlayer[][] = [];
     let startDateTime: Date | null = null;
     let endDateTime: Date;
@@ -2251,6 +2259,7 @@ export class NeatQueueService {
           } catch (error) {
             // don't fail if its just a substitution
             this.logService.info(error, new Map([["reason", "No series data from substitution"]]));
+            knownResultsIncomplete ||= error !== noMatchesInDateRangeError;
             this.haloService.clearUserCache();
           }
 
@@ -2298,7 +2307,7 @@ export class NeatQueueService {
       }
     }
 
-    return series;
+    return { series, knownResultsIncomplete };
   }
 
   private async mapNeatQueueTeamsToMatchPlayers(

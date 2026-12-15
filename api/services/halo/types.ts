@@ -142,6 +142,12 @@ export const noMatchError = new EndUserError(
   },
 );
 
+export const noMatchesInDateRangeError = new EndUserError("No matches found for the series", {
+  title: "No matches found",
+  errorType: EndUserErrorType.WARNING,
+  handled: true,
+});
+
 export const TimeInSeconds = {
   "1_MINUTE": 60,
   "5_MINUTES": 300,

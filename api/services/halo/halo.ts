@@ -51,7 +51,7 @@ import type {
   MatchHistoryEntry,
   EnrichedMatchHistory,
 } from "./types";
-import { noMatchError, TimeInSeconds, FetchablePlaylist } from "./types";
+import { noMatchError, noMatchesInDateRangeError, TimeInSeconds, FetchablePlaylist } from "./types";
 
 const XBOX_FALLBACK_STATUSES = new Set([500, 502, 503, 504]);
 
@@ -1526,11 +1526,7 @@ export class HaloService {
 
     if (!userMatches.size) {
       if (this.playerMatchesCache.values().some((matches) => matches.length > 0)) {
-        throw new EndUserError("No matches found for the series", {
-          title: "No matches found",
-          errorType: EndUserErrorType.WARNING,
-          handled: true,
-        });
+        throw noMatchesInDateRangeError;
       } else {
         throw noMatchError;
       }
