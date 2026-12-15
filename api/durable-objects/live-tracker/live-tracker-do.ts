@@ -752,9 +752,12 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       }
 
       const previousCompletion = state.pendingCompletion?.completion;
+      const completionEndDateTime =
+        state.pendingCompletion?.endDateTime ?? state.completionEndDateTime ?? parsed.data.endDateTime;
+      state.completionEndDateTime = completionEndDateTime;
       state.pendingCompletion = {
         attempts: state.pendingCompletion?.attempts ?? 1,
-        endDateTime: state.pendingCompletion?.endDateTime ?? parsed.data.endDateTime,
+        endDateTime: completionEndDateTime,
         completion: {
           matchIds: [...new Set([...(previousCompletion?.matchIds ?? []), ...parsed.data.completion.matchIds])],
           knownResultsIncomplete:
@@ -848,6 +851,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       return this.createRefreshInProgressResponse();
     }
 
+    if (body.matchCompleted === true && body.endDateTime != null) {
+      trackerState.completionEndDateTime ??= body.endDateTime;
+    }
     trackerState.refreshInProgress = true;
     trackerState.refreshStartedAt = new Date().toISOString();
     await this.setState(trackerState);
@@ -1371,12 +1377,14 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
   }
 
   private getDisplayState(state: LiveTrackerState): LiveTrackerState {
+    const displayState = { ...state };
+    delete displayState.completionEndDateTime;
     const teams = state.teams.map((team, teamIndex) => ({
       ...team,
       name: getConfiguredTeamName(team.name, teamIndex),
     }));
     return {
-      ...state,
+      ...displayState,
       teams,
       substitutions: state.substitutions.map((substitution) => ({
         ...substitution,
@@ -1877,9 +1885,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       );
 
       const startDateTime = new Date(trackerState.searchStartTime);
-      const completionEndDateTime =
-        trackerState.pendingCompletion == null ? endDateTime : new Date(trackerState.pendingCompletion.endDateTime);
-      const seriesEndDateTime = completionEndDateTime ?? new Date();
+      const completionEndDateTime = trackerState.pendingCompletion?.endDateTime ?? trackerState.completionEndDateTime;
+      const seriesEndDateTime =
+        completionEndDateTime == null ? (endDateTime ?? new Date()) : new Date(completionEndDateTime);
 
       // Clear the in-memory caches so each fetch cycle is deterministic on a warm DO instance.
       // playerMatchesCache: ensures we refetch from page 0 of match history

@@ -2515,6 +2515,34 @@ describe("LiveTrackerDO", () => {
       expect(seriesLookup.mock.calls[0]?.[0].endDateTime).toEqual(new Date(endDateTime));
     });
 
+    it("keeps later refreshes within the initial completion cutoff before handoff", async () => {
+      const endDateTime = "2024-11-26T10:48:00.000Z";
+      const trackerState = createMockTrackerState();
+      storageGetSpy.mockResolvedValue(trackerState);
+      const seriesLookup = vi.spyOn(services.haloService, "getSeriesFromDiscordQueue").mockResolvedValue([]);
+      vi.spyOn(services.haloService, "getSeriesScore").mockReturnValue("0:0");
+      vi.spyOn(services.discordService, "editMessage").mockResolvedValue(apiMessage);
+
+      const completionRefresh = await liveTrackerDO.fetch(
+        new Request("http://do/refresh", {
+          method: "POST",
+          body: JSON.stringify({ matchCompleted: true, endDateTime }),
+        }),
+      );
+      expect(completionRefresh.status).toBe(200);
+
+      trackerState.refreshInProgress = false;
+      trackerState.refreshStartedAt = undefined;
+      trackerState.lastRefreshAttempt = new Date(0).toISOString();
+      const subsequentRefresh = await liveTrackerDO.fetch(new Request("http://do/refresh", { method: "POST" }));
+
+      expect(subsequentRefresh.status).toBe(200);
+      expect(seriesLookup.mock.calls.map(([seriesData]) => seriesData.endDateTime)).toEqual([
+        new Date(endDateTime),
+        new Date(endDateTime),
+      ]);
+    });
+
     it("keeps Generate Maps on the live embed during refreshes", async () => {
       const trackerState = createMockTrackerState();
       storageGetSpy.mockImplementation(async (key) => Promise.resolve(key === "trackerState" ? trackerState : null));

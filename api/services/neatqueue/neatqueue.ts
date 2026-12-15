@@ -1438,12 +1438,32 @@ export class NeatQueueService {
           series = liveTrackerSeries;
         } else {
           seriesSource = "timeline";
-          const { series: timelineSeries, knownResultsIncomplete } = await this.getSeriesDataFromTimeline(
-            timeline,
-            neatQueueConfig,
-          );
+          const {
+            series: timelineSeries,
+            knownResultsIncomplete,
+            finalSegmentError,
+          } = await this.getSeriesDataFromTimeline(timeline, neatQueueConfig);
           series = timelineSeries;
           timelineDiscoveryIncomplete = knownResultsIncomplete;
+          if (finalSegmentError != null) {
+            errorOccurred = true;
+            this.logService.warn(
+              finalSegmentError,
+              new Map([
+                ["reason", "Failed to resolve series data for MATCH_COMPLETED"],
+                ["guildId", request.guild],
+                ["channelId", request.channel],
+                ["queueNumber", request.match_number.toString()],
+                ["seriesSource", seriesSource],
+              ]),
+            );
+            await this.handlePostSeriesError(neatQueueConfig.PostSeriesMode, {
+              request,
+              neatQueueConfig,
+              handledError: finalSegmentError,
+              timeline,
+            });
+          }
         }
       } catch (error) {
         this.logService.warn(
@@ -2240,9 +2260,10 @@ export class NeatQueueService {
   private async getSeriesDataFromTimeline(
     timeline: NeatQueueTimelineEvent[],
     neatQueueConfig: NeatQueueConfigRow,
-  ): Promise<{ series: MatchStats[]; knownResultsIncomplete: boolean }> {
+  ): Promise<{ series: MatchStats[]; knownResultsIncomplete: boolean; finalSegmentError: Error | null }> {
     const series: MatchStats[] = [];
     let knownResultsIncomplete = false;
+    let finalSegmentError: Error | null = null;
     let seriesTeams: NeatQueuePlayer[][] = [];
     let startDateTime: Date | null = null;
     let endDateTime: Date;
@@ -2316,18 +2337,26 @@ export class NeatQueueService {
             seriesTeams = event.teams;
           }
 
-          const mappedTeams: MatchPlayer[][] = await this.mapNeatQueueTeamsToMatchPlayers(
-            neatQueueConfig.GuildId,
-            seriesTeams,
-          );
-          const subSeries = await this.getSeriesData(
-            neatQueueConfig.GuildId,
-            mappedTeams,
-            startDateTime ?? sub(endDateTime, { hours: 6 }),
-            endDateTime,
-            false,
-          );
-          series.push(...subSeries);
+          try {
+            const mappedTeams: MatchPlayer[][] = await this.mapNeatQueueTeamsToMatchPlayers(
+              neatQueueConfig.GuildId,
+              seriesTeams,
+            );
+            const subSeries = await this.getSeriesData(
+              neatQueueConfig.GuildId,
+              mappedTeams,
+              startDateTime ?? sub(endDateTime, { hours: 6 }),
+              endDateTime,
+              false,
+            );
+            series.push(...subSeries);
+          } catch (error) {
+            if (error !== noMatchesInDateRangeError) {
+              knownResultsIncomplete = true;
+              finalSegmentError = error instanceof Error ? error : new Error(String(error));
+            }
+            this.haloService.clearUserCache();
+          }
           break;
         }
         default: {
@@ -2336,7 +2365,7 @@ export class NeatQueueService {
       }
     }
 
-    return { series, knownResultsIncomplete };
+    return { series, knownResultsIncomplete, finalSegmentError };
   }
 
   private async mapNeatQueueTeamsToMatchPlayers(

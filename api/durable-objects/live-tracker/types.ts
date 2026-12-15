@@ -54,6 +54,7 @@ export interface LiveTrackerState {
   lastRefreshAttempt?: string;
   refreshInProgress?: boolean;
   refreshStartedAt?: string | undefined;
+  completionEndDateTime?: string;
   pendingCompletion?: {
     completion: LiveTrackerCompletion;
     attempts: number;

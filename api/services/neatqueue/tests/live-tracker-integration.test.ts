@@ -936,6 +936,52 @@ describe("NeatQueueService Live Tracker Integration", () => {
       },
     );
 
+    it("preserves substitution matches when final timeline discovery fails", async () => {
+      const state = aFakeLiveTrackerStateWith({ status: "active", matchIds: [] });
+      getTrackerStatusSpy.mockResolvedValue({ state });
+      vi.spyOn(liveTrackerService, "refreshTracker").mockResolvedValue({ success: true, state });
+      vi.spyOn(liveTrackerService, "getSeriesData").mockResolvedValue({
+        seriesId: { guildId: mockMatchCompletedRequest.guild, queueNumber: mockMatchCompletedRequest.match_number },
+        teams: [],
+        seriesScore: "0:0",
+        matchIds: [],
+        discoveredMatches: {},
+        rawMatches: [],
+        playersAssociationData: {},
+        substitutions: [],
+        startTime: state.startTime,
+        lastUpdateTime: state.lastUpdateTime,
+      });
+      const queueState = aFakeNeatQueueStateWith({
+        timeline: [
+          {
+            timestamp: "2024-11-26T10:40:00.000Z",
+            event: { ...getFakeNeatQueueData("teamsCreated"), teams: [] },
+          },
+          {
+            timestamp: "2024-11-26T10:45:00.000Z",
+            event: getFakeNeatQueueData("substitution"),
+          },
+        ],
+      });
+      vi.spyOn(env.APP_DATA, "get").mockImplementation(() => queueState as never);
+      vi.spyOn(discordService, "getUsers").mockResolvedValue([]);
+      const match = Preconditions.checkExists(getMatchStats("d81554d7-ddfe-44da-a6cb-000000000ctf"));
+      const finalSegmentError = new Error("Final timeline lookup failed");
+      vi.spyOn(haloService, "getSeriesFromDiscordQueue")
+        .mockResolvedValueOnce([match])
+        .mockRejectedValueOnce(finalSegmentError);
+      const warnSpy = vi.spyOn(logService, "warn");
+
+      await callMatchCompletedJob({ ...mockMatchCompletedRequest, teams: [] });
+
+      expect(stopTrackerSpy).toHaveBeenCalledWith(expect.anything(), state.startTime, {
+        matchIds: [match.MatchId],
+        knownResultsIncomplete: true,
+      });
+      expect(warnSpy).toHaveBeenCalledWith(finalSegmentError, expect.any(Map));
+    });
+
     it("does not use a replacement session's series data", async () => {
       const state = aFakeLiveTrackerStateWith({ status: "active", startTime: "original-session" });
       getTrackerStatusSpy.mockResolvedValue({ state });
