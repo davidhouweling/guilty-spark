@@ -1339,6 +1339,7 @@ export class NeatQueueService {
     expectedStartTime: string | undefined,
     completion?: LiveTrackerCompletion,
     deferUntilDiscovery = false,
+    endDateTime?: string  ,
   ): Promise<void> {
     const { logService } = this;
 
@@ -1354,7 +1355,10 @@ export class NeatQueueService {
       };
 
       if (deferUntilDiscovery && completion != null) {
-        await this.liveTrackerService.deferTrackerCompletion(context, expectedStartTime, completion);
+        if (endDateTime == null) {
+          throw new Error("A deferred completion requires its original end date time");
+        }
+        await this.liveTrackerService.deferTrackerCompletion(context, expectedStartTime, completion, endDateTime);
         logService.info(
           `Deferred live tracker completion for queue ${request.match_number.toString()}`,
           new Map([
@@ -1395,6 +1399,7 @@ export class NeatQueueService {
     request: NeatQueueMatchCompletedRequest,
     neatQueueConfig: NeatQueueConfigRow,
   ): Promise<void> {
+    const completionEndDateTime = new Date().toISOString();
     this.logService.info(
       "Starting NeatQueue MATCH_COMPLETED background job",
       new Map([
@@ -1414,7 +1419,7 @@ export class NeatQueueService {
     let trackerStatus: LiveTrackerStatusResponse | null = null;
     try {
       const timeline = await this.getTimeline(request, neatQueueConfig);
-      timeline.push({ timestamp: new Date().toISOString(), event: request });
+      timeline.push({ timestamp: completionEndDateTime, event: request });
 
       try {
         trackerStatus = await this.liveTrackerService.getTrackerStatus({
@@ -1423,7 +1428,11 @@ export class NeatQueueService {
           channelId: request.channel,
           queueNumber: request.match_number,
         });
-        const liveTrackerSeries = await this.resolveSeriesFromLiveTracker(request, trackerStatus);
+        const liveTrackerSeries = await this.resolveSeriesFromLiveTracker(
+          request,
+          trackerStatus,
+          completionEndDateTime,
+        );
         finalDiscoverySucceeded = liveTrackerSeries != null;
         if (liveTrackerSeries != null && liveTrackerSeries.length > 0) {
           series = liveTrackerSeries;
@@ -1478,7 +1487,13 @@ export class NeatQueueService {
             knownResultsIncomplete: errorOccurred || !finalDiscoverySucceeded || timelineDiscoveryIncomplete,
           };
     const deferUntilDiscovery = trackerStatus?.state.status === "active" && !finalDiscoverySucceeded;
-    await this.finishLiveTrackingIfActive(request, expectedStartTime, completion, deferUntilDiscovery);
+    await this.finishLiveTrackingIfActive(
+      request,
+      expectedStartTime,
+      completion,
+      deferUntilDiscovery,
+      completionEndDateTime,
+    );
 
     if (mainFlowError != null) {
       if (cleanupError != null) {
@@ -1631,6 +1646,7 @@ export class NeatQueueService {
   private async resolveSeriesFromLiveTracker(
     request: NeatQueueMatchCompletedRequest,
     liveTrackerStatus: LiveTrackerStatusResponse | null,
+    endDateTime: string,
   ): Promise<MatchStats[] | null> {
     const context = {
       userId: "", // Not needed for status check
@@ -1655,6 +1671,7 @@ export class NeatQueueService {
       context,
       true,
       liveTrackerStatus.state.startTime,
+      endDateTime,
     );
     if (!isSuccessResponse(refreshResult)) {
       const failureDetails = this.getLiveTrackerRefreshFailureDetails(refreshResult);

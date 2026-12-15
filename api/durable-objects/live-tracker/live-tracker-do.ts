@@ -391,7 +391,8 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
 
     let discoverySucceeded = false;
     try {
-      await this.fetchAndMergeSeriesData(trackerState, true);
+      await this.fetchAndMergeSeriesData(trackerState, true, new Date(pendingCompletion.endDateTime));
+      await this.computeAndUpdateSeriesScore(trackerState);
       this.handleSuccess(trackerState);
       discoverySucceeded = true;
     } catch (error) {
@@ -423,11 +424,10 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       if (!this.disposedSessions.has(trackerState.startTime)) {
         const currentState = await this.getState();
         if (currentState?.startTime === trackerState.startTime) {
-          await this.setState({
-            ...currentState,
-            refreshInProgress: false,
-            refreshStartedAt: undefined,
-          });
+          this.mergeTerminatingDiscoveries(currentState, trackerState);
+          currentState.refreshInProgress = false;
+          currentState.refreshStartedAt = undefined;
+          await this.setState(currentState);
         }
       }
     }
@@ -734,6 +734,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       const previousCompletion = state.pendingCompletion?.completion;
       state.pendingCompletion = {
         attempts: state.pendingCompletion?.attempts ?? 1,
+        endDateTime: state.pendingCompletion?.endDateTime ?? parsed.data.endDateTime,
         completion: {
           matchIds: [...new Set([...(previousCompletion?.matchIds ?? []), ...parsed.data.completion.matchIds])],
           knownResultsIncomplete:
@@ -863,6 +864,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
         await this.executeTrackerUpdate(trackerState, {
           skipMessageUpdate,
           bypassHistoryCache: body.matchCompleted === true,
+          ...(body.endDateTime == null ? {} : { endDateTime: new Date(body.endDateTime) }),
         });
 
         if (body.matchCompleted === true && this.disposedSessions.has(trackerState.startTime)) {
@@ -1246,11 +1248,18 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       return null;
     }
     const maps = await transaction.get<LiveTrackerMap[] | { maps: LiveTrackerMap[]; token: string }>("plannedMaps");
+    const finalCompletion =
+      completion ??
+      (state.pendingCompletion == null
+        ? undefined
+        : { ...state.pendingCompletion.completion, knownResultsIncomplete: true });
     return {
       snapshot: {
         ...this.createObserverSnapshot(state, maps),
-        status: completion == null ? "stopped" : "completed",
-        knownResultsIncomplete: completion?.knownResultsIncomplete ?? false,
+        status: finalCompletion == null ? "stopped" : "completed",
+        matchIds:
+          finalCompletion == null ? state.matchIds : [...new Set([...state.matchIds, ...finalCompletion.matchIds])],
+        knownResultsIncomplete: finalCompletion?.knownResultsIncomplete ?? false,
       },
       followerIds: followers.followerIds,
     };
@@ -1714,14 +1723,14 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
 
   private async executeTrackerUpdate(
     trackerState: LiveTrackerState,
-    options: { skipMessageUpdate?: boolean; bypassHistoryCache?: boolean } = {},
+    options: { skipMessageUpdate?: boolean; bypassHistoryCache?: boolean; endDateTime?: Date | undefined } = {},
   ): Promise<void> {
-    const { skipMessageUpdate = false, bypassHistoryCache = false } = options;
+    const { skipMessageUpdate = false, bypassHistoryCache = false, endDateTime } = options;
 
     let enrichedMatches: LiveTrackerMatchSummary[] = [];
 
     try {
-      enrichedMatches = await this.fetchAndMergeSeriesData(trackerState, bypassHistoryCache);
+      enrichedMatches = await this.fetchAndMergeSeriesData(trackerState, bypassHistoryCache, endDateTime);
       if (this.disposedSessions.has(trackerState.startTime)) {
         return;
       }
@@ -1831,6 +1840,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
   private async fetchAndMergeSeriesData(
     trackerState: LiveTrackerState,
     bypassHistoryCache = false,
+    endDateTime?: Date  ,
   ): Promise<LiveTrackerMatchSummary[]> {
     try {
       await hydrateMissingPlayerIdentities(trackerState, this.databaseService);
@@ -1847,7 +1857,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       );
 
       const startDateTime = new Date(trackerState.searchStartTime);
-      const endDateTime = new Date();
+      const seriesEndDateTime = endDateTime ?? new Date();
 
       // Clear the in-memory caches so each fetch cycle is deterministic on a warm DO instance.
       // playerMatchesCache: ensures we refetch from page 0 of match history
@@ -1859,7 +1869,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
         {
           teams,
           startDateTime,
-          endDateTime,
+          endDateTime: seriesEndDateTime,
         },
         true,
         { bypassHistoryCache },

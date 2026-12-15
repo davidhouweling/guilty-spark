@@ -690,6 +690,9 @@ describe("NeatQueueService Live Tracker Integration", () => {
       };
 
       getTrackerStatusSpy.mockResolvedValue(mockStatusResponse);
+      const refreshTrackerSpy = vi
+        .spyOn(liveTrackerService, "refreshTracker")
+        .mockRejectedValue(new Error("History unavailable"));
       const deferCompletionSpy = vi
         .spyOn(liveTrackerService, "deferTrackerCompletion")
         .mockResolvedValue({ success: true, deferred: true, state: mockStatusResponse.state });
@@ -703,6 +706,8 @@ describe("NeatQueueService Live Tracker Integration", () => {
         channelId: mockMatchCompletedRequest.channel,
         queueNumber: mockMatchCompletedRequest.match_number,
       });
+      const completionEndDateTime = refreshTrackerSpy.mock.calls[0]?.[3];
+      expect(completionEndDateTime).toEqual(expect.any(String));
       expect(deferCompletionSpy).toHaveBeenCalledWith(
         {
           userId: "",
@@ -712,6 +717,7 @@ describe("NeatQueueService Live Tracker Integration", () => {
         },
         mockStatusResponse.state.startTime,
         { matchIds: [], knownResultsIncomplete: true },
+        completionEndDateTime,
       );
     });
 
@@ -763,6 +769,7 @@ describe("NeatQueueService Live Tracker Integration", () => {
         },
         true,
         mockStatusResponse.state.startTime,
+        expect.any(String),
       );
       expect(stopTrackerSpy).toHaveBeenCalledWith(expect.anything(), mockStatusResponse.state.startTime, {
         matchIds: mockMatchIds,
@@ -823,6 +830,7 @@ describe("NeatQueueService Live Tracker Integration", () => {
         }),
         true,
         mockStatusResponse.state.startTime,
+        expect.any(String),
       );
 
       // Verify that getSeriesFromDiscordQueue was NOT called since we used the refreshed data
@@ -877,6 +885,7 @@ describe("NeatQueueService Live Tracker Integration", () => {
         expect.objectContaining({ queueNumber: mockMatchCompletedRequest.match_number }),
         state.startTime,
         { matchIds: [], knownResultsIncomplete: true },
+        expect.any(String),
       );
       expect(stopTrackerSpy).not.toHaveBeenCalled();
     });
@@ -952,10 +961,15 @@ describe("NeatQueueService Live Tracker Integration", () => {
       await callMatchCompletedJob(mockMatchCompletedRequest);
 
       expect(validateSpy).not.toHaveBeenCalled();
-      expect(deferCompletionSpy).toHaveBeenCalledWith(expect.anything(), "original-session", {
-        matchIds: [],
-        knownResultsIncomplete: true,
-      });
+      expect(deferCompletionSpy).toHaveBeenCalledWith(
+        expect.anything(),
+        "original-session",
+        {
+          matchIds: [],
+          knownResultsIncomplete: true,
+        },
+        expect.any(String),
+      );
     });
 
     it("stops the observed tracker even when another completion cleanup fails", async () => {
@@ -968,10 +982,15 @@ describe("NeatQueueService Live Tracker Integration", () => {
 
       await expect(callMatchCompletedJob(mockMatchCompletedRequest)).rejects.toThrow("cleanup failed");
 
-      expect(deferCompletionSpy).toHaveBeenCalledWith(expect.anything(), "original-session", {
-        matchIds: [],
-        knownResultsIncomplete: true,
-      });
+      expect(deferCompletionSpy).toHaveBeenCalledWith(
+        expect.anything(),
+        "original-session",
+        {
+          matchIds: [],
+          knownResultsIncomplete: true,
+        },
+        expect.any(String),
+      );
     });
 
     it("stops a cancelled queue without reporting completion", async () => {

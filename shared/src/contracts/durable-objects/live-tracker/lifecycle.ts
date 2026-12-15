@@ -169,6 +169,7 @@ export type LiveTrackerStopResponse = z.infer<typeof liveTrackerStopContract.sch
 
 export const liveTrackerDeferCompletionRequestSchema = z.object({
   expectedStartTime: z.string().min(1),
+  endDateTime: z.iso.datetime(),
   completion: liveTrackerCompletionSchema,
 });
 export type LiveTrackerDeferCompletionRequest = z.infer<typeof liveTrackerDeferCompletionRequestSchema>;

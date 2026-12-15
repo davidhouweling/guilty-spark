@@ -273,6 +273,7 @@ export class LiveTrackerService {
     context: LiveTrackerContext,
     expectedStartTime: string,
     completion: LiveTrackerCompletion,
+    endDateTime: string,
   ): Promise<LiveTrackerDeferCompletionResponse> {
     this.logService.info("LiveTrackerService: Deferring tracker completion", this.createLogParams(context));
 
@@ -280,7 +281,7 @@ export class LiveTrackerService {
     const response = await doStub.fetch("http://do/defer-completion", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ expectedStartTime, completion }),
+      body: JSON.stringify({ expectedStartTime, endDateTime, completion }),
     });
 
     if (!response.ok) {
@@ -299,6 +300,7 @@ export class LiveTrackerService {
     context: LiveTrackerContext,
     matchCompleted?: boolean,
     expectedStartTime?: string,
+    endDateTime?: string  ,
   ): Promise<LiveTrackerRefreshResponse> {
     this.logService.info("LiveTrackerService: Refreshing live tracker", this.createLogParams(context));
 
@@ -306,6 +308,7 @@ export class LiveTrackerService {
     const request: LiveTrackerRefreshRequest = {
       matchCompleted: matchCompleted === true,
       ...(expectedStartTime == null ? {} : { expectedStartTime }),
+      ...(endDateTime == null ? {} : { endDateTime }),
     };
     const response = await doStub.fetch("http://do/refresh", {
       method: "POST",

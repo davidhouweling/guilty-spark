@@ -389,37 +389,39 @@ describe("LiveTrackerService", () => {
   describe("deferTrackerCompletion", () => {
     it("persists a completion request for the expected source session", async () => {
       const completion = { matchIds: ["final-match"], knownResultsIncomplete: true };
+      const endDateTime = "2024-11-26T10:48:00.000Z";
       fetch.mockResolvedValue(
         aFakeResponseWith({
           json: vi.fn().mockResolvedValue({ success: true, deferred: true, state }),
         }),
       );
 
-      const result = await service.deferTrackerCompletion(liveTrackerContext, "session-start", completion);
+      const result = await service.deferTrackerCompletion(liveTrackerContext, "session-start", completion, endDateTime);
 
       expect(result).toEqual({ success: true, deferred: true, state });
       expect(fetch).toHaveBeenCalledWith("http://do/defer-completion", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ expectedStartTime: "session-start", completion }),
+        body: JSON.stringify({ expectedStartTime: "session-start", endDateTime, completion }),
       });
     });
   });
 
   describe("refreshTracker", () => {
     it("sends the expected session for a completion refresh", async () => {
+      const endDateTime = "2024-11-26T10:48:00.000Z";
       fetch.mockResolvedValue(
         aFakeResponseWith({
           json: vi.fn().mockResolvedValue({ success: true, state }),
         }),
       );
 
-      await service.refreshTracker(liveTrackerContext, true, "session-start");
+      await service.refreshTracker(liveTrackerContext, true, "session-start", endDateTime);
 
       expect(fetch).toHaveBeenCalledWith("http://do/refresh", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ matchCompleted: true, expectedStartTime: "session-start" }),
+        body: JSON.stringify({ matchCompleted: true, expectedStartTime: "session-start", endDateTime }),
       });
     });
 

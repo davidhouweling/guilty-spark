@@ -57,6 +57,7 @@ export interface LiveTrackerState {
   pendingCompletion?: {
     completion: LiveTrackerCompletion;
     attempts: number;
+    endDateTime: string;
   };
 }
 
