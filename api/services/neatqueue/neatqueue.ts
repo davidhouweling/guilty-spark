@@ -17,6 +17,7 @@ import { Preconditions } from "@guilty-spark/shared/base/preconditions";
 import { UnreachableError } from "@guilty-spark/shared/base/unreachable-error";
 import { getConfiguredTeamName, getTeamName } from "@guilty-spark/shared/halo/team";
 import type { SeriesStartedPayload } from "@guilty-spark/shared/contracts/durable-objects/individual-tracker/nudge";
+import type { LiveTrackerCompletion } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/lifecycle";
 import type {
   LiveTrackerRefreshResponse,
   LiveTrackerStatusResponse,
@@ -24,6 +25,7 @@ import type {
 import type { DatabaseService } from "../database/database";
 import type { NeatQueueConfigRow } from "../database/types/neat_queue_config";
 import { NeatQueuePostSeriesDisplayMode } from "../database/types/neat_queue_config";
+import { noMatchesInDateRangeError } from "../halo/types";
 import { NEAT_QUEUE_BOT_USER_ID } from "../discord/discord";
 import type { DiscordService } from "../discord/discord";
 import type { HaloService } from "../halo/halo";
@@ -1332,9 +1334,12 @@ export class NeatQueueService {
     }
   }
 
-  private async stopLiveTrackingIfActive(
+  private async finishLiveTrackingIfActive(
     request: NeatQueueMatchCompletedRequest,
     expectedStartTime: string | undefined,
+    completion?: LiveTrackerCompletion,
+    deferUntilDiscovery = false,
+    endDateTime?: string,
   ): Promise<void> {
     const { logService } = this;
 
@@ -1343,14 +1348,29 @@ export class NeatQueueService {
     }
     try {
       const context = {
-        userId: "", // Not needed for stop
+        userId: "", // Not needed for tracker completion
         guildId: request.guild,
         channelId: request.channel,
         queueNumber: request.match_number,
       };
 
-      const stopResult = await this.liveTrackerService.stopTracker(context, expectedStartTime);
+      if (deferUntilDiscovery && completion != null) {
+        if (endDateTime == null) {
+          throw new Error("A deferred completion requires its original end date time");
+        }
+        await this.liveTrackerService.deferTrackerCompletion(context, expectedStartTime, completion, endDateTime);
+        logService.info(
+          `Deferred live tracker completion for queue ${request.match_number.toString()}`,
+          new Map([
+            ["guildId", request.guild],
+            ["channelId", request.channel],
+            ["queueNumber", request.match_number.toString()],
+          ]),
+        );
+        return;
+      }
 
+      const stopResult = await this.liveTrackerService.stopTracker(context, expectedStartTime, completion);
       if (isSuccessResponse(stopResult)) {
         logService.info(
           `Auto-stopped live tracker for completed queue ${request.match_number.toString()}`,
@@ -1379,6 +1399,7 @@ export class NeatQueueService {
     request: NeatQueueMatchCompletedRequest,
     neatQueueConfig: NeatQueueConfigRow,
   ): Promise<void> {
+    const completionEndDateTime = new Date().toISOString();
     this.logService.info(
       "Starting NeatQueue MATCH_COMPLETED background job",
       new Map([
@@ -1392,11 +1413,14 @@ export class NeatQueueService {
     let series: MatchStats[] = [];
     let errorOccurred = false;
     let seriesSource = "live-tracker";
+    let finalDiscoverySucceeded = false;
+    let timelineDiscoverySucceeded = false;
+    let timelineDiscoveryIncomplete = false;
     let mainFlowError: Error | null = null;
     let trackerStatus: LiveTrackerStatusResponse | null = null;
     try {
       const timeline = await this.getTimeline(request, neatQueueConfig);
-      timeline.push({ timestamp: new Date().toISOString(), event: request });
+      timeline.push({ timestamp: completionEndDateTime, event: request });
 
       try {
         trackerStatus = await this.liveTrackerService.getTrackerStatus({
@@ -1405,12 +1429,43 @@ export class NeatQueueService {
           channelId: request.channel,
           queueNumber: request.match_number,
         });
-        const liveTrackerSeries = await this.resolveSeriesFromLiveTracker(request, trackerStatus);
-        if (liveTrackerSeries != null) {
+        const liveTrackerSeries = await this.resolveSeriesFromLiveTracker(
+          request,
+          trackerStatus,
+          completionEndDateTime,
+        );
+        finalDiscoverySucceeded = liveTrackerSeries != null;
+        if (liveTrackerSeries != null && liveTrackerSeries.length > 0) {
           series = liveTrackerSeries;
         } else {
           seriesSource = "timeline";
-          series = await this.getSeriesDataFromTimeline(timeline, neatQueueConfig);
+          const {
+            series: timelineSeries,
+            knownResultsIncomplete,
+            finalSegmentError,
+          } = await this.getSeriesDataFromTimeline(timeline, neatQueueConfig);
+          series = timelineSeries;
+          timelineDiscoveryIncomplete = knownResultsIncomplete;
+          timelineDiscoverySucceeded = finalSegmentError == null && !knownResultsIncomplete;
+          if (finalSegmentError != null) {
+            errorOccurred = true;
+            this.logService.warn(
+              finalSegmentError,
+              new Map([
+                ["reason", "Failed to resolve series data for MATCH_COMPLETED"],
+                ["guildId", request.guild],
+                ["channelId", request.channel],
+                ["queueNumber", request.match_number.toString()],
+                ["seriesSource", seriesSource],
+              ]),
+            );
+            await this.handlePostSeriesError(neatQueueConfig.PostSeriesMode, {
+              request,
+              neatQueueConfig,
+              handledError: finalSegmentError,
+              timeline,
+            });
+          }
         }
       } catch (error) {
         this.logService.warn(
@@ -1435,19 +1490,35 @@ export class NeatQueueService {
       mainFlowError = error instanceof Error ? error : new Error(String(error));
     }
 
+    const expectedStartTime =
+      trackerStatus?.state.status === "active" || trackerStatus?.state.status === "paused"
+        ? trackerStatus.state.startTime
+        : undefined;
+    const seriesMatchIds = series.map((match) => match.MatchId);
     let cleanupError: Error | null = null;
     try {
-      await this.runMatchCompletedCleanup(
-        request,
-        neatQueueConfig,
-        series.map((match) => match.MatchId),
-        trackerStatus?.state.status === "active" || trackerStatus?.state.status === "paused"
-          ? trackerStatus.state.startTime
-          : undefined,
-      );
+      await this.runMatchCompletedCleanup(request, neatQueueConfig, seriesMatchIds);
     } catch (error) {
       cleanupError = error instanceof Error ? error : new Error(String(error));
     }
+    const completion =
+      request.winning_team_index === -1
+        ? undefined
+        : {
+            matchIds: seriesMatchIds,
+            knownResultsIncomplete:
+              errorOccurred ||
+              (trackerStatus?.state.status === "paused" ? !timelineDiscoverySucceeded : !finalDiscoverySucceeded) ||
+              timelineDiscoveryIncomplete,
+          };
+    const deferUntilDiscovery = trackerStatus?.state.status === "active" && !finalDiscoverySucceeded;
+    await this.finishLiveTrackingIfActive(
+      request,
+      expectedStartTime,
+      completion,
+      deferUntilDiscovery,
+      completionEndDateTime,
+    );
 
     if (mainFlowError != null) {
       if (cleanupError != null) {
@@ -1543,7 +1614,6 @@ export class NeatQueueService {
     request: NeatQueueMatchCompletedRequest,
     neatQueueConfig: NeatQueueConfigRow,
     seriesMatchIds: string[],
-    expectedStartTime: string | undefined,
   ): Promise<void> {
     const completedQueueState = await this.getQueueState(neatQueueConfig.GuildId, request.match_number);
     const allPlayerXuids = await this.extractXuidsWithFallback(completedQueueState.playersAssociationData);
@@ -1559,7 +1629,6 @@ export class NeatQueueService {
 
     await Promise.all([
       this.nudgeIndividualTrackersForMatchCompletion(request, neatQueueConfig, allPlayerXuids, seriesMatchIds),
-      this.stopLiveTrackingIfActive(request, expectedStartTime),
       this.clearTimeline(request, neatQueueConfig),
       this.deletePlayersMessageId(request, neatQueueConfig),
       this.haloService.updateDiscordAssociations(),
@@ -1602,6 +1671,7 @@ export class NeatQueueService {
   private async resolveSeriesFromLiveTracker(
     request: NeatQueueMatchCompletedRequest,
     liveTrackerStatus: LiveTrackerStatusResponse | null,
+    endDateTime: string,
   ): Promise<MatchStats[] | null> {
     const context = {
       userId: "", // Not needed for status check
@@ -1626,6 +1696,7 @@ export class NeatQueueService {
       context,
       true,
       liveTrackerStatus.state.startTime,
+      endDateTime,
     );
     if (!isSuccessResponse(refreshResult)) {
       const failureDetails = this.getLiveTrackerRefreshFailureDetails(refreshResult);
@@ -1697,7 +1768,7 @@ export class NeatQueueService {
       await this.haloService.validateDiscordAssociationsFromMatches(mappedTeamPlayers, series, playerXuidToGametags);
     }
 
-    return series.length > 0 ? series : null;
+    return series;
   }
 
   private getLiveTrackerRefreshFailureDetails(refreshResult: LiveTrackerRefreshResponse): Map<string, string> {
@@ -2194,8 +2265,10 @@ export class NeatQueueService {
   private async getSeriesDataFromTimeline(
     timeline: NeatQueueTimelineEvent[],
     neatQueueConfig: NeatQueueConfigRow,
-  ): Promise<MatchStats[]> {
+  ): Promise<{ series: MatchStats[]; knownResultsIncomplete: boolean; finalSegmentError: Error | null }> {
     const series: MatchStats[] = [];
+    let knownResultsIncomplete = false;
+    let finalSegmentError: Error | null = null;
     let seriesTeams: NeatQueuePlayer[][] = [];
     let startDateTime: Date | null = null;
     let endDateTime: Date;
@@ -2241,6 +2314,7 @@ export class NeatQueueService {
           } catch (error) {
             // don't fail if its just a substitution
             this.logService.info(error, new Map([["reason", "No series data from substitution"]]));
+            knownResultsIncomplete ||= error !== noMatchesInDateRangeError;
             this.haloService.clearUserCache();
           }
 
@@ -2268,18 +2342,26 @@ export class NeatQueueService {
             seriesTeams = event.teams;
           }
 
-          const mappedTeams: MatchPlayer[][] = await this.mapNeatQueueTeamsToMatchPlayers(
-            neatQueueConfig.GuildId,
-            seriesTeams,
-          );
-          const subSeries = await this.getSeriesData(
-            neatQueueConfig.GuildId,
-            mappedTeams,
-            startDateTime ?? sub(endDateTime, { hours: 6 }),
-            endDateTime,
-            false,
-          );
-          series.push(...subSeries);
+          try {
+            const mappedTeams: MatchPlayer[][] = await this.mapNeatQueueTeamsToMatchPlayers(
+              neatQueueConfig.GuildId,
+              seriesTeams,
+            );
+            const subSeries = await this.getSeriesData(
+              neatQueueConfig.GuildId,
+              mappedTeams,
+              startDateTime ?? sub(endDateTime, { hours: 6 }),
+              endDateTime,
+              false,
+            );
+            series.push(...subSeries);
+          } catch (error) {
+            if (error !== noMatchesInDateRangeError) {
+              knownResultsIncomplete = true;
+              finalSegmentError = error instanceof Error ? error : new Error(String(error));
+            }
+            this.haloService.clearUserCache();
+          }
           break;
         }
         default: {
@@ -2288,7 +2370,7 @@ export class NeatQueueService {
       }
     }
 
-    return series;
+    return { series, knownResultsIncomplete, finalSegmentError };
   }
 
   private async mapNeatQueueTeamsToMatchPlayers(

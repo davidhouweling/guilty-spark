@@ -37,6 +37,7 @@ export type LiveTrackerMapsResponse = z.infer<typeof liveTrackerMapsContract.sch
 export const liveTrackerRefreshRequestSchema = z.object({
   matchCompleted: z.boolean().optional(),
   expectedStartTime: z.string().min(1).optional(),
+  endDateTime: z.iso.datetime().optional(),
 });
 export type LiveTrackerRefreshRequest = z.infer<typeof liveTrackerRefreshRequestSchema>;
 

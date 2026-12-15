@@ -1,10 +1,7 @@
 import type { MockInstance } from "vitest";
 import { describe, beforeEach, vi, it, expect } from "vitest";
 import { Preconditions } from "@guilty-spark/shared/base/preconditions";
-import type {
-  LiveTrackerStartResponse,
-  LiveTrackerStopResponse,
-} from "@guilty-spark/shared/contracts/durable-objects/live-tracker/lifecycle";
+import type { LiveTrackerStartResponse } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/lifecycle";
 import type {
   LiveTrackerStatusResponse,
   LiveTrackerSubstitutionResponse,
@@ -28,6 +25,7 @@ import { aFakeDiscordServiceWith } from "../../discord/fakes/discord.fake";
 import { guild, textChannel, guildMember } from "../../discord/fakes/data";
 import { aFakeHaloServiceWith } from "../../halo/fakes/halo.fake";
 import { aFakeLeaderboardServiceWith } from "../../leaderboard/fakes/leaderboard.fake";
+import { noMatchesInDateRangeError } from "../../halo/types";
 import { getMatchStats } from "../../halo/fakes/data";
 import { aFakeLiveTrackerServiceWith } from "../../live-tracker/fakes/live-tracker.fake";
 import type { LiveTrackerService } from "../../live-tracker/live-tracker";
@@ -659,7 +657,7 @@ describe("NeatQueueService Live Tracker Integration", () => {
       return jobToComplete?.();
     };
 
-    it("calls stopLiveTrackingIfActive on match completion", async () => {
+    it("defers source completion when final discovery fails", async () => {
       const mockStatusResponse: LiveTrackerStatusResponse = {
         state: {
           status: "active",
@@ -691,40 +689,13 @@ describe("NeatQueueService Live Tracker Integration", () => {
         },
       };
 
-      const mockStopResponse: LiveTrackerStopResponse = {
-        success: true,
-        state: {
-          status: "stopped",
-          queueNumber: Preconditions.checkExists(mockMatchCompletedRequest.match_number),
-          userId: "DISCORD_APP_ID",
-          guildId: mockMatchCompletedRequest.guild,
-          channelId: mockMatchCompletedRequest.channel,
-          isPaused: false,
-          startTime: "2024-11-26T10:48:00.000Z",
-          lastUpdateTime: "2024-11-26T10:48:00.000Z",
-          searchStartTime: "2024-11-26T10:48:00.000Z",
-          checkCount: 0,
-          players: {},
-          teams: [],
-          substitutions: [],
-          errorState: {
-            consecutiveErrors: 0,
-            backoffMinutes: 1,
-            lastSuccessTime: "2024-11-26T10:48:00.000Z",
-          },
-          discoveredMatches: {},
-          matchIds: [],
-          seriesScore: "D83eDd85 0:0 D83dDc0d",
-          lastMessageState: {
-            matchCount: 0,
-            substitutionCount: 0,
-          },
-          playersAssociationData: {},
-        },
-      };
-
       getTrackerStatusSpy.mockResolvedValue(mockStatusResponse);
-      stopTrackerSpy.mockResolvedValue(mockStopResponse);
+      const refreshTrackerSpy = vi
+        .spyOn(liveTrackerService, "refreshTracker")
+        .mockRejectedValue(new Error("History unavailable"));
+      const deferCompletionSpy = vi
+        .spyOn(liveTrackerService, "deferTrackerCompletion")
+        .mockResolvedValue({ success: true, deferred: true, state: mockStatusResponse.state });
 
       // Simulate match completion event processing
       await callMatchCompletedJob(mockMatchCompletedRequest);
@@ -735,7 +706,9 @@ describe("NeatQueueService Live Tracker Integration", () => {
         channelId: mockMatchCompletedRequest.channel,
         queueNumber: mockMatchCompletedRequest.match_number,
       });
-      expect(stopTrackerSpy).toHaveBeenCalledWith(
+      const completionEndDateTime = refreshTrackerSpy.mock.calls[0]?.[3];
+      expect(completionEndDateTime).toEqual(expect.any(String));
+      expect(deferCompletionSpy).toHaveBeenCalledWith(
         {
           userId: "",
           guildId: mockMatchCompletedRequest.guild,
@@ -743,6 +716,8 @@ describe("NeatQueueService Live Tracker Integration", () => {
           queueNumber: mockMatchCompletedRequest.match_number,
         },
         mockStatusResponse.state.startTime,
+        { matchIds: [], knownResultsIncomplete: true },
+        completionEndDateTime,
       );
     });
 
@@ -794,7 +769,12 @@ describe("NeatQueueService Live Tracker Integration", () => {
         },
         true,
         mockStatusResponse.state.startTime,
+        expect.any(String),
       );
+      expect(stopTrackerSpy).toHaveBeenCalledWith(expect.anything(), mockStatusResponse.state.startTime, {
+        matchIds: mockMatchIds,
+        knownResultsIncomplete: false,
+      });
     });
 
     it("uses refreshed raw matches when available", async () => {
@@ -850,6 +830,7 @@ describe("NeatQueueService Live Tracker Integration", () => {
         }),
         true,
         mockStatusResponse.state.startTime,
+        expect.any(String),
       );
 
       // Verify that getSeriesFromDiscordQueue was NOT called since we used the refreshed data
@@ -860,6 +841,160 @@ describe("NeatQueueService Live Tracker Integration", () => {
         }),
         expect.any(Boolean),
       );
+    });
+
+    it("does not mark an empty successful final discovery incomplete", async () => {
+      const state = aFakeLiveTrackerStateWith({ status: "active", matchIds: [] });
+      getTrackerStatusSpy.mockResolvedValue({ state });
+      vi.spyOn(liveTrackerService, "refreshTracker").mockResolvedValue({ success: true, state });
+      vi.spyOn(liveTrackerService, "getSeriesData").mockResolvedValue({
+        seriesId: { guildId: mockMatchCompletedRequest.guild, queueNumber: mockMatchCompletedRequest.match_number },
+        teams: [],
+        seriesScore: "0:0",
+        matchIds: [],
+        discoveredMatches: {},
+        rawMatches: [],
+        playersAssociationData: {},
+        substitutions: [],
+        startTime: state.startTime,
+        lastUpdateTime: state.lastUpdateTime,
+      });
+      vi.spyOn(haloService, "getSeriesFromDiscordQueue").mockResolvedValue([]);
+
+      await callMatchCompletedJob({ ...mockMatchCompletedRequest, teams: [] });
+
+      expect(stopTrackerSpy).toHaveBeenCalledWith(expect.anything(), state.startTime, {
+        matchIds: [],
+        knownResultsIncomplete: false,
+      });
+    });
+
+    it("uses successful timeline discovery for a paused source tracker", async () => {
+      const state = aFakeLiveTrackerStateWith({ status: "paused", matchIds: [] });
+      getTrackerStatusSpy.mockResolvedValue({ state });
+      const refreshTrackerSpy = vi.spyOn(liveTrackerService, "refreshTracker");
+      vi.spyOn(haloService, "getSeriesFromDiscordQueue").mockResolvedValue([]);
+
+      await callMatchCompletedJob({ ...mockMatchCompletedRequest, teams: [] });
+
+      expect(refreshTrackerSpy).not.toHaveBeenCalled();
+      expect(stopTrackerSpy).toHaveBeenCalledWith(expect.anything(), state.startTime, {
+        matchIds: [],
+        knownResultsIncomplete: false,
+      });
+    });
+
+    it("marks final discovery incomplete when the completion refresh fails", async () => {
+      const state = aFakeLiveTrackerStateWith({ status: "active", matchIds: ["known-match"] });
+      getTrackerStatusSpy.mockResolvedValue({ state });
+      vi.spyOn(liveTrackerService, "refreshTracker").mockRejectedValue(
+        new Error("Failed to refresh live tracker: 500"),
+      );
+      const deferCompletionSpy = vi
+        .spyOn(liveTrackerService, "deferTrackerCompletion")
+        .mockResolvedValue({ success: true, deferred: true, state });
+
+      await callMatchCompletedJob(mockMatchCompletedRequest);
+
+      expect(deferCompletionSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ queueNumber: mockMatchCompletedRequest.match_number }),
+        state.startTime,
+        { matchIds: [], knownResultsIncomplete: true },
+        expect.any(String),
+      );
+      expect(stopTrackerSpy).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { lookupError: new Error("Historical segment lookup failed"), expectedIncomplete: true },
+      { lookupError: noMatchesInDateRangeError, expectedIncomplete: false },
+    ])(
+      "records partial timeline discovery as incomplete: $expectedIncomplete",
+      async ({ lookupError, expectedIncomplete }) => {
+        const state = aFakeLiveTrackerStateWith({ status: "active", matchIds: [] });
+        getTrackerStatusSpy.mockResolvedValue({ state });
+        vi.spyOn(liveTrackerService, "refreshTracker").mockResolvedValue({ success: true, state });
+        vi.spyOn(liveTrackerService, "getSeriesData").mockResolvedValue({
+          seriesId: { guildId: mockMatchCompletedRequest.guild, queueNumber: mockMatchCompletedRequest.match_number },
+          teams: [],
+          seriesScore: "0:0",
+          matchIds: [],
+          discoveredMatches: {},
+          rawMatches: [],
+          playersAssociationData: {},
+          substitutions: [],
+          startTime: state.startTime,
+          lastUpdateTime: state.lastUpdateTime,
+        });
+        const queueState = aFakeNeatQueueStateWith({
+          timeline: [
+            {
+              timestamp: "2024-11-26T10:40:00.000Z",
+              event: { ...getFakeNeatQueueData("teamsCreated"), teams: [] },
+            },
+            {
+              timestamp: "2024-11-26T10:45:00.000Z",
+              event: getFakeNeatQueueData("substitution"),
+            },
+          ],
+        });
+        vi.spyOn(env.APP_DATA, "get").mockImplementation(() => queueState as never);
+        vi.spyOn(discordService, "getUsers").mockResolvedValue([]);
+        vi.spyOn(haloService, "getSeriesFromDiscordQueue").mockRejectedValueOnce(lookupError).mockResolvedValue([]);
+
+        await callMatchCompletedJob({ ...mockMatchCompletedRequest, teams: [] });
+
+        expect(stopTrackerSpy).toHaveBeenCalledWith(expect.anything(), state.startTime, {
+          matchIds: [],
+          knownResultsIncomplete: expectedIncomplete,
+        });
+      },
+    );
+
+    it("preserves substitution matches when final timeline discovery fails", async () => {
+      const state = aFakeLiveTrackerStateWith({ status: "active", matchIds: [] });
+      getTrackerStatusSpy.mockResolvedValue({ state });
+      vi.spyOn(liveTrackerService, "refreshTracker").mockResolvedValue({ success: true, state });
+      vi.spyOn(liveTrackerService, "getSeriesData").mockResolvedValue({
+        seriesId: { guildId: mockMatchCompletedRequest.guild, queueNumber: mockMatchCompletedRequest.match_number },
+        teams: [],
+        seriesScore: "0:0",
+        matchIds: [],
+        discoveredMatches: {},
+        rawMatches: [],
+        playersAssociationData: {},
+        substitutions: [],
+        startTime: state.startTime,
+        lastUpdateTime: state.lastUpdateTime,
+      });
+      const queueState = aFakeNeatQueueStateWith({
+        timeline: [
+          {
+            timestamp: "2024-11-26T10:40:00.000Z",
+            event: { ...getFakeNeatQueueData("teamsCreated"), teams: [] },
+          },
+          {
+            timestamp: "2024-11-26T10:45:00.000Z",
+            event: getFakeNeatQueueData("substitution"),
+          },
+        ],
+      });
+      vi.spyOn(env.APP_DATA, "get").mockImplementation(() => queueState as never);
+      vi.spyOn(discordService, "getUsers").mockResolvedValue([]);
+      const match = Preconditions.checkExists(getMatchStats("d81554d7-ddfe-44da-a6cb-000000000ctf"));
+      const finalSegmentError = new Error("Final timeline lookup failed");
+      vi.spyOn(haloService, "getSeriesFromDiscordQueue")
+        .mockResolvedValueOnce([match])
+        .mockRejectedValueOnce(finalSegmentError);
+      const warnSpy = vi.spyOn(logService, "warn");
+
+      await callMatchCompletedJob({ ...mockMatchCompletedRequest, teams: [] });
+
+      expect(stopTrackerSpy).toHaveBeenCalledWith(expect.anything(), state.startTime, {
+        matchIds: [match.MatchId],
+        knownResultsIncomplete: true,
+      });
+      expect(warnSpy).toHaveBeenCalledWith(finalSegmentError, expect.any(Map));
     });
 
     it("does not use a replacement session's series data", async () => {
@@ -880,11 +1015,52 @@ describe("NeatQueueService Live Tracker Integration", () => {
         lastUpdateTime: new Date().toISOString(),
       });
       const validateSpy = vi.spyOn(haloService, "validateDiscordAssociationsFromMatches");
+      const deferCompletionSpy = vi
+        .spyOn(liveTrackerService, "deferTrackerCompletion")
+        .mockResolvedValue({ success: true, deferred: true, state });
 
       await callMatchCompletedJob(mockMatchCompletedRequest);
 
       expect(validateSpy).not.toHaveBeenCalled();
-      expect(stopTrackerSpy).toHaveBeenCalledWith(expect.anything(), "original-session");
+      expect(deferCompletionSpy).toHaveBeenCalledWith(
+        expect.anything(),
+        "original-session",
+        {
+          matchIds: [],
+          knownResultsIncomplete: true,
+        },
+        expect.any(String),
+      );
+    });
+
+    it("stops the observed tracker even when another completion cleanup fails", async () => {
+      const state = aFakeLiveTrackerStateWith({ status: "active", startTime: "original-session" });
+      getTrackerStatusSpy.mockResolvedValue({ state });
+      vi.spyOn(haloService, "updateDiscordAssociations").mockRejectedValue(new Error("cleanup failed"));
+      const deferCompletionSpy = vi
+        .spyOn(liveTrackerService, "deferTrackerCompletion")
+        .mockResolvedValue({ success: true, deferred: true, state });
+
+      await expect(callMatchCompletedJob(mockMatchCompletedRequest)).rejects.toThrow("cleanup failed");
+
+      expect(deferCompletionSpy).toHaveBeenCalledWith(
+        expect.anything(),
+        "original-session",
+        {
+          matchIds: [],
+          knownResultsIncomplete: true,
+        },
+        expect.any(String),
+      );
+    });
+
+    it("stops a cancelled queue without reporting completion", async () => {
+      const state = aFakeLiveTrackerStateWith({ status: "active", startTime: "original-session" });
+      getTrackerStatusSpy.mockResolvedValue({ state });
+
+      await callMatchCompletedJob({ ...mockMatchCompletedRequest, winning_team_index: -1 });
+
+      expect(stopTrackerSpy).toHaveBeenCalledWith(expect.anything(), "original-session", undefined);
     });
 
     it("does not stop a tracker that appeared after the completion job checked", async () => {

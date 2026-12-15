@@ -6,6 +6,8 @@ import type {
   LiveTrackerPauseResponse,
   LiveTrackerResumeResponse,
   LiveTrackerStopResponse,
+  LiveTrackerDeferCompletionResponse,
+  LiveTrackerCompletion,
   LiveTrackerEmbedData,
 } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/lifecycle";
 import {
@@ -13,6 +15,7 @@ import {
   liveTrackerPauseContract,
   liveTrackerResumeContract,
   liveTrackerStopContract,
+  liveTrackerDeferCompletionContract,
 } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/lifecycle";
 import type {
   LiveTrackerRefreshResponse,
@@ -237,15 +240,22 @@ export class LiveTrackerService {
   /**
    * Stops an active live tracker
    */
-  async stopTracker(context: LiveTrackerContext, expectedStartTime?: string): Promise<LiveTrackerStopResponse> {
+  async stopTracker(
+    context: LiveTrackerContext,
+    expectedStartTime?: string,
+    completion?: LiveTrackerCompletion,
+  ): Promise<LiveTrackerStopResponse> {
     this.logService.info("LiveTrackerService: Stopping live tracker", this.createLogParams(context));
 
+    if (completion != null && expectedStartTime == null) {
+      throw new Error("A completion outcome requires the expected tracker session");
+    }
     const doStub = this.getDurableObjectStub(context);
     const response = await doStub.fetch("http://do/stop", {
       method: "POST",
       ...(expectedStartTime == null
         ? {}
-        : { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expectedStartTime }) }),
+        : { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expectedStartTime, completion }) }),
     });
 
     if (!response.ok) {
@@ -259,6 +269,30 @@ export class LiveTrackerService {
     return result;
   }
 
+  async deferTrackerCompletion(
+    context: LiveTrackerContext,
+    expectedStartTime: string,
+    completion: LiveTrackerCompletion,
+    endDateTime: string,
+  ): Promise<LiveTrackerDeferCompletionResponse> {
+    this.logService.info("LiveTrackerService: Deferring tracker completion", this.createLogParams(context));
+
+    const doStub = this.getDurableObjectStub(context);
+    const response = await doStub.fetch("http://do/defer-completion", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ expectedStartTime, endDateTime, completion }),
+    });
+
+    if (!response.ok) {
+      const error = `Failed to defer live tracker completion: ${response.status.toString()}`;
+      this.logService.error(error, this.createLogParams(context));
+      throw new Error(error);
+    }
+
+    return await liveTrackerDeferCompletionContract.fromResponse(response);
+  }
+
   /**
    * Refreshes a live tracker manually
    */
@@ -266,6 +300,7 @@ export class LiveTrackerService {
     context: LiveTrackerContext,
     matchCompleted?: boolean,
     expectedStartTime?: string,
+    endDateTime?: string,
   ): Promise<LiveTrackerRefreshResponse> {
     this.logService.info("LiveTrackerService: Refreshing live tracker", this.createLogParams(context));
 
@@ -273,6 +308,7 @@ export class LiveTrackerService {
     const request: LiveTrackerRefreshRequest = {
       matchCompleted: matchCompleted === true,
       ...(expectedStartTime == null ? {} : { expectedStartTime }),
+      ...(endDateTime == null ? {} : { endDateTime }),
     };
     const response = await doStub.fetch("http://do/refresh", {
       method: "POST",

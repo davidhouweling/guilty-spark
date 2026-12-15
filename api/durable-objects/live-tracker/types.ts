@@ -4,6 +4,7 @@ import type {
   LiveTrackerStatus,
   PlayerAssociationData,
 } from "@guilty-spark/shared/live-tracker/types";
+import type { LiveTrackerCompletion } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/lifecycle";
 import type { LiveTrackerRefreshResponse } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/management";
 
 // Mutable version of TeamMapping for internal state management
@@ -53,6 +54,12 @@ export interface LiveTrackerState {
   lastRefreshAttempt?: string;
   refreshInProgress?: boolean;
   refreshStartedAt?: string | undefined;
+  completionEndDateTime?: string;
+  pendingCompletion?: {
+    completion: LiveTrackerCompletion;
+    attempts: number;
+    endDateTime: string;
+  };
 }
 
 // Cooldown sub-type extracted from the union contract

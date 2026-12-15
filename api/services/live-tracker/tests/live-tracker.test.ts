@@ -328,6 +328,27 @@ describe("LiveTrackerService", () => {
   });
 
   describe("stopTracker", () => {
+    it("sends a completion only with its expected source session", async () => {
+      fetch.mockResolvedValue(
+        aFakeResponseWith({
+          json: vi.fn().mockResolvedValue({ success: true, state }),
+        }),
+      );
+      const completion = { matchIds: ["final-match"], knownResultsIncomplete: false };
+
+      await expect(service.stopTracker(liveTrackerContext, undefined, completion)).rejects.toThrow(
+        "A completion outcome requires the expected tracker session",
+      );
+      await service.stopTracker(liveTrackerContext, "session-start", completion);
+
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(fetch).toHaveBeenCalledWith("http://do/stop", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expectedStartTime: "session-start", completion }),
+      });
+    });
+
     it("sends the expected session when stopping a specific tracker", async () => {
       fetch.mockResolvedValue(
         aFakeResponseWith({
@@ -365,20 +386,42 @@ describe("LiveTrackerService", () => {
     });
   });
 
+  describe("deferTrackerCompletion", () => {
+    it("persists a completion request for the expected source session", async () => {
+      const completion = { matchIds: ["final-match"], knownResultsIncomplete: true };
+      const endDateTime = "2024-11-26T10:48:00.000Z";
+      fetch.mockResolvedValue(
+        aFakeResponseWith({
+          json: vi.fn().mockResolvedValue({ success: true, deferred: true, state }),
+        }),
+      );
+
+      const result = await service.deferTrackerCompletion(liveTrackerContext, "session-start", completion, endDateTime);
+
+      expect(result).toEqual({ success: true, deferred: true, state });
+      expect(fetch).toHaveBeenCalledWith("http://do/defer-completion", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expectedStartTime: "session-start", endDateTime, completion }),
+      });
+    });
+  });
+
   describe("refreshTracker", () => {
     it("sends the expected session for a completion refresh", async () => {
+      const endDateTime = "2024-11-26T10:48:00.000Z";
       fetch.mockResolvedValue(
         aFakeResponseWith({
           json: vi.fn().mockResolvedValue({ success: true, state }),
         }),
       );
 
-      await service.refreshTracker(liveTrackerContext, true, "session-start");
+      await service.refreshTracker(liveTrackerContext, true, "session-start", endDateTime);
 
       expect(fetch).toHaveBeenCalledWith("http://do/refresh", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ matchCompleted: true, expectedStartTime: "session-start" }),
+        body: JSON.stringify({ matchCompleted: true, expectedStartTime: "session-start", endDateTime }),
       });
     });
 

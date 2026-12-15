@@ -19,7 +19,7 @@ import { CURRENT_HCS_MAPS, HISTORICAL_HCS_MAPS } from "@guilty-spark/shared/halo
 import type { generateRoundRobinMapsFn } from "@guilty-spark/shared/halo/round-robin";
 import { HaloService } from "../halo";
 import type { CachedUserInfo, MatchPlayer } from "../types";
-import { FetchablePlaylist } from "../types";
+import { FetchablePlaylist, noMatchesInDateRangeError } from "../types";
 import type { DatabaseService } from "../../database/database";
 import { aFakeDatabaseServiceWith, aFakeDiscordAssociationsRow } from "../../database/fakes/database.fake";
 import {
@@ -104,6 +104,36 @@ describe("Halo service", () => {
       for (const [, init] of getMatchStatsSpy.mock.calls) {
         expect(init).toHaveProperty("cf.cacheTtlByStatus");
       }
+    });
+
+    it("identifies history outside the queue window as an empty result", async () => {
+      await haloService.getSeriesFromDiscordQueue(getNeatQueueSeriesData());
+      const queueData = getNeatQueueSeriesData();
+      queueData.startDateTime = new Date("2030-01-01T00:00:00.000Z");
+      queueData.endDateTime = new Date("2030-01-02T00:00:00.000Z");
+
+      await expect(haloService.getSeriesFromDiscordQueue(queueData)).rejects.toBe(noMatchesInDateRangeError);
+    });
+
+    it("identifies a cold empty history response for cached users as an empty result", async () => {
+      const queueData = getNeatQueueSeriesData();
+      const players = queueData.teams.flat();
+      vi.spyOn(databaseService, "getDiscordAssociations").mockResolvedValue(
+        players.map((player) =>
+          aFakeDiscordAssociationsRow({
+            DiscordId: player.id,
+            XboxId: `xuid-${player.id}`,
+            GamesRetrievable: GamesRetrievable.YES,
+            AssociationReason: AssociationReason.CONNECTED,
+          }),
+        ),
+      );
+      const getPlayerMatchesSpy = vi.spyOn(infiniteClient, "getPlayerMatches").mockResolvedValue([]);
+
+      await expect(haloService.getSeriesFromDiscordQueue(queueData, true, { bypassHistoryCache: true })).rejects.toBe(
+        noMatchesInDateRangeError,
+      );
+      expect(getPlayerMatchesSpy).toHaveBeenCalled();
     });
 
     it("keeps each game similarity association on its own xuid when cached and fetched users are reordered", async () => {
