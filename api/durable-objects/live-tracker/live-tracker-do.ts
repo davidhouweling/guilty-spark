@@ -1735,6 +1735,9 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       if (error instanceof EndUserError && error.errorType === EndUserErrorType.WARNING) {
         this.logService.warn("Warning while fetching series data", new Map([["error", error.message]]));
 
+        if (bypassHistoryCache) {
+          throw error;
+        }
         return Object.values(trackerState.discoveredMatches);
       }
       throw error;

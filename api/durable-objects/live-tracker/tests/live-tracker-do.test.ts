@@ -25,6 +25,7 @@ import { aGuildMemberWith, apiMessage, guild } from "../../../services/discord/f
 import { aFakeDiscordAssociationsRow, aFakeGuildConfigRow } from "../../../services/database/fakes/database.fake";
 import { MapsPostType } from "../../../services/database/types/guild_config";
 import { getMatchStats } from "../../../services/halo/fakes/data";
+import { noMatchError } from "../../../services/halo/types";
 import {
   aFakeConfiguredTeamContextWith,
   aFakeSeriesDetailMatchWith,
@@ -2328,6 +2329,20 @@ describe("LiveTrackerDO", () => {
       const trackerState = createMockTrackerState();
       storageGetSpy.mockResolvedValue(trackerState);
       vi.spyOn(services.haloService, "getSeriesFromDiscordQueue").mockRejectedValue(new Error("Network error"));
+
+      const response = await liveTrackerDO.fetch(
+        new Request("http://do/refresh", { method: "POST", body: JSON.stringify({ matchCompleted: true }) }),
+      );
+
+      expect(response.status).toBe(500);
+    });
+
+    it("reports warning failures as incomplete during a completion lookup", async () => {
+      const trackerState = createMockTrackerState();
+      trackerState.matchIds = ["known-match"];
+      trackerState.discoveredMatches = { "known-match": aMatchSummaryWith({ matchId: "known-match" }) };
+      storageGetSpy.mockResolvedValue(trackerState);
+      vi.spyOn(services.haloService, "getSeriesFromDiscordQueue").mockRejectedValue(noMatchError);
 
       const response = await liveTrackerDO.fetch(
         new Request("http://do/refresh", { method: "POST", body: JSON.stringify({ matchCompleted: true }) }),

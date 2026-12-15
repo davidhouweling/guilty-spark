@@ -893,6 +893,21 @@ describe("NeatQueueService Live Tracker Integration", () => {
       });
     });
 
+    it("marks final discovery incomplete when the completion refresh fails", async () => {
+      const state = aFakeLiveTrackerStateWith({ status: "active", matchIds: ["known-match"] });
+      getTrackerStatusSpy.mockResolvedValue({ state });
+      vi.spyOn(liveTrackerService, "refreshTracker").mockRejectedValue(
+        new Error("Failed to refresh live tracker: 500"),
+      );
+
+      await callMatchCompletedJob(mockMatchCompletedRequest);
+
+      expect(stopTrackerSpy).toHaveBeenCalledWith(expect.anything(), state.startTime, {
+        matchIds: [],
+        knownResultsIncomplete: true,
+      });
+    });
+
     it("does not use a replacement session's series data", async () => {
       const state = aFakeLiveTrackerStateWith({ status: "active", startTime: "original-session" });
       getTrackerStatusSpy.mockResolvedValue({ state });
