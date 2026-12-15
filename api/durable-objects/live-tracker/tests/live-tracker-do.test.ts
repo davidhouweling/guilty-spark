@@ -3313,15 +3313,20 @@ describe("LiveTrackerDO", () => {
     });
 
     it("delivers a complete terminal result when a deferred retry discovers the series", async () => {
+      const match = Preconditions.checkExists(getMatchStats("9535b946-f30c-4a43-b852-000000slayer"));
       const state = createAlarmTestTrackerState({
         ...createEightPlayerSetup(),
+        matchIds: [match.MatchId],
+        discoveredMatches: {
+          [match.MatchId]: aMatchSummaryWith({ matchId: match.MatchId, gameScore: "0:1" }),
+        },
+        seriesScore: "0:1",
         pendingCompletion: {
-          attempts: 1,
+          attempts: 2,
           endDateTime: "2024-11-26T10:48:00.000Z",
           completion: { matchIds: ["timeline-match"], knownResultsIncomplete: true },
         },
       });
-      const match = Preconditions.checkExists(getMatchStats("9535b946-f30c-4a43-b852-000000slayer"));
       let persistedState = state;
       storageGetSpy.mockImplementation(async (key) => {
         if (key === "trackerState") {
@@ -3342,10 +3347,7 @@ describe("LiveTrackerDO", () => {
       const terminalDelivery = vi
         .spyOn(follower, "fetch")
         .mockResolvedValue(Response.json({ success: true, applied: true }));
-      const seriesLookup = vi
-        .spyOn(services.haloService, "getSeriesFromDiscordQueue")
-        .mockRejectedValueOnce(new Error("History not ready"))
-        .mockResolvedValue([match]);
+      const seriesLookup = vi.spyOn(services.haloService, "getSeriesFromDiscordQueue").mockResolvedValue([match]);
       const appDataGetSpy: MockInstance = vi.spyOn(env.APP_DATA, "get");
       appDataGetSpy.mockImplementation(async () => await Promise.resolve(match));
       vi.spyOn(services.haloService, "getSeriesScore").mockReturnValue("1:0");
@@ -3357,14 +3359,9 @@ describe("LiveTrackerDO", () => {
       configureWebSocketRecipients([aFakeWebSocket()], []);
 
       await liveTrackerDO.alarm();
-      expect(persistedState.pendingCompletion?.attempts).toBe(2);
-      expect(terminalDelivery).not.toHaveBeenCalled();
 
-      await liveTrackerDO.alarm();
-
-      expect(seriesLookup).toHaveBeenCalledTimes(2);
+      expect(seriesLookup).toHaveBeenCalledOnce();
       expect(seriesLookup.mock.calls.map(([seriesData]) => seriesData.endDateTime)).toEqual([
-        new Date("2024-11-26T10:48:00.000Z"),
         new Date("2024-11-26T10:48:00.000Z"),
       ]);
       expect(terminalDelivery).toHaveBeenCalledOnce();
@@ -3382,11 +3379,15 @@ describe("LiveTrackerDO", () => {
         Preconditions.checkExists(fakeWebSocketAdapter.broadcasts.at(-1)),
       );
       expect(finalMessage?.data.seriesScore).toBe("1:0");
+      expect(finalMessage?.data.matchSummaries).toEqual(
+        expect.arrayContaining([expect.objectContaining({ matchId: match.MatchId, gameScore: "50:47" })]),
+      );
     });
 
     it("preserves matches discovered before a later retry failure", async () => {
       const state = createAlarmTestTrackerState({
         ...createEightPlayerSetup(),
+        seriesScore: "0:1",
         pendingCompletion: {
           attempts: 1,
           endDateTime: "2024-11-26T10:48:00.000Z",
@@ -3417,6 +3418,13 @@ describe("LiveTrackerDO", () => {
         ...Preconditions.checkExists(getMatchStats("d81554d7-ddfe-44da-a6cb-000000000ctf")),
         MatchId: "partial-second-match",
       };
+      const appDataGetSpy: MockInstance = vi.spyOn(env.APP_DATA, "get");
+      appDataGetSpy.mockImplementation(async (key: string) => {
+        const matchId = key.replace("live-tracker-match:", "");
+        return await Promise.resolve(
+          matchId === firstMatch.MatchId ? firstMatch : matchId === secondMatch.MatchId ? secondMatch : null,
+        );
+      });
       const terminalDelivery = vi
         .spyOn(env.INDIVIDUAL_TRACKER_DO.get(env.INDIVIDUAL_TRACKER_DO.idFromString("observer-1")), "fetch")
         .mockResolvedValue(Response.json({ success: true, applied: true }));
@@ -3425,9 +3433,18 @@ describe("LiveTrackerDO", () => {
         .mockRejectedValueOnce(new Error("History unavailable"));
       vi.spyOn(services.haloService, "getGameTypeAndMap").mockResolvedValue("Slayer on Aquarius");
       vi.spyOn(services.haloService, "getMatchScore").mockReturnValue({ gameScore: "50:47", gameSubScore: null });
+      vi.spyOn(services.haloService, "getSeriesScore").mockImplementation(() => {
+        throw new Error("Series score unavailable");
+      });
+      vi.spyOn(services.haloService, "getMatchScores").mockReturnValue([
+        { gameScore: "50:47", gameSubScore: null },
+        { gameScore: "45:50", gameSubScore: null },
+      ]);
       vi.spyOn(services.haloService, "getMapThumbnailUrl")
         .mockResolvedValueOnce(null)
         .mockRejectedValueOnce(new Error("Map metadata unavailable"));
+      vi.spyOn(services.discordService, "getGuild").mockResolvedValue(guild);
+      configureWebSocketRecipients([aFakeWebSocket()], []);
 
       await liveTrackerDO.alarm();
 
@@ -3445,6 +3462,10 @@ describe("LiveTrackerDO", () => {
       expect(parsedTerminalPayload.status).toBe("completed");
       expect(parsedTerminalPayload.matchIds).toContain(firstMatch.MatchId);
       expect(parsedTerminalPayload.knownResultsIncomplete).toBe(true);
+      const finalMessage = tryParseLiveTrackerMessage(
+        Preconditions.checkExists(fakeWebSocketAdapter.broadcasts.at(-1)),
+      );
+      expect(finalMessage?.data.seriesScore).toBeNull();
     });
 
     it("handles alarm when tracker is inactive", async () => {

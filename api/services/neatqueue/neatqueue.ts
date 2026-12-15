@@ -1339,7 +1339,7 @@ export class NeatQueueService {
     expectedStartTime: string | undefined,
     completion?: LiveTrackerCompletion,
     deferUntilDiscovery = false,
-    endDateTime?: string  ,
+    endDateTime?: string,
   ): Promise<void> {
     const { logService } = this;
 

@@ -300,7 +300,7 @@ export class LiveTrackerService {
     context: LiveTrackerContext,
     matchCompleted?: boolean,
     expectedStartTime?: string,
-    endDateTime?: string  ,
+    endDateTime?: string,
   ): Promise<LiveTrackerRefreshResponse> {
     this.logService.info("LiveTrackerService: Refreshing live tracker", this.createLogParams(context));
 

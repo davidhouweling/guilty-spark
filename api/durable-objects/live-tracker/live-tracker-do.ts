@@ -406,6 +406,10 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       );
     }
 
+    if (!discoverySucceeded) {
+      await this.recomputeDeferredCompletionSeriesScore(trackerState);
+    }
+
     try {
       if (discoverySucceeded) {
         await this.dispose(trackerState, "Deferred completion discovery succeeded", {
@@ -430,6 +434,22 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
           await this.setState(currentState);
         }
       }
+    }
+  }
+
+  private async recomputeDeferredCompletionSeriesScore(trackerState: LiveTrackerState): Promise<void> {
+    try {
+      await this.computeAndUpdateSeriesScore(trackerState);
+    } catch (error) {
+      trackerState.seriesScore = null;
+      this.logService.warn(
+        "Failed to recompute live tracker score after deferred discovery",
+        new Map([
+          ["queueNumber", trackerState.queueNumber.toString()],
+          ["error", String(error)],
+        ]),
+      );
+      Sentry.captureException(error);
     }
   }
 
@@ -1840,7 +1860,7 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
   private async fetchAndMergeSeriesData(
     trackerState: LiveTrackerState,
     bypassHistoryCache = false,
-    endDateTime?: Date  ,
+    endDateTime?: Date,
   ): Promise<LiveTrackerMatchSummary[]> {
     try {
       await hydrateMissingPlayerIdentities(trackerState, this.databaseService);
@@ -2600,8 +2620,13 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     const hasPersistedOnlyMatches = state.matchIds.some((matchId) => !terminatingMatchIds.has(matchId));
     state.matchIds = [...new Set([...terminatingState.matchIds, ...state.matchIds])];
     state.discoveredMatches = { ...terminatingState.discoveredMatches, ...state.discoveredMatches };
-    if (hasNewMatches) {
-      state.seriesScore = hasPersistedOnlyMatches ? null : terminatingState.seriesScore;
+    if (hasPersistedOnlyMatches) {
+      if (hasNewMatches || terminatingState.seriesScore == null) {
+        state.seriesScore = null;
+      }
+    } else {
+      state.seriesScore = terminatingState.seriesScore;
+      this.mergeTerminatingMatchScores(state, terminatingState);
     }
 
     for (const [playerId, terminatingCapture] of Object.entries(terminatingState.playersAssociationData)) {
@@ -2617,6 +2642,21 @@ export class LiveTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
         ...(persistedCapture ?? terminatingCapture),
         xboxId: terminatingCapture.xboxId,
         gamertag: persistedCapture?.gamertag ?? terminatingCapture.gamertag,
+      };
+    }
+  }
+
+  private mergeTerminatingMatchScores(state: LiveTrackerState, terminatingState: LiveTrackerState): void {
+    for (const matchId of state.matchIds) {
+      const terminatingMatch = terminatingState.discoveredMatches[matchId];
+      const persistedMatch = state.discoveredMatches[matchId];
+      if (terminatingMatch == null || persistedMatch == null) {
+        continue;
+      }
+      state.discoveredMatches[matchId] = {
+        ...persistedMatch,
+        gameScore: terminatingMatch.gameScore,
+        gameSubScore: terminatingMatch.gameSubScore,
       };
     }
   }
