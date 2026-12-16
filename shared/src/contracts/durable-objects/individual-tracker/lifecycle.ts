@@ -15,7 +15,15 @@ export const individualTrackerStateSchema = trackerStateSchema.extend({
   type: z.literal("user"),
   hasActiveSeries: z.boolean().optional(),
 });
-export type IndividualTrackerDoState = z.infer<typeof individualTrackerStateSchema>;
+export const individualTrackerNeatQueueStateSchema = trackerStateSchema.omit({ xuid: true, gamertag: true }).extend({
+  type: z.literal("neatqueue"),
+  hasActiveSeries: z.boolean().optional(),
+});
+export const individualTrackerDoStateSchema = z.discriminatedUnion("type", [
+  individualTrackerStateSchema,
+  individualTrackerNeatQueueStateSchema,
+]);
+export type IndividualTrackerDoState = z.infer<typeof individualTrackerDoStateSchema>;
 
 export const individualTrackerSeriesSeedSchema = z.object({
   queue: seriesQueueIdentitySchema.optional(),
@@ -30,23 +38,40 @@ export const individualTrackerSeriesSeedSchema = z.object({
 });
 export type IndividualTrackerSeriesSeed = z.infer<typeof individualTrackerSeriesSeedSchema>;
 
-export const individualTrackerStartRequestSchema = z.object({
-  // Source-only startup is not supported until its complete lifecycle is integrated.
-  type: z.literal("user").optional(),
-  userId: z.string(),
-  trackerId: z.string(),
-  xuid: z.string(),
-  gamertag: z.string(),
-  searchStartTime: z.string(),
-  seriesSeed: individualTrackerSeriesSeedSchema.optional(),
-  selection: selectMatchesRequestSchema.optional(),
-});
+export const individualTrackerStartRequestSchema = z
+  .object({
+    type: z.enum(["user", "neatqueue"]).optional(),
+    userId: z.string(),
+    trackerId: z.string(),
+    xuid: z.string().optional(),
+    gamertag: z.string().optional(),
+    searchStartTime: z.string(),
+    seriesSeed: individualTrackerSeriesSeedSchema.optional(),
+    selection: selectMatchesRequestSchema.optional(),
+  })
+  .superRefine((request, ctx) => {
+    if (request.type === "neatqueue") {
+      if (request.seriesSeed?.queue == null) {
+        ctx.addIssue({ code: "custom", message: "Source-only start requires a queued series seed" });
+      }
+      if (request.seriesSeed != null && Number.isNaN(Date.parse(request.seriesSeed.startedAt))) {
+        ctx.addIssue({ code: "custom", message: "Source-only start requires a valid startedAt timestamp" });
+      }
+      if (request.xuid != null || request.gamertag != null || request.selection != null) {
+        ctx.addIssue({ code: "custom", message: "Source-only start cannot include player identity or selection" });
+      }
+      return;
+    }
+    if (request.xuid == null || request.gamertag == null) {
+      ctx.addIssue({ code: "custom", message: "User start requires xuid and gamertag" });
+    }
+  });
 export type IndividualTrackerStartRequest = z.infer<typeof individualTrackerStartRequestSchema>;
 
 export const individualTrackerStartContract = defineContract(
   z.object({
     success: z.literal(true),
-    state: individualTrackerStateSchema,
+    state: individualTrackerDoStateSchema,
     importResult: trackerImportResultSchema.optional(),
   }),
 );

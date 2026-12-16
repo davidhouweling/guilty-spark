@@ -198,6 +198,26 @@ describe("IndividualTrackerDO", () => {
       expect(storageSetAlarmSpy).not.toHaveBeenCalled();
     });
 
+    let followerSpy: MockInstance<typeof services.liveTrackerService.updateObserverFollower>;
+    beforeEach(() => {
+      followerSpy = vi.spyOn(services.liveTrackerService, "updateObserverFollower").mockResolvedValue(undefined);
+    });
+    const sourceRequest = {
+      type: "neatqueue",
+      userId: "test-user-id",
+      trackerId: "source-tracker-id",
+      searchStartTime: "2024-11-26T10:00:00.000Z",
+      seriesSeed: {
+        queue: { guildId: "guild-1", queueNumber: 5 },
+        title: "Source Series",
+        subtitle: "Queue #5",
+        guildIconUrl: null,
+        startedAt: "2024-11-26T10:00:00.000Z",
+        teams: [],
+        matchIds: [],
+      },
+    };
+
     it("registers start lifetime before persisting and skips import when selection is omitted", async () => {
       const waitUntilSpy = vi.spyOn(mockState, "waitUntil");
       const response = await individualTrackerDO.fetch(
@@ -334,6 +354,215 @@ describe("IndividualTrackerDO", () => {
       expect(body.state.status).toBe("active");
       expect(body.state.gamertag).toBe("TestGamertag");
       expect(body.state.idleTimeoutHours).toBe(1);
+    });
+
+    it("initializes source-only state without player identity or participant polling", async () => {
+      const response = await individualTrackerDO.fetch(
+        new Request("http://do/start", {
+          method: "POST",
+          body: JSON.stringify(sourceRequest),
+        }),
+      );
+
+      expect(response.status).toBe(200);
+      const result = await individualTrackerStartContract.fromResponse(response);
+      expect(result.state).toMatchObject({
+        type: "neatqueue",
+        trackerId: "source-tracker-id",
+        status: "active",
+      });
+      expect(result.state).not.toHaveProperty("xuid");
+      expect(result.state).not.toHaveProperty("gamertag");
+      const persisted = lastPersistedState(storagePutSpy);
+      expect(persisted.type).toBe("neatqueue");
+      expect(persisted.xuid).toBeNull();
+      expect(persisted.gamertag).toBeNull();
+      expect(persisted.activeSeries?.followedSource).toBeDefined();
+      expect(followerSpy).toHaveBeenCalledExactlyOnceWith(
+        "guild-1",
+        5,
+        { startedAt: sourceRequest.seriesSeed.startedAt, followerId: mockState.id.toString() },
+        "register",
+      );
+
+      storageGetSpy.mockImplementation(async () => Promise.resolve(persisted));
+      const getPlayerMatchesSpy = vi.spyOn(ownerClient, "getPlayerMatches");
+      await individualTrackerDO.alarm();
+      expect(getPlayerMatchesSpy).not.toHaveBeenCalled();
+    });
+
+    it("rejects invalid source-only startedAt before persistence or alarm creation", async () => {
+      const response = await individualTrackerDO.fetch(
+        new Request("http://do/start", {
+          method: "POST",
+          body: JSON.stringify({ ...sourceRequest, seriesSeed: { ...sourceRequest.seriesSeed, startedAt: "invalid" } }),
+        }),
+      );
+
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: "Invalid start request" });
+      expect(storagePutSpy).not.toHaveBeenCalled();
+      expect(storageSetAlarmSpy).not.toHaveBeenCalled();
+    });
+
+    it("deduplicates the same source session and rejects replacement sessions", async () => {
+      await individualTrackerDO.fetch(
+        new Request("http://do/start", { method: "POST", body: JSON.stringify(sourceRequest) }),
+      );
+      const persisted = lastPersistedState(storagePutSpy);
+      storageGetSpy.mockImplementation(async () => Promise.resolve(persisted));
+
+      const duplicate = await individualTrackerDO.fetch(
+        new Request("http://do/start", { method: "POST", body: JSON.stringify(sourceRequest) }),
+      );
+      expect(duplicate.status).toBe(200);
+
+      const replacement = await individualTrackerDO.fetch(
+        new Request("http://do/start", {
+          method: "POST",
+          body: JSON.stringify({
+            ...sourceRequest,
+            seriesSeed: { ...sourceRequest.seriesSeed, startedAt: "2024-11-26T11:00:00.000Z" },
+          }),
+        }),
+      );
+      expect(replacement.status).toBe(409);
+      expect(await replacement.text()).toBe("Tracker session changed");
+      expect(followerSpy).toHaveBeenCalledOnce();
+    });
+
+    it("does not start when the source rejects registration for the session", async () => {
+      followerSpy.mockRejectedValue(new Error("Tracker session unavailable"));
+      const response = await individualTrackerDO.fetch(
+        new Request("http://do/start", { method: "POST", body: JSON.stringify(sourceRequest) }),
+      );
+      expect(response.status).toBe(500);
+      expect(storagePutSpy).not.toHaveBeenCalled();
+      expect(storageSetAlarmSpy).not.toHaveBeenCalled();
+    });
+
+    it("unregisters the source follower if the start state cannot be persisted", async () => {
+      storagePutSpy.mockRejectedValueOnce(new Error("storage unavailable"));
+      const response = await individualTrackerDO.fetch(
+        new Request("http://do/start", { method: "POST", body: JSON.stringify(sourceRequest) }),
+      );
+      expect(response.status).toBe(500);
+      expect(followerSpy).toHaveBeenCalledTimes(2);
+      expect(followerSpy).toHaveBeenLastCalledWith(
+        "guild-1",
+        5,
+        { startedAt: sourceRequest.seriesSeed.startedAt, followerId: mockState.id.toString() },
+        "unregister",
+      );
+      expect(storageSetAlarmSpy).not.toHaveBeenCalled();
+    });
+
+    it("persists source state before applying a terminal delivery racing registration", async () => {
+      storageGetSpy.mockImplementation(async () =>
+        Promise.resolve(storagePutSpy.mock.calls.length === 0 ? null : lastPersistedState(storagePutSpy)),
+      );
+      let terminal: Promise<Response> | undefined;
+      followerSpy.mockImplementation(async () => {
+        terminal = individualTrackerDO.fetch(
+          new Request("http://do/followed-terminal", {
+            method: "POST",
+            body: JSON.stringify({
+              ...sourceRequest.seriesSeed.queue,
+              status: "completed",
+              startedAt: sourceRequest.seriesSeed.startedAt,
+              lastUpdateTime: sourceRequest.seriesSeed.startedAt,
+              teams: [],
+              matchIds: [],
+              plannedMaps: [],
+              knownResultsIncomplete: false,
+            }),
+          }),
+        );
+        await Promise.resolve();
+      });
+      const response = await individualTrackerDO.fetch(
+        new Request("http://do/start", { method: "POST", body: JSON.stringify(sourceRequest) }),
+      );
+      expect(response.status).toBe(200);
+      expect(await (await Preconditions.checkExists(terminal)).json()).toEqual({ success: true, applied: true });
+      expect(lastPersistedState(storagePutSpy).completedSeries).toMatchObject([
+        { endReason: "completed", startedAt: sourceRequest.seriesSeed.startedAt },
+      ]);
+    });
+
+    it("registers before delayed nonempty seed hydration and retains a racing terminal result", async () => {
+      const hydrationStarted = Promise.withResolvers<boolean>();
+      const releaseHydration = Promise.withResolvers<boolean>();
+      storageGetSpy.mockImplementation(async () =>
+        Promise.resolve(storagePutSpy.mock.calls.length === 0 ? null : lastPersistedState(storagePutSpy)),
+      );
+      vi.spyOn(services.haloService, "getMatchDetails").mockImplementation(async () => {
+        hydrationStarted.resolve(true);
+        await releaseHydration.promise;
+        return [{ ...aFakeWinMatchStats(), MatchId: "seed-match" }];
+      });
+      vi.spyOn(services.haloService, "getMapName").mockResolvedValue("Recharge");
+      vi.spyOn(services.haloService, "getMapThumbnailUrlStrict").mockResolvedValue(null);
+      const start = individualTrackerDO.fetch(
+        new Request("http://do/start", {
+          method: "POST",
+          body: JSON.stringify({
+            ...sourceRequest,
+            seriesSeed: { ...sourceRequest.seriesSeed, matchIds: ["seed-match"] },
+          }),
+        }),
+      );
+      await hydrationStarted.promise;
+      expect(followerSpy).toHaveBeenCalledExactlyOnceWith(
+        "guild-1",
+        5,
+        { startedAt: sourceRequest.seriesSeed.startedAt, followerId: mockState.id.toString() },
+        "register",
+      );
+      const terminal = individualTrackerDO.fetch(
+        new Request("http://do/followed-terminal", {
+          method: "POST",
+          body: JSON.stringify({
+            ...sourceRequest.seriesSeed.queue,
+            startedAt: sourceRequest.seriesSeed.startedAt,
+            lastUpdateTime: sourceRequest.seriesSeed.startedAt,
+            status: "completed",
+            matchIds: ["seed-match"],
+            teams: [],
+            plannedMaps: [],
+            knownResultsIncomplete: false,
+          }),
+        }),
+      );
+      expect(storagePutSpy).not.toHaveBeenCalled();
+      releaseHydration.resolve(true);
+      expect((await start).status).toBe(200);
+      expect(await (await terminal).json()).toEqual({ success: true, applied: true });
+      expect(lastPersistedState(storagePutSpy)).toMatchObject({
+        selectedMatchIds: ["seed-match"],
+        completedSeries: [{ endReason: "completed", matchIds: ["seed-match"] }],
+      });
+      expect(storageDeleteAlarmSpy).toHaveBeenCalledOnce();
+      expect(getClientForUser).not.toHaveBeenCalled();
+    });
+
+    it("repairs a failed initial alarm on same-session retry without duplicate registration", async () => {
+      storageSetAlarmSpy.mockRejectedValueOnce(new Error("alarm unavailable"));
+      storageGetSpy.mockImplementation(async () =>
+        Promise.resolve(storagePutSpy.mock.calls.length === 0 ? null : lastPersistedState(storagePutSpy)),
+      );
+      const request = (): Request =>
+        new Request("http://do/start", { method: "POST", body: JSON.stringify(sourceRequest) });
+      expect((await individualTrackerDO.fetch(request())).status).toBe(500);
+      const started = lastPersistedState(storagePutSpy);
+      const retried = await individualTrackerDO.fetch(request());
+      expect(await individualTrackerStartContract.fromResponse(retried)).toMatchObject({
+        state: { trackerId: started.trackerId, startTime: started.startTime },
+      });
+      expect(storageSetAlarmSpy).toHaveBeenCalledTimes(2);
+      expect(storageSetAlarmSpy).toHaveBeenLastCalledWith(Date.now());
+      expect(followerSpy).toHaveBeenCalledOnce();
+      expect(storagePutSpy).toHaveBeenCalledOnce();
     });
 
     it("persists initial state with active status and zero check count", async () => {
@@ -4527,6 +4756,50 @@ describe("IndividualTrackerDO", () => {
       ]);
     });
 
+    it.each(["completed", "stopped"] as const)(
+      "persists a source-only %s terminal result and deletes the scheduled alarm",
+      async (status) => {
+        const state = aFakeIndividualTrackerInternalStateWith({
+          type: "neatqueue",
+          xuid: null,
+          gamertag: null,
+          activeSeries: {
+            queue,
+            followedSource: aFakeFollowedSourceWith({ matchIds: [] }),
+            title: "Source Series",
+            subtitle: "Queue #42",
+            guildIconUrl: null,
+            teams: [],
+            matchIds: [],
+            startedAt: source.startedAt,
+            isActive: true,
+          },
+        });
+        storageGetSpy.mockResolvedValue(state);
+
+        const response = await individualTrackerDO.fetch(
+          new Request("http://do/followed-terminal", {
+            method: "POST",
+            body: JSON.stringify({ ...source, matchIds: [], status, knownResultsIncomplete: false }),
+          }),
+        );
+
+        expect(await response.json()).toEqual({ success: true, applied: true });
+        const persisted = lastPersistedState(storagePutSpy);
+        expect(persisted.activeSeries).toBeUndefined();
+        expect(persisted.completedSeries?.[0]).toMatchObject({
+          isActive: false,
+          endReason: status,
+          followedSource: { terminalSnapshot: { status } },
+        });
+        expect(storageDeleteAlarmSpy).toHaveBeenCalledOnce();
+        expect(storageSetAlarmSpy).not.toHaveBeenCalled();
+        await individualTrackerDO.alarm();
+        expect(storageDeleteAlarmSpy).toHaveBeenCalledTimes(2);
+        expect(storageSetAlarmSpy).not.toHaveBeenCalled();
+      },
+    );
+
     it("does not replace the current series when the source is missing or fails", async () => {
       const activeSeries: ActiveSeries = {
         title: "Existing",
@@ -4580,6 +4853,7 @@ describe("IndividualTrackerDO", () => {
       const completed = Preconditions.checkExists(persisted.completedSeries?.[0]);
       expect(completed).toMatchObject({ isActive: false, endReason: "completed", matchIds: ["source-match"] });
       expect(completed.followedSource?.terminalSnapshot?.knownResultsIncomplete).toBe(false);
+      expect(storageDeleteAlarmSpy).not.toHaveBeenCalled();
     });
 
     it("retains an incomplete stopped series when final hydration fails", async () => {

@@ -5,10 +5,10 @@ import {
   statsHighlightItemSchema,
   trackerLiveViewSchema,
 } from "../../individual-tracker/view";
-import { individualTrackerStateSchema } from "./lifecycle";
+import { individualTrackerDoStateSchema } from "./lifecycle";
 
 export const individualTrackerStatusContract = defineContract(
-  z.object({ state: individualTrackerStateSchema.nullable() }),
+  z.object({ state: individualTrackerDoStateSchema.nullable() }),
 );
 export type IndividualTrackerStatusResponse = z.infer<typeof individualTrackerStatusContract.schema>;
 

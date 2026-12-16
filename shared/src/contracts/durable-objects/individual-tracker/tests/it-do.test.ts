@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  individualTrackerDoStateSchema,
   individualTrackerStartContract,
   individualTrackerStartRequestSchema,
   individualTrackerStateSchema,
@@ -46,6 +47,19 @@ describe("individualTrackerStateSchema", () => {
     expect(individualTrackerStateSchema.parse(validState)).toEqual(validState);
   });
 
+  it("parses source-only state without player identity", () => {
+    const sourceState = {
+      type: "neatqueue" as const,
+      userId: "u1",
+      trackerId: "source-t1",
+      status: "active" as const,
+      startTime: "2024-11-26T11:00:00.000Z",
+      lastUpdateTime: "2024-11-26T12:00:00.000Z",
+      idleTimeoutHours: 1,
+    };
+    expect(individualTrackerDoStateSchema.parse(sourceState)).toEqual(sourceState);
+  });
+
   it("accepts optional hasActiveSeries", () => {
     expect(individualTrackerStateSchema.parse({ ...validState, hasActiveSeries: true })).toMatchObject({
       hasActiveSeries: true,
@@ -65,9 +79,30 @@ describe("individualTrackerStartRequestSchema", () => {
     gamertag: "MyTag",
     searchStartTime: "2024-11-26T11:00:00.000Z",
   };
+  const sourceRequest = {
+    type: "neatqueue" as const,
+    userId: "u1",
+    trackerId: "source-t1",
+    searchStartTime: "2024-11-26T11:00:00.000Z",
+    seriesSeed: {
+      queue: { guildId: "guild-1", queueNumber: 5 },
+      title: "Source",
+      subtitle: "Queue",
+      guildIconUrl: null,
+      startedAt: "2024-11-26T11:00:00.000Z",
+      teams: [],
+      matchIds: [],
+    },
+  };
 
   it("parses a valid start request", () => {
     expect(individualTrackerStartRequestSchema.parse(validRequest)).toEqual(validRequest);
+  });
+
+  it("preserves user start parsing that ignores additional fields", () => {
+    expect(individualTrackerStartRequestSchema.parse({ ...validRequest, additionalField: "ignored" })).toEqual(
+      validRequest,
+    );
   });
 
   it("accepts an explicit user type and rejects source-only and unknown start types", () => {
@@ -86,6 +121,27 @@ describe("individualTrackerStartRequestSchema", () => {
         trackerId: "t1",
         gamertag: "MyTag",
         searchStartTime: "2024-11-26T11:00:00.000Z",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("accepts source-only start with queue seed and rejects player identity", () => {
+    expect(individualTrackerStartRequestSchema.parse(sourceRequest)).toEqual(sourceRequest);
+    expect(
+      individualTrackerStartRequestSchema.safeParse({
+        ...sourceRequest,
+        xuid: "synthetic-xuid",
+        gamertag: "Synthetic",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("validates source-only startedAt boundaries", () => {
+    expect(individualTrackerStartRequestSchema.safeParse(sourceRequest).success).toBe(true);
+    expect(
+      individualTrackerStartRequestSchema.safeParse({
+        ...sourceRequest,
+        seriesSeed: { ...sourceRequest.seriesSeed, startedAt: "not-a-timestamp" },
       }).success,
     ).toBe(false);
   });
