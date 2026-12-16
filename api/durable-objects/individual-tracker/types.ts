@@ -11,6 +11,7 @@ import type { TrackerImportResult } from "@guilty-spark/shared/contracts/individ
 import type { IndividualTrackerStatus } from "../../services/database/types/individual_trackers";
 
 export interface IndividualTrackerState {
+  type: "user";
   userId: string;
   trackerId: string;
   xuid: string;
