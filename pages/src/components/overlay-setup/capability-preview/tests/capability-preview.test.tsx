@@ -305,6 +305,13 @@ describe("CapabilityPreview", () => {
     await user.click(screen.getByRole("button", { name: "Viewer" }));
     expect(screen.getByRole("heading", { name: "Tracked Gameplay" })).toBeInTheDocument();
     const previewStage = screen.getByTestId("preview-stage");
+    const timelineHeaders = await screen.findAllByRole("button", { name: /^(Series|Match) / });
+    for (const header of timelineHeaders) {
+      const entry = header.parentElement?.parentElement;
+      if (entry != null) {
+        vi.spyOn(entry, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 300, 100, 100));
+      }
+    }
     previewStage.scrollTop = 300;
     fireEvent.scroll(previewStage);
     const jumpToLatestButton = screen.getByRole("button", { name: "Jump to latest" });

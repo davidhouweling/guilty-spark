@@ -1000,6 +1000,15 @@ describe("IndividualTrackerViewer", () => {
       />,
     );
 
+    const newestMatchHeader = screen.getByRole("button", { name: /Match / });
+    const newestEntry = newestMatchHeader.parentElement?.parentElement;
+    if (newestEntry == null) {
+      throw new Error("Expected the newest match entry to render");
+    }
+
+    const newestEntryBounds = vi
+      .spyOn(newestEntry, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(0, -300, 100, 100));
     Object.defineProperty(window, "scrollY", { value: 300, configurable: true });
     window.dispatchEvent(new Event("scroll"));
 
@@ -1022,6 +1031,7 @@ describe("IndividualTrackerViewer", () => {
     );
 
     expect(screen.getByText(/new\)/)).toBeInTheDocument();
+    newestEntryBounds.mockRestore();
   });
 
   it("tracks latest position within the configured scroll root", () => {
@@ -1029,7 +1039,11 @@ describe("IndividualTrackerViewer", () => {
     Object.defineProperty(window, "scrollY", { value: 300, configurable: true });
     const scrollRoot = document.createElement("div");
     const scrollRootRef = { current: scrollRoot };
-    const view = aFakeTrackerViewStateWith();
+    const view = aFakeTrackerViewStateWith({
+      hasActiveSeries: false,
+      matches: [aFakeTrackerMatchSummaryWith({ matchId: "latest" })],
+      series: [],
+    });
 
     render(
       <IndividualTrackerViewer
@@ -1048,16 +1062,122 @@ describe("IndividualTrackerViewer", () => {
 
     expect(screen.queryByRole("button", { name: "Jump to latest" })).not.toBeInTheDocument();
 
+    const latestMatchHeader = screen.getByRole("button", { name: /Match / });
+    const latestEntry = latestMatchHeader.parentElement?.parentElement;
+    if (latestEntry == null) {
+      throw new Error("Expected the latest series entry to render");
+    }
+    const latestEntryBounds = vi
+      .spyOn(latestEntry, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(0, 300, 100, 100));
+
     scrollRoot.scrollTop = 300;
     act(() => {
       scrollRoot.dispatchEvent(new Event("scroll"));
     });
     expect(screen.getByRole("button", { name: "Jump to latest" })).toBeInTheDocument();
+    latestEntryBounds.mockRestore();
 
     if (scrollYDescriptor === undefined) {
       Reflect.deleteProperty(window, "scrollY");
     } else {
       Object.defineProperty(window, "scrollY", scrollYDescriptor);
+    }
+  });
+
+  it("uses the newest timeline entry for jump and near-latest tracking", async () => {
+    const user = userEvent.setup();
+    const scrollIntoViewDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
+    const scrolledElements: HTMLElement[] = [];
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      configurable: true,
+      value: function (this: HTMLElement): void {
+        scrolledElements.push(this);
+      },
+    });
+
+    const olderOutcome = aFakeTrackerSeriesGroupWith({
+      id: "older-empty",
+      matchIds: [],
+      sourceOutcome: "stopped",
+      sourceStartedAt: "2024-01-01T10:15:04.5Z",
+    });
+    const newestMatch = aFakeTrackerMatchSummaryWith({
+      matchId: "newest",
+      mapName: "Newest",
+      startTime: "2024-01-01T10:15:04.550Z",
+    });
+    const initialView = aFakeTrackerViewStateWith({
+      matches: [newestMatch],
+      series: [olderOutcome],
+    });
+    const { rerender } = render(
+      <IndividualTrackerViewer
+        renderModel={aModel(initialView)}
+        connectionStatus="connected"
+        expandedEntryKeys={new Set()}
+        entryStates={new Map()}
+        canManage={true}
+        refreshPending={false}
+        onToggleEntry={() => undefined}
+        onBackToManage={() => undefined}
+        onRefresh={() => undefined}
+      />,
+    );
+
+    const newestMatchHeader = screen.getByRole("button", { name: /Match .*Newest/ });
+    const newestEntry = newestMatchHeader.parentElement?.parentElement;
+    if (newestEntry == null) {
+      throw new Error("Expected the newest match entry to render");
+    }
+
+    const newestEntryBounds = vi
+      .spyOn(newestEntry, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(0, 300, 100, 100));
+    act(() => {
+      window.dispatchEvent(new Event("scroll"));
+    });
+
+    await user.click(screen.getByRole("button", { name: "Jump to latest" }));
+    expect(scrolledElements).toEqual([newestEntry]);
+
+    newestEntryBounds.mockReturnValue(new DOMRect(0, -300, 100, 100));
+    act(() => {
+      window.dispatchEvent(new Event("scroll"));
+    });
+
+    const middleOutcome = aFakeTrackerSeriesGroupWith({
+      id: "middle-empty",
+      matchIds: [],
+      sourceOutcome: "stopped",
+      sourceStartedAt: "2024-01-01T10:15:04.525Z",
+    });
+    const grownView = aFakeTrackerViewStateWith({
+      matches: [newestMatch],
+      series: [olderOutcome, middleOutcome],
+    });
+    rerender(
+      <IndividualTrackerViewer
+        renderModel={aModel(grownView)}
+        connectionStatus="connected"
+        expandedEntryKeys={new Set()}
+        entryStates={new Map()}
+        canManage={true}
+        refreshPending={false}
+        onToggleEntry={() => undefined}
+        onBackToManage={() => undefined}
+        onRefresh={() => undefined}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "Jump to latest (1 new)" })).toBeInTheDocument();
+    expect(scrolledElements).toEqual([newestEntry]);
+    newestEntryBounds.mockRestore();
+
+    if (scrollIntoViewDescriptor === undefined) {
+      Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+    } else {
+      Object.defineProperty(HTMLElement.prototype, "scrollIntoView", scrollIntoViewDescriptor);
     }
   });
 

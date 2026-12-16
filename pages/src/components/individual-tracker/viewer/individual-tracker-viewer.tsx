@@ -73,9 +73,15 @@ function entryKey(item: ViewerTimelineItem): string {
   return `series:${item.series.id}`;
 }
 
-function isNearLatest(scrollRoot: HTMLElement | null): boolean {
+function isNearLatest(scrollRoot: HTMLElement | null, latestEntry: HTMLElement | null): boolean {
   const threshold = 200;
-  return (scrollRoot?.scrollTop ?? window.scrollY) <= threshold;
+  if (latestEntry == null) {
+    return (scrollRoot?.scrollTop ?? window.scrollY) <= threshold;
+  }
+
+  const latestEntryTop = latestEntry.getBoundingClientRect().top;
+  const scrollRootTop = scrollRoot?.getBoundingClientRect().top ?? 0;
+  return Math.abs(latestEntryTop - scrollRootTop) <= threshold;
 }
 
 function statusLabel(status: TrackerStatus): string {
@@ -147,6 +153,30 @@ function parseDate(value: string | null): Date | null {
 
   const date = parseISO(value);
   return isValid(date) ? date : null;
+}
+
+function latestTimelineEntryKey(timeline: readonly ViewerTimelineItem[]): string | null {
+  const firstItem = timeline.at(0);
+  if (firstItem == null) {
+    return null;
+  }
+
+  let latestItem = firstItem;
+  let latestStartTime = parseDate(firstItem.type === "match" ? firstItem.match.startTime : firstItem.series.startTime);
+
+  for (const item of timeline) {
+    const startTime = parseDate(item.type === "match" ? item.match.startTime : item.series.startTime);
+    if (startTime == null) {
+      continue;
+    }
+
+    if (latestStartTime == null || startTime.getTime() > latestStartTime.getTime()) {
+      latestItem = item;
+      latestStartTime = startTime;
+    }
+  }
+
+  return entryKey(latestItem);
 }
 
 function preSeriesStatusMessage(totalTrackedMatches: number): string {
@@ -257,6 +287,7 @@ export function IndividualTrackerViewer({
   } = useRotatingBackgroundTick();
 
   const { timeline } = renderModel;
+  const latestEntryKey = useMemo(() => latestTimelineEntryKey(timeline), [timeline]);
 
   function getEntryBodyRef(key: string): React.RefObject<HTMLDivElement | null> {
     const existingRef = entryBodyRefs.current.get(key);
@@ -277,7 +308,7 @@ export function IndividualTrackerViewer({
     const scrollRoot = scrollRootRef?.current ?? null;
     const scrollTarget = scrollRoot ?? window;
     function onScrollOrResize(): void {
-      const nearLatest = isNearLatest(scrollRoot);
+      const nearLatest = isNearLatest(scrollRoot, latestEntryRef.current);
       nearLatestRef.current = nearLatest;
       setIsNearLatestNow(nearLatest);
       if (nearLatest) {
@@ -409,7 +440,7 @@ export function IndividualTrackerViewer({
               const key = entryKey(item);
               const isExpanded = expandedEntryKeys.has(key);
               const state = entryStates.get(key);
-              const isLatest = index === 0;
+              const isLatest = key === latestEntryKey;
 
               if (item.type === "match") {
                 const { match } = item;
