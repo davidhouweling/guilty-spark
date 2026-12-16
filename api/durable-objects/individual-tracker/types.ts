@@ -11,7 +11,11 @@ import type { TrackerImportResult } from "@guilty-spark/shared/contracts/individ
 import type { IndividualTrackerDoState } from "@guilty-spark/shared/contracts/durable-objects/individual-tracker/lifecycle";
 import type { IndividualTrackerStatus } from "../../services/database/types/individual_trackers";
 
-export type IndividualTrackerState = IndividualTrackerDoState;
+export interface IndividualTrackerState extends Omit<IndividualTrackerDoState, "type" | "xuid" | "gamertag"> {
+  type: "user" | "neatqueue";
+  xuid: string | null;
+  gamertag: string | null;
+}
 
 export interface IndividualTrackerMatchSummary {
   matchId: string;
@@ -241,7 +245,7 @@ export interface ActiveSeriesContext {
 export interface IndividualTrackerViewState {
   trackerId: string;
   displayName: string;
-  gamertag: string;
+  gamertag: string | null;
   status: IndividualTrackerStatus;
   matches: IndividualTrackerViewMatch[];
   series: IndividualTrackerSeriesGroup[];

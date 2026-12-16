@@ -13,6 +13,9 @@ export function getActiveMatchIds(state: IndividualTrackerInternalState): Set<st
 }
 
 export function accumulatePlayerStats(state: IndividualTrackerInternalState, matchStats: MatchStats): boolean {
+  if (state.type === "neatqueue" || state.xuid == null) {
+    return false;
+  }
   const next = accumulateMatchStatsForPlayer(state.accumulatedPlayerTotals, matchStats, state.xuid);
   if (next == null) {
     return false;
