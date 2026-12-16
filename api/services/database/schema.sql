@@ -182,6 +182,8 @@ CREATE INDEX IF NOT EXISTS IdxLeaderboardSeriesGuildCompletedAt
     ON LeaderboardSeries (GuildId, CompletedAt DESC);
 CREATE INDEX IF NOT EXISTS IdxLeaderboardSeriesGuildQueueCompletedAt
     ON LeaderboardSeries (GuildId, QueueChannelId, CompletedAt DESC);
+CREATE INDEX IF NOT EXISTS idx_leaderboardseries_guild_completedat_channel
+    ON LeaderboardSeries (GuildId, CompletedAt, QueueChannelId);
 
 CREATE TABLE IF NOT EXISTS LeaderboardSeriesPlayers (
     GuildId TEXT NOT NULL,
@@ -277,6 +279,8 @@ CREATE INDEX IF NOT EXISTS IdxLeaderboardGamePlayersGuildQueueXuid
     ON LeaderboardGamePlayers (GuildId, QueueChannelId, XboxXuid);
 CREATE INDEX IF NOT EXISTS IdxLeaderboardGamePlayersGuildQueueDiscord
     ON LeaderboardGamePlayers (GuildId, QueueChannelId, DiscordUserId);
+CREATE INDEX IF NOT EXISTS idx_leaderboardgameplayers_guild_xuid_channel
+    ON LeaderboardGamePlayers (GuildId, XboxXuid, QueueChannelId);
 
 CREATE TABLE IF NOT EXISTS MatchKillMatrix (
     MatchId TEXT NOT NULL,
