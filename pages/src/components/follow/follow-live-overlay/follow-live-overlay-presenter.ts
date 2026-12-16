@@ -50,10 +50,10 @@ export class FollowLiveOverlayPresenter extends FollowLiveBasePresenter {
 
   private getOverlayTitle(gamertag: string, directory: FollowLiveOverlayPresentOpts["directory"]): string {
     const liveTracker = this.getLiveTracker(directory);
-    if (liveTracker == null || liveTracker.gamertag === gamertag) {
+    if (liveTracker == null || liveTracker.displayName === gamertag) {
       return `${gamertag} overlay - Guilty Spark`;
     }
 
-    return `${gamertag}: ${liveTracker.gamertag} overlay - Guilty Spark`;
+    return `${gamertag}: ${liveTracker.displayName} overlay - Guilty Spark`;
   }
 }
