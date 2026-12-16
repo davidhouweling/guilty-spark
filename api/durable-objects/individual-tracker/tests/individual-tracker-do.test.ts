@@ -5130,18 +5130,24 @@ describe("IndividualTrackerDO", () => {
       expect(state.activeSeries).toBeUndefined();
     });
 
-    it("keeps a late completed-source match out of a new ordinary series", async () => {
+    it.each(["terminal", "lookup-exhaustion"])("keeps %s source matches out of a new series", async (ending) => {
       const state = aFakeIndividualTrackerInternalStateWith({ searchStartTime: "2024-11-26T11:00:00.000Z" });
       storageGetSpy.mockResolvedValue(state);
-      vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+      const snapshot = vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
       vi.spyOn(services.haloService, "getMatchDetails").mockRejectedValue(new Error("unavailable"));
       await individualTrackerDO.fetch(followRequest());
-      await individualTrackerDO.fetch(
-        new Request("http://do/followed-terminal", {
-          method: "POST",
-          body: JSON.stringify({ ...source, status: "completed", knownResultsIncomplete: false }),
-        }),
-      );
+      if (ending === "lookup-exhaustion") {
+        Preconditions.checkExists(state.activeSeries?.followedSource).consecutiveLookupFailures = 2;
+        snapshot.mockResolvedValueOnce(null);
+        await individualTrackerDO.alarm();
+      } else {
+        await individualTrackerDO.fetch(
+          new Request("http://do/followed-terminal", {
+            method: "POST",
+            body: JSON.stringify({ ...source, status: "completed", knownResultsIncomplete: false }),
+          }),
+        );
+      }
       const retained = lastPersistedState(storagePutSpy).completedSeries?.slice();
 
       const response = await individualTrackerDO.fetch(
@@ -5173,22 +5179,29 @@ describe("IndividualTrackerDO", () => {
       expect(state.completedSeries).toEqual(retained);
     });
 
-    it("does not overwrite a retained terminal series with a later ended nudge", async () => {
+    it.each(["terminal", "lookup-exhaustion"])("preserves %s results after an ended nudge", async (ending) => {
       const state = aFakeIndividualTrackerInternalStateWith();
       storageGetSpy.mockResolvedValue(state);
-      vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+      const snapshot = vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
       vi.spyOn(services.haloService, "getMatchDetails").mockResolvedValue([
         { ...aFakeWinMatchStats(), MatchId: "source-match" },
       ]);
       vi.spyOn(services.haloService, "getMapName").mockResolvedValue("Recharge");
       vi.spyOn(services.haloService, "getMapThumbnailUrlStrict").mockResolvedValue(null);
       await individualTrackerDO.fetch(followRequest());
-      await individualTrackerDO.fetch(
-        new Request("http://do/followed-terminal", {
-          method: "POST",
-          body: JSON.stringify({ ...source, status: "stopped", knownResultsIncomplete: false }),
-        }),
-      );
+      if (ending === "lookup-exhaustion") {
+        await individualTrackerDO.alarm();
+        Preconditions.checkExists(state.activeSeries?.followedSource).consecutiveLookupFailures = 2;
+        snapshot.mockResolvedValueOnce(null);
+        await individualTrackerDO.alarm();
+      } else {
+        await individualTrackerDO.fetch(
+          new Request("http://do/followed-terminal", {
+            method: "POST",
+            body: JSON.stringify({ ...source, status: "stopped", knownResultsIncomplete: false }),
+          }),
+        );
+      }
 
       const response = await individualTrackerDO.fetch(
         new Request("http://do/nudge", {
@@ -5200,7 +5213,10 @@ describe("IndividualTrackerDO", () => {
       expect(response.status).toBe(200);
       const completed = Preconditions.checkExists(lastPersistedState(storagePutSpy).completedSeries?.[0]);
       expect(completed.matchIds).toEqual(["source-match"]);
-      expect(completed.followedSource?.terminalSnapshot?.matchIds).toEqual(["source-match"]);
+      expect(completed.followedSource?.matchIds).toEqual(["source-match"]);
+      expect(completed.followedSource?.terminalSnapshot?.matchIds).toEqual(
+        ending === "terminal" ? ["source-match"] : undefined,
+      );
     });
 
     it("ignores terminal delivery for a different source session", async () => {
@@ -5439,7 +5455,10 @@ describe("IndividualTrackerDO", () => {
       });
       await individualTrackerDO.alarm();
 
-      expect(state.activeSeries).toEqual(originalSeries);
+      expect(state.activeSeries).toEqual({
+        ...originalSeries,
+        followedSource: { ...originalSeries?.followedSource, consecutiveLookupFailures: 1 },
+      });
       expect(matchSpy).not.toHaveBeenCalled();
       expect(state.errorState.consecutiveErrors).toBe(1);
 
@@ -5450,6 +5469,218 @@ describe("IndividualTrackerDO", () => {
       expect(state.activeSeries?.matchIds).toEqual(["source-match"]);
       expect(state.errorState.consecutiveErrors).toBe(0);
     });
+
+    it.each(["neatqueue", "user"] as const)(
+      "stops following after three failed lookups across reconstruction and refresh for %s",
+      async (type) => {
+        let state = aFakeIndividualTrackerInternalStateWith({
+          type,
+          xuid: type === "neatqueue" ? null : "123",
+          gamertag: type === "neatqueue" ? null : "Player",
+          matchIds: ["source-match"],
+          selectedMatchIds: ["source-match"],
+          discoveredMatches: {
+            "source-match": aFakeIndividualTrackerMatchSummaryWith({ matchId: "source-match" }),
+          },
+        });
+        storageGetSpy.mockImplementation(async () => Promise.resolve(structuredClone(state)));
+        storagePutSpy.mockImplementation(async (_key, value) => {
+          state = structuredClone(value);
+          return Promise.resolve();
+        });
+        const snapshot = vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+        const socket = aFakeWebSocketHibernationAdapter();
+        let tracker = new IndividualTrackerDO(mockState, env, () => services, socket);
+        await tracker.fetch(followRequest());
+        const series = Preconditions.checkExists(state.activeSeries);
+        series.matchIds = ["source-match"];
+        series.title = "Local title";
+        Preconditions.checkExists(series.followedSource).teamNameOverrides = [{ id: 0, name: "Local name" }];
+        const observed = structuredClone(series);
+        snapshot.mockClear().mockResolvedValue(null);
+
+        await tracker.alarm();
+        expect(state.activeSeries?.followedSource?.consecutiveLookupFailures).toBe(1);
+        expect(storageSetAlarmSpy).toHaveBeenLastCalledWith(Date.now() + 60_000);
+        tracker = new IndividualTrackerDO(mockState, env, () => services, socket);
+        await tracker.fetch(new Request("http://do/refresh", { method: "POST" }));
+        expect(state.activeSeries?.followedSource?.consecutiveLookupFailures).toBe(2);
+        expect(storageSetAlarmSpy).toHaveBeenLastCalledWith(Date.now() + 90_000);
+        tracker = new IndividualTrackerDO(mockState, env, () => services, socket);
+        socket.broadcasts.length = 0;
+        const broadcast = vi.spyOn(socket, "broadcast");
+        await tracker.alarm();
+
+        expect(state.activeSeries).toBeUndefined();
+        expect(state.completedSeries).toEqual([
+          {
+            ...observed,
+            isActive: false,
+            endReason: "stopped",
+            followedSource: { ...observed.followedSource, consecutiveLookupFailures: 3 },
+          },
+        ]);
+        expect(state.status).toBe("active");
+        expect(state.selectedMatchIds).toEqual(["source-match"]);
+        expect(state.discoveredMatches["source-match"]).toBeDefined();
+        expect(storageDeleteSpy).not.toHaveBeenCalled();
+        expect(broadcast).toHaveBeenCalledOnce();
+        expect(Preconditions.checkExists(storagePutSpy.mock.invocationCallOrder.at(-1))).toBeLessThan(
+          Preconditions.checkExists(broadcast.mock.invocationCallOrder[0]),
+        );
+        const alarmCount = storageSetAlarmSpy.mock.calls.length;
+        await tracker.alarm();
+        expect(snapshot).toHaveBeenCalledTimes(3);
+        expect(state.checkCount).toBe(type === "user" ? 4 : 0);
+        expect(storageSetAlarmSpy).toHaveBeenCalledTimes(alarmCount + (type === "user" ? 1 : 0));
+        expect(storageDeleteAlarmSpy.mock.calls.length > 0).toBe(type === "neatqueue");
+        expect((await tracker.fetch(new Request("http://do/resume-series", { method: "POST" }))).status).toBe(422);
+        const view: IndividualTrackerViewStateResponse = await (
+          await tracker.fetch(new Request("http://do/view-state"))
+        ).json();
+        expect(view.state?.hasRecentCompletedSeries).toBe(false);
+        expect(view.state?.series[0]).toMatchObject({ sourceOutcome: "stopped", title: "Local title" });
+      },
+    );
+
+    it.each(["neatqueue", "user"] as const)(
+      "resets consecutive failures before failed hydration and recovers polling for %s",
+      async (type) => {
+        const state = aFakeIndividualTrackerInternalStateWith({ type });
+        storageGetSpy.mockResolvedValue(state);
+        const snapshot = vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+        await individualTrackerDO.fetch(followRequest());
+        snapshot.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+        await individualTrackerDO.alarm();
+        await individualTrackerDO.alarm();
+        expect(state.activeSeries?.followedSource?.consecutiveLookupFailures).toBe(2);
+        const details = vi.spyOn(services.haloService, "getMatchDetails").mockRejectedValue(new Error("Halo down"));
+        await individualTrackerDO.alarm();
+        await individualTrackerDO.alarm();
+        await individualTrackerDO.alarm();
+        expect(state.activeSeries?.followedSource?.consecutiveLookupFailures).toBe(0);
+        expect(state.completedSeries ?? []).toEqual([]);
+        expect(details).toHaveBeenCalled();
+        snapshot.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+        await individualTrackerDO.alarm();
+        await individualTrackerDO.alarm();
+        expect(state.activeSeries?.followedSource?.consecutiveLookupFailures).toBe(2);
+        details.mockResolvedValue([{ ...aFakeWinMatchStats(), MatchId: "source-match" }]);
+        vi.spyOn(services.haloService, "getMapName").mockResolvedValue("Recharge");
+        vi.spyOn(services.haloService, "getMapThumbnailUrlStrict").mockResolvedValue(null);
+        await individualTrackerDO.alarm();
+        expect(state.activeSeries?.followedSource?.consecutiveLookupFailures).toBe(0);
+        expect(state.activeSeries?.matchIds).toEqual(["source-match"]);
+        expect(storageSetAlarmSpy).toHaveBeenLastCalledWith(Date.now() + 22_000);
+      },
+    );
+
+    it.each([
+      { ...source, queueNumber: 43 },
+      { ...source, startedAt: "2024-11-26T12:00:00.000Z" },
+    ])("counts a mismatched snapshot without adopting it: %s", async (mismatched) => {
+      const state = aFakeIndividualTrackerInternalStateWith();
+      storageGetSpy.mockResolvedValue(state);
+      const snapshot = vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+      await individualTrackerDO.fetch(followRequest());
+      const original = structuredClone(state.activeSeries);
+      snapshot.mockResolvedValue(mismatched);
+      await individualTrackerDO.alarm();
+      expect(state.activeSeries).toEqual({
+        ...original,
+        followedSource: { ...original?.followedSource, consecutiveLookupFailures: 1 },
+      });
+    });
+
+    it.each([new Error("Request rejected"), new SyntaxError("Malformed snapshot JSON")])(
+      "counts rejected or malformed source lookups: %s",
+      async (error) => {
+        const state = aFakeIndividualTrackerInternalStateWith();
+        storageGetSpy.mockResolvedValue(state);
+        const snapshot = vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+        await individualTrackerDO.fetch(followRequest());
+        snapshot.mockRejectedValue(error);
+        await individualTrackerDO.alarm();
+        expect(state.activeSeries?.followedSource?.consecutiveLookupFailures).toBe(1);
+      },
+    );
+
+    it("does not charge player poll failures to the source lookup budget", async () => {
+      const state = aFakeIndividualTrackerInternalStateWith();
+      storageGetSpy.mockResolvedValue(state);
+      const snapshot = vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+      await individualTrackerDO.fetch(followRequest());
+      ownerClient.getPlayerMatches.mockRejectedValue(new Error("Player history unavailable"));
+      snapshot.mockResolvedValue(null);
+      await individualTrackerDO.alarm();
+      await individualTrackerDO.alarm();
+      expect(state.activeSeries?.followedSource?.consecutiveLookupFailures).toBe(2);
+      expect(state.completedSeries ?? []).toEqual([]);
+    });
+
+    it.each(["storage", "broadcast"])("does not charge %s errors to the source lookup budget", async (failure) => {
+      const state = aFakeIndividualTrackerInternalStateWith({ type: "neatqueue" });
+      storageGetSpy.mockResolvedValue(state);
+      const snapshot = vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+      const socket = aFakeWebSocketHibernationAdapter();
+      const tracker = new IndividualTrackerDO(mockState, env, () => services, socket);
+      await tracker.fetch(followRequest());
+      snapshot.mockResolvedValue({ ...source, matchIds: [] });
+      if (failure === "storage") {
+        storagePutSpy.mockRejectedValueOnce(new Error("Storage unavailable"));
+      } else {
+        vi.spyOn(socket, "broadcast").mockImplementationOnce(() => {
+          throw new Error("Broadcast unavailable");
+        });
+      }
+      const response = await tracker.fetch(new Request("http://do/refresh", { method: "POST" }));
+      expect(response.status).toBe(failure === "storage" ? 500 : 200);
+      expect(state.activeSeries?.followedSource?.consecutiveLookupFailures).toBe(0);
+      expect(state.completedSeries ?? []).toEqual([]);
+    });
+
+    it.each(["terminal-first", "lookup-first"])(
+      "serializes terminal delivery against exhaustion: %s",
+      async (order) => {
+        const state = aFakeIndividualTrackerInternalStateWith({ type: "neatqueue" });
+        storageGetSpy.mockResolvedValue(state);
+        const snapshot = vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
+        await individualTrackerDO.fetch(followRequest());
+        Preconditions.checkExists(state.activeSeries?.followedSource).consecutiveLookupFailures = 2;
+        const terminal = async (): Promise<Response> =>
+          individualTrackerDO.fetch(
+            new Request("http://do/followed-terminal", {
+              method: "POST",
+              body: JSON.stringify({ ...source, matchIds: [], status: "completed", knownResultsIncomplete: false }),
+            }),
+          );
+        let response: Response;
+        snapshot.mockClear();
+        if (order === "terminal-first") {
+          response = await terminal();
+          await individualTrackerDO.alarm();
+        } else {
+          const entered = Promise.withResolvers<boolean>();
+          const release = Promise.withResolvers<boolean>();
+          snapshot.mockImplementationOnce(async () => {
+            entered.resolve(true);
+            await release.promise;
+            return null;
+          });
+          const alarm = individualTrackerDO.alarm();
+          await entered.promise;
+          const delivery = terminal();
+          release.resolve(true);
+          await alarm;
+          response = await delivery;
+        }
+        expect(await response.json()).toEqual({ success: true, applied: order === "terminal-first" });
+        expect(state.completedSeries?.[0]?.endReason).toBe(order === "terminal-first" ? "completed" : "stopped");
+        expect(state.activeSeries).toBeUndefined();
+        expect(snapshot).toHaveBeenCalledTimes(order === "terminal-first" ? 0 : 1);
+        expect(storageDeleteAlarmSpy).toHaveBeenCalled();
+      },
+    );
 
     it("repairs an incomplete deselected summary without changing its selection or discovery time", async () => {
       const state = aFakeIndividualTrackerInternalStateWith({

@@ -98,6 +98,8 @@ export interface ActiveSeries {
         sourceSubtitle: string | null;
         sourceTeamNames: { id: number; name: string }[];
         teamNameOverrides: { id: number; name: string }[];
+        // Session-scoped lookup failures exclude match hydration and personal polling.
+        consecutiveLookupFailures?: number | undefined;
         terminalSnapshot?: LiveTrackerTerminalObserverSnapshot | undefined;
       }
     | undefined;
