@@ -5,7 +5,7 @@ import { trackerViewStateSchema } from "./view";
 
 export const trackerDirectoryEntrySchema = trackerViewStateSchema
   .omit({ streamerSettings: true })
-  .extend({ type: z.literal("user") });
+  .extend({ type: z.literal("user").default("user") });
 export type TrackerDirectoryEntry = z.infer<typeof trackerDirectoryEntrySchema>;
 
 export const trackerDirectorySchema = z.object({
