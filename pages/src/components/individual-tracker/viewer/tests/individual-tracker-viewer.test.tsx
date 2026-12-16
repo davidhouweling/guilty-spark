@@ -1034,10 +1034,12 @@ describe("IndividualTrackerViewer", () => {
     newestEntryBounds.mockRestore();
   });
 
-  it("tracks latest position within the configured scroll root", () => {
+  it("tracks the reachable latest position in unscaled scroll-root coordinates", () => {
     const scrollYDescriptor = Object.getOwnPropertyDescriptor(window, "scrollY");
     Object.defineProperty(window, "scrollY", { value: 300, configurable: true });
     const scrollRoot = document.createElement("div");
+    Object.defineProperty(scrollRoot, "clientHeight", { configurable: true, value: 100 });
+    Object.defineProperty(scrollRoot, "scrollHeight", { configurable: true, value: 400 });
     const scrollRootRef = { current: scrollRoot };
     const view = aFakeTrackerViewStateWith({
       hasActiveSeries: false,
@@ -1065,17 +1067,32 @@ describe("IndividualTrackerViewer", () => {
     const latestMatchHeader = screen.getByRole("button", { name: /Match / });
     const latestEntry = latestMatchHeader.parentElement?.parentElement;
     if (latestEntry == null) {
-      throw new Error("Expected the latest series entry to render");
+      throw new Error("Expected the latest match entry to render");
     }
+    const scrollRootBounds = vi
+      .spyOn(scrollRoot, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(0, 0, 1920, 200));
     const latestEntryBounds = vi
       .spyOn(latestEntry, "getBoundingClientRect")
       .mockReturnValue(new DOMRect(0, 300, 100, 100));
+
+    act(() => {
+      scrollRoot.dispatchEvent(new Event("scroll"));
+    });
+    expect(screen.queryByRole("button", { name: "Jump to latest" })).not.toBeInTheDocument();
+
+    latestEntryBounds.mockReturnValue(new DOMRect(0, 500, 100, 100));
+    act(() => {
+      scrollRoot.dispatchEvent(new Event("scroll"));
+    });
+    expect(screen.getByRole("button", { name: "Jump to latest" })).toBeInTheDocument();
 
     scrollRoot.scrollTop = 300;
     act(() => {
       scrollRoot.dispatchEvent(new Event("scroll"));
     });
-    expect(screen.getByRole("button", { name: "Jump to latest" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Jump to latest" })).not.toBeInTheDocument();
+    scrollRootBounds.mockRestore();
     latestEntryBounds.mockRestore();
 
     if (scrollYDescriptor === undefined) {

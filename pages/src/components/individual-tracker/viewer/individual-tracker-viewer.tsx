@@ -73,6 +73,10 @@ function entryKey(item: ViewerTimelineItem): string {
   return `series:${item.series.id}`;
 }
 
+function clampScrollOffset(targetOffset: number, maxOffset: number): number {
+  return Math.min(Math.max(targetOffset, 0), Math.max(maxOffset, 0));
+}
+
 function isNearLatest(scrollRoot: HTMLElement | null, latestEntry: HTMLElement | null): boolean {
   const threshold = 200;
   if (latestEntry == null) {
@@ -80,8 +84,20 @@ function isNearLatest(scrollRoot: HTMLElement | null, latestEntry: HTMLElement |
   }
 
   const latestEntryTop = latestEntry.getBoundingClientRect().top;
-  const scrollRootTop = scrollRoot?.getBoundingClientRect().top ?? 0;
-  return Math.abs(latestEntryTop - scrollRootTop) <= threshold;
+  if (scrollRoot == null) {
+    const targetOffset = latestEntryTop + window.scrollY;
+    const maxOffset = document.documentElement.scrollHeight - window.innerHeight;
+    const reachableTarget = clampScrollOffset(targetOffset, maxOffset);
+    return Math.abs(window.scrollY - reachableTarget) <= threshold;
+  }
+
+  const scrollRootBounds = scrollRoot.getBoundingClientRect();
+  const scale =
+    scrollRootBounds.height > 0 && scrollRoot.clientHeight > 0 ? scrollRoot.clientHeight / scrollRootBounds.height : 1;
+  const targetOffset = scrollRoot.scrollTop + (latestEntryTop - scrollRootBounds.top) * scale;
+  const maxOffset = scrollRoot.scrollHeight - scrollRoot.clientHeight;
+  const reachableTarget = clampScrollOffset(targetOffset, maxOffset);
+  return Math.abs(scrollRoot.scrollTop - reachableTarget) <= threshold;
 }
 
 function statusLabel(status: TrackerStatus): string {
