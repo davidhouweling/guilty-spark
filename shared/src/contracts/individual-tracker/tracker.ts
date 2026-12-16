@@ -7,17 +7,21 @@ export const INDIVIDUAL_TRACKER_IDLE_TIMEOUT_HOURS = 1;
 export const trackerStatusSchema = z.enum(["active", "paused", "stopped"]);
 export type TrackerStatus = z.infer<typeof trackerStatusSchema>;
 
-export const trackerStateSchema = z.object({
+export const trackerRuntimeStateSchema = z.object({
   userId: z.string(),
   trackerId: z.string(),
-  xuid: z.string(),
-  gamertag: z.string(),
   status: trackerStatusSchema,
   startTime: z.string(),
   lastUpdateTime: z.string(),
   searchStartTime: z.string().optional(),
   idleTimeoutHours: z.number(),
   hasActiveSeries: z.boolean(),
+});
+export type TrackerRuntimeState = z.infer<typeof trackerRuntimeStateSchema>;
+
+export const trackerStateSchema = trackerRuntimeStateSchema.extend({
+  xuid: z.string(),
+  gamertag: z.string(),
 });
 export type TrackerState = z.infer<typeof trackerStateSchema>;
 
@@ -31,9 +35,6 @@ export const userTrackerSchema = z.object({
   state: trackerStateSchema.nullable(),
 });
 export type UserTracker = z.infer<typeof userTrackerSchema>;
-
-export const trackerRuntimeStateSchema = trackerStateSchema.omit({ xuid: true, gamertag: true });
-export type TrackerRuntimeState = z.infer<typeof trackerRuntimeStateSchema>;
 
 export const neatQueueTrackerSchema = z.object({
   type: z.literal("neatqueue"),

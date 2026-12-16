@@ -13,6 +13,8 @@ import {
   endSeriesContract,
   startSeriesContract,
   resumeSeriesContract,
+  trackerRuntimeStateSchema,
+  trackerStateSchema,
 } from "../../../individual-tracker/tracker";
 
 const validState = {
@@ -28,6 +30,18 @@ const validState = {
 };
 
 describe("individualTrackerStateSchema", () => {
+  it("separates runtime fields from required player identity", () => {
+    const { xuid, gamertag, ...runtime } = { ...validState, hasActiveSeries: false };
+    const neutral = trackerRuntimeStateSchema.parse(runtime);
+    expect(neutral).not.toHaveProperty("xuid");
+    expect(neutral).not.toHaveProperty("gamertag");
+    expect(trackerStateSchema.safeParse(neutral).success).toBe(false);
+    expect(trackerStateSchema.parse({ ...neutral, xuid, gamertag })).toMatchObject({
+      xuid,
+      gamertag,
+    });
+  });
+
   it("parses a valid state", () => {
     expect(individualTrackerStateSchema.parse(validState)).toEqual(validState);
   });
@@ -54,6 +68,15 @@ describe("individualTrackerStartRequestSchema", () => {
 
   it("parses a valid start request", () => {
     expect(individualTrackerStartRequestSchema.parse(validRequest)).toEqual(validRequest);
+  });
+
+  it("accepts an explicit user type and rejects source-only and unknown start types", () => {
+    expect(individualTrackerStartRequestSchema.parse({ ...validRequest, type: "user" })).toEqual({
+      ...validRequest,
+      type: "user",
+    });
+    expect(individualTrackerStartRequestSchema.safeParse({ ...validRequest, type: "neatqueue" }).success).toBe(false);
+    expect(individualTrackerStartRequestSchema.safeParse({ ...validRequest, type: "other" }).success).toBe(false);
   });
 
   it("rejects a missing required field", () => {
