@@ -1,4 +1,5 @@
 import * as Sentry from "@sentry/cloudflare";
+import { Preconditions } from "@guilty-spark/shared/base/preconditions";
 import { parseJsonBody } from "@guilty-spark/shared/base/request-parsing";
 import {
   userTrackerAutoStartContract,
@@ -85,11 +86,26 @@ function statsHighlightSlotsAreEqual(left: readonly string[], right: readonly st
   return true;
 }
 
-function normalizeTrackerDirectory(
-  directory: Omit<TrackerDirectory, "streamerSettings"> & { streamerSettings?: TrackerDirectory["streamerSettings"] },
-): TrackerDirectory {
+type LegacyTrackerDirectoryEntry = Omit<TrackerDirectoryEntry, "displayName" | "gamertag"> & {
+  readonly displayName?: string | undefined;
+  readonly gamertag: string;
+};
+
+type NormalizableTrackerDirectory = Omit<TrackerDirectory, "trackers" | "streamerSettings"> & {
+  readonly trackers: readonly (TrackerDirectoryEntry | LegacyTrackerDirectoryEntry)[];
+  readonly streamerSettings?: TrackerDirectory["streamerSettings"] | undefined;
+};
+
+function normalizeTrackerDirectory(directory: NormalizableTrackerDirectory): TrackerDirectory {
   return {
     ...directory,
+    trackers: directory.trackers.map((tracker) => ({
+      ...tracker,
+      displayName: Preconditions.checkExists(
+        tracker.displayName ?? tracker.gamertag,
+        "Stored tracker directory entries require a display name or gamertag",
+      ),
+    })),
     streamerSettings: withStreamerViewSettingsDefaults(directory.streamerSettings),
   };
 }

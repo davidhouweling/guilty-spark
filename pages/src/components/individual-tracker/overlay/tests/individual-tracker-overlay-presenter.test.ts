@@ -555,6 +555,28 @@ describe("individual-tracker-overlay-presenter", () => {
     }
   });
 
+  it("omits the player-only summary tab for identity-free trackers but keeps completed series", () => {
+    const model = presenter.present({
+      renderModel: aRenderModelWith({
+        gamertag: null,
+        timeline: [
+          {
+            type: "series",
+            series: aSeriesWith({ id: "completed-series", title: "NeatQueue series", isActive: false }),
+          },
+        ],
+      }),
+      streamerSettings: undefined,
+      matchStatsByMatchId: new Map(),
+      selectedMatchId: null,
+    });
+
+    expect(model.tabs.some((tab) => tab.type === "series" && tab.seriesId === MATCHMAKING_SUMMARY_TAB_SERIES_ID)).toBe(
+      false,
+    );
+    expect(model.tabs.some((tab) => tab.type === "series" && tab.seriesId === "completed-series")).toBe(true);
+  });
+
   it("falls back to accumulated win/loss when Won:Loss stats highlight is missing", () => {
     const model = presenter.present({
       renderModel: aRenderModelWith({
@@ -830,6 +852,32 @@ describe("individual-tracker-overlay-presenter", () => {
   it("does not show a placeholder player when an identity-free tracker has no roster", () => {
     const model = presenter.present({
       renderModel: aRenderModelWith({ gamertag: null }),
+      streamerSettings: { visibleSections: { showTicker: true } },
+      matchStatsByMatchId: new Map(),
+      selectedMatchId: null,
+    });
+
+    expect(model.tickerMatchGroups).toEqual([]);
+  });
+
+  it("does not show a blank pre-series ticker for identity-free trackers with empty rosters", () => {
+    const model = presenter.present({
+      renderModel: aRenderModelWith({
+        gamertag: null,
+        timeline: [
+          {
+            type: "series",
+            series: aSeriesWith({
+              isActive: true,
+              matches: [],
+              teams: [
+                { id: 0, name: "Alpha", players: [] },
+                { id: 1, name: "Beta", players: [] },
+              ],
+            }),
+          },
+        ],
+      }),
       streamerSettings: { visibleSections: { showTicker: true } },
       matchStatsByMatchId: new Map(),
       selectedMatchId: null,

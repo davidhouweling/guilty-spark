@@ -508,6 +508,7 @@ export class IndividualTrackerOverlayPresenter {
       streamerSettings?.styleFlags?.colorMode === "observer",
     );
     const showTicker = this.getShowTicker(streamerSettings, activeSeries, displaySettings.showTicker);
+    const hasActiveSeriesRosterPlayers = activeSeries?.teams.some((team) => team.players.length > 0) ?? false;
     const matchmakingSummaryScore = this.getMatchmakingSummaryScore(
       renderModel.statsHighlights,
       renderModel.accumulated,
@@ -516,7 +517,10 @@ export class IndividualTrackerOverlayPresenter {
       includeInSeriesSummaryTab: streamerSettings?.styleFlags?.inSeriesShowSeriesTab ?? true,
       includeMatchmakingSummaryTab: streamerSettings?.styleFlags?.matchmakingShowSummaryTab ?? true,
       matchmakingSummaryScore,
-    });
+    }).filter(
+      (tab) =>
+        renderModel.gamertag != null || tab.type !== "series" || tab.seriesId !== MATCHMAKING_SUMMARY_TAB_SERIES_ID,
+    );
     const trimmedTabs = this.trimTabsToMaxPreviousGames(tabs, this.getMaxPreviousGamesToShow(streamerSettings));
     const tickerFilterOptions: TickerFilterOptions = {
       trackedGamertag: renderModel.gamertag,
@@ -537,7 +541,7 @@ export class IndividualTrackerOverlayPresenter {
     const tickerMatchGroups =
       loadedTickerGroups.length > 0
         ? loadedTickerGroups
-        : renderModel.gamertag == null && (activeSeries == null || activeSeries.teams.length === 0)
+        : renderModel.gamertag == null && !hasActiveSeriesRosterPlayers
           ? []
           : this.buildPreSeriesTickerGroup({
               showTicker,
