@@ -11,7 +11,7 @@ import {
   getOutcomeColor,
   collapseSequentialSeriesEntries,
 } from "@guilty-spark/shared/halo/match-enrichment";
-import { differenceInSeconds, isValid, parseISO } from "date-fns";
+import { compareAsc, differenceInSeconds, isValid, parseISO } from "date-fns";
 import { UnreachableError } from "@guilty-spark/shared/base/unreachable-error";
 import { getTeamColorOrDefault } from "../../team-colors/team-colors";
 import { gameModeIconSrcForModeName } from "../game-mode-icon";
@@ -550,7 +550,11 @@ export function buildViewerRenderModel(options: BuildViewerRenderModelOptions): 
     }
     const empty = toEmptyTerminalSeriesTab(series, teamColorHexes, view.lastUpdateTime);
     const index = timeline.findIndex(
-      (item) => (item.type === "series" ? item.series.startTime : item.match.startTime) > empty.startTime,
+      (item) =>
+        compareAsc(
+          parseISO(item.type === "series" ? item.series.startTime : item.match.startTime),
+          parseISO(empty.startTime),
+        ) > 0,
     );
     timeline.splice(index === -1 ? timeline.length : index, 0, { type: "series", series: empty });
   }

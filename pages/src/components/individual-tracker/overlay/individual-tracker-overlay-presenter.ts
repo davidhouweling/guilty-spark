@@ -273,7 +273,7 @@ export class IndividualTrackerOverlayPresenter {
     let seriesIdx = matchmakingSummaryTab != null ? -2 : -1;
     const timelineTabs = timeline.flatMap((item): readonly OverlayTab[] => {
       if (item.type === "series") {
-        if (!options.includeMatchmakingSummaryTab) {
+        if (!options.includeMatchmakingSummaryTab || item.series.emptyMessage != null) {
           return [];
         }
 

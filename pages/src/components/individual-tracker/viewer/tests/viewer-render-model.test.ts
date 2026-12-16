@@ -40,6 +40,27 @@ describe("buildViewerRenderModel", () => {
     expect(timeline[1]).toMatchObject({ type: "series", series: { isActive: true } });
   });
 
+  it("orders empty outcomes by parsed time when timestamp precision differs", () => {
+    const view = aFakeTrackerViewStateWith({
+      hasActiveSeries: false,
+      matches: [aFakeTrackerMatchSummaryWith({ matchId: "later", startTime: "2024-01-01T10:15:04.550Z" })],
+      series: [
+        aFakeTrackerSeriesGroupWith({
+          id: "earlier-empty",
+          matchIds: [],
+          sourceOutcome: "stopped",
+          sourceStartedAt: "2024-01-01T10:15:04.5Z",
+        }),
+      ],
+    });
+
+    expect(
+      buildViewerRenderModel({ view }).timeline.map((item) =>
+        item.type === "series" ? item.series.id : item.match.matchId,
+      ),
+    ).toEqual(["earlier-empty", "later"]);
+  });
+
   it.each([
     { sourceOutcome: "stopped" as const, knownResultsIncomplete: false, label: "Stopped" },
     {
