@@ -21,6 +21,7 @@ const FAKE_PROFILE: TrackerProfile = {
 };
 
 const FAKE_TRACKER: Tracker = {
+  type: "user",
   trackerId: "tracker-1",
   gamertag: "Master Chief",
   xuid: "2533274800000001",
@@ -119,6 +120,16 @@ describe("RealIndividualTrackerService", () => {
       expect.objectContaining({ credentials: "include", method: "GET" }),
     );
     expect(result).toEqual({ trackers: [FAKE_TRACKER] });
+  });
+
+  it("preserves tracker type in tracker references", async () => {
+    fetchSpy.mockResolvedValueOnce(jsonResponse({ trackers: [FAKE_TRACKER] }));
+
+    const result = await service.getTrackers();
+
+    expect(result.trackers).toEqual([
+      { type: "user", trackerId: "tracker-1", gamertag: "Master Chief", xuid: "2533274800000001" },
+    ]);
   });
 
   it("starts a tracker with a JSON body", async () => {

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Mock } from "vitest";
+import { aTrackerWith } from "@guilty-spark/shared/contracts/individual-tracker/fakes/follow.fake";
 import {
   userTrackerDirectoryMessageContract,
   userTrackerStatusContract,
@@ -155,6 +156,7 @@ describe("UserTrackerDO", () => {
     expect(findTrackersByUserIdSpy).toHaveBeenCalledWith("user-1");
     expect(parsed.state?.directory.liveTrackerId).toBe("t1");
     expect(parsed.state?.directory.trackers).toHaveLength(1);
+    expect(parsed.state?.directory.trackers[0]?.type).toBe("user");
   });
 
   it("returns an error when the initial directory build fails", async () => {
@@ -1204,15 +1206,19 @@ describe("UserTrackerDO", () => {
     await expect(response.text()).resolves.toBe("Method Not Allowed");
   });
 
-  it("handles legacy stored directories without streamerSettings during settings-changed refresh", async () => {
+  it("handles legacy stored directories without streamerSettings or tracker type during settings-changed refresh", async () => {
     const persistedStorage = new Map<string, unknown>();
+    const legacyEntry: Record<string, unknown> = {
+      ...aTrackerWith({ trackerId: "legacy-tracker" }),
+    };
+    delete legacyEntry["type"];
     persistedStorage.set("userTrackerState", {
       state: { userId: "user-1", lastUpdateTime: "2026-07-16T00:00:00.000Z" },
       viewState: {
         userId: "user-1",
         lastUpdateTime: "2026-07-16T00:00:00.000Z",
         directory: {
-          trackers: [],
+          trackers: [legacyEntry],
           liveTrackerId: null,
         },
       },

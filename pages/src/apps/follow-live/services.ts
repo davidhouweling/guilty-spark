@@ -36,7 +36,7 @@ export async function installServices(apiHost: string): Promise<Services> {
     ]);
     const haloClient = aFakeHaloClientWith();
     // the fake directory lists the fake tracker view's own tracker so the viewer can open its matches
-    const fakeTracker = trackerDirectoryEntrySchema.parse(aFakeTrackerViewStateWith());
+    const fakeTracker = trackerDirectoryEntrySchema.parse({ ...aFakeTrackerViewStateWith(), type: "user" });
 
     return {
       followLiveService: aFakeFollowLiveServiceWith({

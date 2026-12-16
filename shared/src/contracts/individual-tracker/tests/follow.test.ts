@@ -3,6 +3,7 @@ import { trackerDirectoryContract, trackerDirectoryMessageContract } from "../fo
 import type { TrackerDirectoryResponse } from "../follow";
 
 const validEntry = {
+  type: "user" as const,
   trackerId: "t1",
   gamertag: "Spartan",
   status: "active" as const,
@@ -48,6 +49,19 @@ describe("trackerDirectoryContract", () => {
   it("parses a directory with no trackers", () => {
     const result = trackerDirectoryContract.parse({ trackers: [], liveTrackerId: null, streamerSettings: {} });
     expect(result.trackers).toEqual([]);
+  });
+
+  it("defaults missing tracker types to user for legacy directory entries", () => {
+    const legacyEntry: Record<string, unknown> = { ...validEntry };
+    delete legacyEntry["type"];
+
+    const result = trackerDirectoryContract.parse({
+      trackers: [legacyEntry],
+      liveTrackerId: "t1",
+      streamerSettings: {},
+    });
+
+    expect(result.trackers[0]?.type).toBe("user");
   });
 
   it("parses a directory with streamerSettings", () => {
