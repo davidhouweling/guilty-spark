@@ -770,12 +770,14 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
         this.handleError(trackerState, error);
       }
     }
-    if (trackerState.activeSeries?.followedSource != null) {
+    const followedSeries = trackerState.activeSeries;
+    if (followedSeries?.followedSource != null) {
       try {
         discoveredNewMatch = (await this.syncFollowedSeries(trackerState)) || discoveredNewMatch;
       } catch (error) {
         this.logService.error(error, new Map([["context", "IndividualTracker followed series sync failed"]]));
         this.handleError(trackerState, error);
+        discoveredNewMatch = followedSeries.endReason === "stopped" || discoveredNewMatch;
       }
     }
 
@@ -799,7 +801,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     const series = Preconditions.checkExists(state.activeSeries);
     const followed = Preconditions.checkExists(series.followedSource);
     const queue = Preconditions.checkExists(series.queue);
-    const snapshot = await this.getFollowedSnapshot(queue, series.startedAt);
+    const snapshot = await this.lookupFollowedSnapshot(state, series, queue);
     const before = JSON.stringify([series, state.selectedMatchIds]);
     const hydration = await this.hydrateFollowedMatches(state, snapshot.matchIds);
     followed.matchIds = [...snapshot.matchIds];
@@ -818,7 +820,30 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     if (newlyDiscovered.length > 0) {
       state.lastMatchDiscoveredAt = state.lastUpdateTime;
     }
+    if (state.type === "neatqueue") {
+      this.resetPollErrors(state);
+    }
     return changed;
+  }
+
+  private async lookupFollowedSnapshot(
+    state: IndividualTrackerInternalState,
+    series: ActiveSeries,
+    queue: SeriesQueueIdentity,
+  ): Promise<LiveTrackerObserverSnapshot> {
+    const followed = Preconditions.checkExists(series.followedSource);
+    try {
+      const snapshot = await this.getFollowedSnapshot(queue, series.startedAt);
+      followed.consecutiveLookupFailures = 0;
+      return snapshot;
+    } catch (error) {
+      followed.consecutiveLookupFailures = (followed.consecutiveLookupFailures ?? 0) + 1;
+      if (followed.consecutiveLookupFailures >= 3) {
+        series.endReason = "stopped";
+        this.retireActiveSeries(state);
+      }
+      throw error;
+    }
   }
 
   private async getFollowedSnapshot(
@@ -963,6 +988,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       ...(trackerState.activeSeries?.matchIds ?? []),
       ...(trackerState.completedSeries ?? []).flatMap((series) => [
         ...series.matchIds,
+        ...(series.followedSource?.matchIds ?? []),
         ...(series.followedSource?.terminalSnapshot?.matchIds ?? []),
       ]),
     ]);
@@ -1188,10 +1214,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     trackerState.checkCount += 1;
     trackerState.lastUpdateTime = now;
     trackerState.lastSuccessfulFetch = now;
-    trackerState.errorState.consecutiveErrors = 0;
-    trackerState.errorState.backoffMinutes = NORMAL_INTERVAL_MINUTES;
-    trackerState.errorState.lastSuccessTime = now;
-    trackerState.errorState.lastErrorMessage = undefined;
+    this.resetPollErrors(trackerState, now);
 
     this.logService.info(
       "IndividualTracker: poll with marker complete",
@@ -1676,9 +1699,21 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     trackerState.lastUpdateTime = new Date().toISOString();
   }
 
+  private resetPollErrors(state: IndividualTrackerInternalState, now = new Date().toISOString()): void {
+    state.errorState.consecutiveErrors = 0;
+    state.errorState.backoffMinutes = NORMAL_INTERVAL_MINUTES;
+    state.errorState.lastSuccessTime = now;
+    state.errorState.lastErrorMessage = undefined;
+  }
+
   private getNextAlarmInterval(trackerState: IndividualTrackerInternalState): number {
-    if (trackerState.errorState.consecutiveErrors > 0) {
-      return trackerState.errorState.backoffMinutes * 60 * 1000;
+    const lookupFailures = trackerState.activeSeries?.followedSource?.consecutiveLookupFailures ?? 0;
+    const lookupBackoff = Math.min(
+      NORMAL_INTERVAL_MINUTES + lookupFailures * CONSECUTIVE_ERROR_INTERVAL_MINUTES,
+      MAX_BACKOFF_INTERVAL_MINUTES,
+    );
+    if (trackerState.errorState.consecutiveErrors > 0 || lookupFailures > 0) {
+      return Math.max(trackerState.errorState.backoffMinutes, lookupBackoff) * 60 * 1000;
     }
     return ALARM_INTERVAL_MS;
   }
@@ -2904,7 +2939,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       trackerState.completedSeries.at(-1),
       "completedSeries was unexpectedly empty",
     );
-    if (resumed.followedSource?.terminalSnapshot != null) {
+    if (resumed.followedSource?.terminalSnapshot != null || resumed.endReason != null) {
       return new Response("No completed series to resume", { status: 422 });
     }
     trackerState.completedSeries.pop();
@@ -3008,7 +3043,11 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
           const completedSeries = trackerState.completedSeries ?? [];
           const resumedSeries: ActiveSeries | null = completedSeries.at(-1) ?? null;
 
-          if (resumedSeries != null && resumedSeries.followedSource?.terminalSnapshot == null) {
+          if (
+            resumedSeries != null &&
+            resumedSeries.followedSource?.terminalSnapshot == null &&
+            resumedSeries.endReason == null
+          ) {
             const seriesWithoutPlannedMaps = { ...resumedSeries };
             delete seriesWithoutPlannedMaps.plannedMaps;
             trackerState.activeSeries = this.applySubstitutionToSeries(
@@ -3436,6 +3475,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     if (
       endedSeries != null &&
       endedSeries.followedSource?.terminalSnapshot == null &&
+      endedSeries.endReason == null &&
       payload.matchIds != null &&
       payload.matchIds.length > 0
     ) {
@@ -3577,6 +3617,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       state.activeSeries == null &&
       lastTrackedMatchId != null &&
       lastCompletedSeries?.followedSource?.terminalSnapshot == null &&
+      lastCompletedSeries?.endReason == null &&
       (lastCompletedSeries?.matchIds.includes(lastTrackedMatchId) ?? false);
 
     return {
