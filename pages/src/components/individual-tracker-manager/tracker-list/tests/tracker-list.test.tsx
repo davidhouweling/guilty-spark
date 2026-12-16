@@ -21,7 +21,8 @@ describe("TrackerList", () => {
   it("renders tracker row with gamertag, status badge, and live badge", () => {
     const item: TrackerListItem = {
       trackerId: "tracker-1",
-      gamertag: "Chief",
+      type: "user",
+      label: "Chief",
       xuid: null,
       status: "active",
       isLive: true,
@@ -39,7 +40,8 @@ describe("TrackerList", () => {
   it("renders paused status badge for a paused tracker", () => {
     const item: TrackerListItem = {
       trackerId: "tracker-2",
-      gamertag: "Arbiter",
+      type: "user",
+      label: "Arbiter",
       xuid: null,
       status: "paused",
       isLive: false,
@@ -56,7 +58,8 @@ describe("TrackerList", () => {
   it("renders the pinned label when tracker is pinned", () => {
     const item: TrackerListItem = {
       trackerId: "tracker-3",
-      gamertag: "Noble Six",
+      type: "user",
+      label: "Noble Six",
       xuid: null,
       status: "active",
       isLive: false,
@@ -72,7 +75,8 @@ describe("TrackerList", () => {
   it("renders stopped status badge for a stopped tracker", () => {
     const item: TrackerListItem = {
       trackerId: "tracker-5",
-      gamertag: "Spartan",
+      type: "user",
+      label: "Spartan",
       xuid: null,
       status: "stopped",
       isLive: false,
@@ -88,7 +92,8 @@ describe("TrackerList", () => {
   it("renders not-started status badge for a not-started tracker", () => {
     const item: TrackerListItem = {
       trackerId: "tracker-6",
-      gamertag: "Rookie",
+      type: "user",
+      label: "Rookie",
       xuid: null,
       status: "not-started",
       isLive: false,
@@ -104,7 +109,8 @@ describe("TrackerList", () => {
   it("does not render pinned label when tracker is not pinned", () => {
     const item: TrackerListItem = {
       trackerId: "tracker-4",
-      gamertag: "Buck",
+      type: "user",
+      label: "Buck",
       xuid: null,
       status: "active",
       isLive: false,
@@ -121,7 +127,8 @@ describe("TrackerList", () => {
     const items: readonly TrackerListItem[] = [
       {
         trackerId: "t-1",
-        gamertag: "Alpha",
+        type: "user",
+        label: "Alpha",
         xuid: null,
         status: "active",
         isLive: true,
@@ -130,7 +137,8 @@ describe("TrackerList", () => {
       },
       {
         trackerId: "t-2",
-        gamertag: "Bravo",
+        type: "user",
+        label: "Bravo",
         xuid: null,
         status: "paused",
         isLive: false,
@@ -150,7 +158,8 @@ describe("TrackerList", () => {
   it("calls getActions for each tracker item", () => {
     const item: TrackerListItem = {
       trackerId: "tracker-1",
-      gamertag: "Chief",
+      type: "user",
+      label: "Chief",
       xuid: null,
       status: "active",
       isLive: false,
@@ -170,7 +179,8 @@ describe("TrackerList", () => {
     const user = userEvent.setup();
     const item: TrackerListItem = {
       trackerId: "tracker-1",
-      gamertag: "Chief",
+      type: "user",
+      label: "Chief",
       xuid: null,
       status: "active",
       isLive: false,
@@ -183,7 +193,7 @@ describe("TrackerList", () => {
 
     render(<TrackerList items={[item]} getActions={getActions} />);
 
-    await user.click(screen.getByRole("button", { name: `Options for ${item.gamertag}` }));
+    await user.click(screen.getByRole("button", { name: `Options for ${item.label}` }));
     await user.click(screen.getByRole("button", { name: "Pause" }));
 
     expect(onClick).toHaveBeenCalledOnce();
@@ -193,7 +203,8 @@ describe("TrackerList", () => {
     const user = userEvent.setup();
     const item: TrackerListItem = {
       trackerId: "tracker-7",
-      gamertag: "Chief",
+      type: "user",
+      label: "Chief",
       xuid: null,
       status: "active",
       isLive: false,
@@ -218,7 +229,7 @@ describe("TrackerList", () => {
 
     expect(onRefresh).toHaveBeenCalledOnce();
     expect(screen.queryByRole("button", { name: "Delete tracker" })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: `Options for ${item.gamertag}` }));
+    await user.click(screen.getByRole("button", { name: `Options for ${item.label}` }));
     expect(screen.getAllByRole("button", { name: "Refresh" })).toHaveLength(1);
   });
 
@@ -226,7 +237,8 @@ describe("TrackerList", () => {
     const user = userEvent.setup();
     const item: TrackerListItem = {
       trackerId: "tracker-9",
-      gamertag: "Chief",
+      type: "user",
+      label: "Chief",
       xuid: null,
       status: "active",
       isLive: false,
@@ -250,7 +262,7 @@ describe("TrackerList", () => {
     expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Resume" })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: `Options for ${item.gamertag}` }));
+    await user.click(screen.getByRole("button", { name: `Options for ${item.label}` }));
     await user.click(screen.getByRole("button", { name: "Resume" }));
 
     expect(firstAction).not.toHaveBeenCalled();
@@ -260,7 +272,8 @@ describe("TrackerList", () => {
   it("disables loading primary actions", () => {
     const item: TrackerListItem = {
       trackerId: "tracker-8",
-      gamertag: "Arbiter",
+      type: "user",
+      label: "Arbiter",
       xuid: null,
       status: "active",
       isLive: false,
