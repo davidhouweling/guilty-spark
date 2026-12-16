@@ -1104,6 +1104,13 @@ describe("IndividualTrackerViewer", () => {
 
   it("uses the newest timeline entry for jump and near-latest tracking", async () => {
     const user = userEvent.setup();
+    const scrollYDescriptor = Object.getOwnPropertyDescriptor(window, "scrollY");
+    const scrollHeightDescriptor = Object.getOwnPropertyDescriptor(document.documentElement, "scrollHeight");
+    Object.defineProperty(window, "scrollY", { value: 0, configurable: true });
+    Object.defineProperty(document.documentElement, "scrollHeight", {
+      value: window.innerHeight + 1000,
+      configurable: true,
+    });
     const scrollIntoViewDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
     const scrolledElements: HTMLElement[] = [];
     Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
@@ -1159,6 +1166,7 @@ describe("IndividualTrackerViewer", () => {
     expect(scrolledElements).toEqual([newestEntry]);
 
     newestEntryBounds.mockReturnValue(new DOMRect(0, -300, 100, 100));
+    Object.defineProperty(window, "scrollY", { value: 600, configurable: true });
     act(() => {
       window.dispatchEvent(new Event("scroll"));
     });
@@ -1195,6 +1203,18 @@ describe("IndividualTrackerViewer", () => {
       Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
     } else {
       Object.defineProperty(HTMLElement.prototype, "scrollIntoView", scrollIntoViewDescriptor);
+    }
+
+    if (scrollYDescriptor === undefined) {
+      Reflect.deleteProperty(window, "scrollY");
+    } else {
+      Object.defineProperty(window, "scrollY", scrollYDescriptor);
+    }
+
+    if (scrollHeightDescriptor === undefined) {
+      Reflect.deleteProperty(document.documentElement, "scrollHeight");
+    } else {
+      Object.defineProperty(document.documentElement, "scrollHeight", scrollHeightDescriptor);
     }
   });
 
