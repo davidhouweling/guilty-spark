@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OverlayPreviewResponse } from "@guilty-spark/shared/contracts/individual-tracker/overlay-preview";
 import type { TrackerDirectory } from "@guilty-spark/shared/contracts/individual-tracker/follow";
-import { aDirectoryWith } from "@guilty-spark/shared/contracts/individual-tracker/fakes/follow.fake";
+import { aDirectoryWith, aTrackerWith } from "@guilty-spark/shared/contracts/individual-tracker/fakes/follow.fake";
 import type { StreamerViewSettings } from "@guilty-spark/shared/individual-tracker/streamer-view-settings";
 import { aFakeFollowLiveServiceWith } from "../../../../services/follow/fakes/follow.fake";
 import { aFakeIndividualTrackerServiceWith } from "../../../../services/individual-tracker/fakes/individual-tracker.fake";
@@ -66,6 +66,36 @@ describe("CapabilityPreviewPresenter", () => {
 
     expect(getDirectory).toHaveBeenCalledWith("Spartan One");
     expect(getPreview).not.toHaveBeenCalled();
+  });
+
+  it("uses the authenticated owner's gamertag for a named tracker live preview", () => {
+    const { presenter, store } = createHarness();
+    const directory = aDirectoryWith({
+      trackers: [
+        aTrackerWith({
+          trackerId: "named-series",
+          displayName: "Named Series",
+          gamertag: null,
+          isLive: true,
+        }),
+      ],
+      liveTrackerId: "named-series",
+    });
+    presenter.onFollowDirectoryChange(directory);
+    presenter.selectTab("live");
+
+    const viewModel = presenter.present(store.getSnapshot(), {
+      gamertag: "Owner Spartan",
+      isAuthenticated: true,
+      previewMode: "observer",
+      streamerSettings: undefined,
+    });
+
+    expect(viewModel.content).toEqual({
+      type: "live-overlay",
+      gamertag: "Owner Spartan",
+      previewMode: "observer",
+    });
   });
 
   it("pauses directory observation while the live overlay owns its connection", () => {
