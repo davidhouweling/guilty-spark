@@ -64,4 +64,16 @@ describe("toTrackerView", () => {
 
     expect(toTrackerView(row, state).series[0]).toMatchObject(outcome);
   });
+
+  it("preserves the source start time for empty outcomes", () => {
+    const state = aViewState();
+    state.series = state.series.map((series) => ({
+      ...series,
+      sourceOutcome: "stopped",
+      sourceStartedAt: "2024-11-26T11:00:00.000Z",
+      matchIds: [],
+    }));
+
+    expect(toTrackerView(row, state).series[0]?.sourceStartedAt).toBe("2024-11-26T11:00:00.000Z");
+  });
 });

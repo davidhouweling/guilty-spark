@@ -118,6 +118,7 @@ function toTrackerSeriesGroup(group: TrackerSeriesGroup): TrackerSeriesGroup {
     ...(group.teams != null ? { teams: group.teams.map(toTrackerSeriesTeam) } : {}),
     ...(group.plannedMaps !== undefined ? { plannedMaps: group.plannedMaps } : {}),
     ...(group.sourceOutcome !== undefined ? { sourceOutcome: group.sourceOutcome } : {}),
+    ...(group.sourceStartedAt !== undefined ? { sourceStartedAt: group.sourceStartedAt } : {}),
     ...(group.knownResultsIncomplete !== undefined ? { knownResultsIncomplete: group.knownResultsIncomplete } : {}),
   };
 }

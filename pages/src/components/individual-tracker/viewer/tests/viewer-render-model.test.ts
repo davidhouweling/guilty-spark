@@ -11,6 +11,56 @@ const TEAM_DEFAULT_HEX = "#FE3939";
 const ENEMY_DEFAULT_HEX = "#3B9DFF";
 
 describe("buildViewerRenderModel", () => {
+  it("renders an empty stopped series without confusing a similarly titled active series", () => {
+    const view = aFakeTrackerViewStateWith({
+      hasActiveSeries: true,
+      activeSeriesContext: { title: "Series", subtitle: "Best of 3", teams: [], startedAt: "2024-01-02T00:00:00Z" },
+      matches: [],
+      series: [
+        aFakeTrackerSeriesGroupWith({
+          id: "stopped",
+          matchIds: [],
+          sourceOutcome: "stopped",
+          sourceStartedAt: "2024-01-01T00:00:00Z",
+        }),
+      ],
+    });
+
+    const { timeline } = buildViewerRenderModel({ view });
+    expect(timeline).toHaveLength(2);
+    expect(timeline[0]).toMatchObject({
+      type: "series",
+      series: {
+        id: "stopped",
+        isActive: false,
+        sourceStatusLabel: "Stopped",
+        emptyMessage: "No tracked matches are available for this series.",
+      },
+    });
+    expect(timeline[1]).toMatchObject({ type: "series", series: { isActive: true } });
+  });
+
+  it("orders empty outcomes by parsed time when timestamp precision differs", () => {
+    const view = aFakeTrackerViewStateWith({
+      hasActiveSeries: false,
+      matches: [aFakeTrackerMatchSummaryWith({ matchId: "later", startTime: "2024-01-01T10:15:04.550Z" })],
+      series: [
+        aFakeTrackerSeriesGroupWith({
+          id: "earlier-empty",
+          matchIds: [],
+          sourceOutcome: "stopped",
+          sourceStartedAt: "2024-01-01T10:15:04.5Z",
+        }),
+      ],
+    });
+
+    expect(
+      buildViewerRenderModel({ view }).timeline.map((item) =>
+        item.type === "series" ? item.series.id : item.match.matchId,
+      ),
+    ).toEqual(["earlier-empty", "later"]);
+  });
+
   it.each([
     { sourceOutcome: "stopped" as const, knownResultsIncomplete: false, label: "Stopped" },
     {

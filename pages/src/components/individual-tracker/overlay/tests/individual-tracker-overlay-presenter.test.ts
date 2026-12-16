@@ -231,6 +231,25 @@ describe("individual-tracker-overlay-presenter", () => {
     }
   });
 
+  it("does not create overlay history tabs for empty terminal series", () => {
+    const timeline: ViewerTimelineItem[] = [
+      {
+        type: "series",
+        series: {
+          ...aSeriesWith({ id: "empty-terminal", matches: [] }),
+          emptyMessage: "No tracked matches are available for this series.",
+          sourceStatusLabel: "Stopped",
+        },
+      },
+      { type: "match", match: aMatchWith({ matchId: "standalone" }) },
+    ];
+
+    const tabs = presenter.buildTabs(timeline);
+
+    expect(tabs.some((tab) => tab.type === "series" && tab.seriesId === "empty-terminal")).toBe(false);
+    expect(tabs.some((tab) => tab.type === "match" && tab.matchId === "standalone")).toBe(true);
+  });
+
   it("omits the subtitle from a matchmaking series tab's label when there is none", () => {
     const completedSeries = aSeriesWith({
       id: "series-no-subtitle",
