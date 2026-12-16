@@ -23,6 +23,7 @@ function aRenderModelWith(
 ): IndividualTrackerViewerRenderModel {
   return {
     trackerId: "tracker-1",
+    displayName: "TrackedPlayer",
     gamertag: "TrackedPlayer",
     status: "active",
     isLive: true,
@@ -554,6 +555,28 @@ describe("individual-tracker-overlay-presenter", () => {
     }
   });
 
+  it("omits the player-only summary tab for identity-free trackers but keeps completed series", () => {
+    const model = presenter.present({
+      renderModel: aRenderModelWith({
+        gamertag: null,
+        timeline: [
+          {
+            type: "series",
+            series: aSeriesWith({ id: "completed-series", title: "NeatQueue series", isActive: false }),
+          },
+        ],
+      }),
+      streamerSettings: undefined,
+      matchStatsByMatchId: new Map(),
+      selectedMatchId: null,
+    });
+
+    expect(model.tabs.some((tab) => tab.type === "series" && tab.seriesId === MATCHMAKING_SUMMARY_TAB_SERIES_ID)).toBe(
+      false,
+    );
+    expect(model.tabs.some((tab) => tab.type === "series" && tab.seriesId === "completed-series")).toBe(true);
+  });
+
   it("falls back to accumulated win/loss when Won:Loss stats highlight is missing", () => {
     const model = presenter.present({
       renderModel: aRenderModelWith({
@@ -795,6 +818,72 @@ describe("individual-tracker-overlay-presenter", () => {
 
     expect(model.teamColors[0]?.hex).toBe("#AA0011");
     expect(model.teamColors[1]?.hex).toBe("#00AA11");
+  });
+
+  it("does not match an identity-free tracker to a player with no gamertag", () => {
+    const model = presenter.present({
+      renderModel: aRenderModelWith({
+        gamertag: null,
+        timeline: [
+          {
+            type: "series",
+            series: aSeriesWith({
+              isActive: true,
+              teams: [
+                { id: 0, name: "Alpha", players: [{ discordName: "Alpha", gamertag: "Alpha" }] },
+                { id: 1, name: "Beta", players: [{ discordName: "Beta", gamertag: null }] },
+              ],
+            }),
+          },
+        ],
+        teamColors: [
+          { id: "first", name: "First", hex: "#00AA11" },
+          { id: "second", name: "Second", hex: "#AA0011" },
+        ],
+      }),
+      streamerSettings: undefined,
+      matchStatsByMatchId: new Map(),
+      selectedMatchId: null,
+    });
+
+    expect(model.teamColors.map((color) => color.hex)).toEqual(["#00AA11", "#AA0011"]);
+  });
+
+  it("does not show a placeholder player when an identity-free tracker has no roster", () => {
+    const model = presenter.present({
+      renderModel: aRenderModelWith({ gamertag: null }),
+      streamerSettings: { visibleSections: { showTicker: true } },
+      matchStatsByMatchId: new Map(),
+      selectedMatchId: null,
+    });
+
+    expect(model.tickerMatchGroups).toEqual([]);
+  });
+
+  it("does not show a blank pre-series ticker for identity-free trackers with empty rosters", () => {
+    const model = presenter.present({
+      renderModel: aRenderModelWith({
+        gamertag: null,
+        timeline: [
+          {
+            type: "series",
+            series: aSeriesWith({
+              isActive: true,
+              matches: [],
+              teams: [
+                { id: 0, name: "Alpha", players: [] },
+                { id: 1, name: "Beta", players: [] },
+              ],
+            }),
+          },
+        ],
+      }),
+      streamerSettings: { visibleSections: { showTicker: true } },
+      matchStatsByMatchId: new Map(),
+      selectedMatchId: null,
+    });
+
+    expect(model.tickerMatchGroups).toEqual([]);
   });
 
   it("preserves team index colors in observer mode when tracked player is on team 1", () => {
@@ -1190,6 +1279,13 @@ describe("individual-tracker-overlay-presenter", () => {
       type: "player",
       name: "Spartan One",
     });
+
+    const identityFree = presenter.present({
+      ...options,
+      renderModel: { ...renderModel, gamertag: null },
+      streamerSettings: { styleFlags: { inSeriesMyStatsOnly: true } },
+    });
+    expect(identityFree.tickerMatchGroups[0].rows).toEqual(seriesGroup.rows);
   });
 
   it("filters a partial-series participant by gamertag while retaining the games-played suffix", () => {

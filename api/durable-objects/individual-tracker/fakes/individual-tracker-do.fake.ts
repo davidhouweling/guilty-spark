@@ -121,6 +121,7 @@ export function aFakeIndividualTrackerViewStateWith(
 ): IndividualTrackerViewState {
   return {
     trackerId: "fake-tracker-id",
+    displayName: opts.gamertag ?? "FakeGamertag",
     gamertag: "FakeGamertag",
     status: "active",
     matches: [],

@@ -46,6 +46,24 @@ describe("FollowLiveOverlayPresenter", () => {
     expect(overlay.title).toBe("Streamer overlay - Guilty Spark");
   });
 
+  it("uses the display name for a live tracker without a gamertag", () => {
+    const directory: TrackerDirectory = aDirectoryWith({
+      trackers: [
+        aTrackerWith({ trackerId: "tracker-1", displayName: "NeatQueue series", gamertag: null, isLive: true }),
+      ],
+      liveTrackerId: "tracker-1",
+    });
+    const presenter = new FollowLiveOverlayPresenter();
+
+    const overlay = presenter.present({
+      gamertag: "Streamer",
+      directory,
+      directoryStatus: "connected",
+    });
+
+    expect(overlay.title).toBe("Streamer: NeatQueue series overlay - Guilty Spark");
+  });
+
   it("keeps overlay in loading state instead of error when no directory data exists", () => {
     const presenter = new FollowLiveOverlayPresenter();
 

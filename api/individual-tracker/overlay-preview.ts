@@ -304,6 +304,7 @@ export async function buildOverlayPreviewView(options: BuildOverlayPreviewViewOp
 
   const base = {
     trackerId: `overlay-preview-${mode}`,
+    displayName: gamertag,
     gamertag,
     status: "active",
     isLive: true,

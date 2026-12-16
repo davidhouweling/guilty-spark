@@ -5,6 +5,7 @@ import type { TrackerDirectoryResponse } from "../follow";
 const validEntry = {
   type: "user" as const,
   trackerId: "t1",
+  displayName: "Spartan",
   gamertag: "Spartan",
   status: "active" as const,
   isLive: true,

@@ -720,6 +720,7 @@ describe("IndividualTrackerDO", () => {
         expect(body.state).not.toHaveProperty("userId");
         expect(Object.keys(body.state).sort()).toEqual(
           [
+            "displayName",
             "gamertag",
             "hasActiveSeries",
             "hasRecentCompletedSeries",

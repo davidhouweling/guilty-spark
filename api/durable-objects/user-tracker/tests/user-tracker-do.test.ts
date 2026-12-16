@@ -1212,6 +1212,7 @@ describe("UserTrackerDO", () => {
       ...aTrackerWith({ trackerId: "legacy-tracker" }),
     };
     delete legacyEntry["type"];
+    delete legacyEntry["displayName"];
     persistedStorage.set("userTrackerState", {
       state: { userId: "user-1", lastUpdateTime: "2026-07-16T00:00:00.000Z" },
       viewState: {

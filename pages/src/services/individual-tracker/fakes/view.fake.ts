@@ -96,7 +96,8 @@ export function aFakeTrackerSeriesGroupWith(overrides: FakeSeriesOverrides = {})
 
 interface FakeLiveViewOverrides {
   readonly trackerId?: string;
-  readonly gamertag?: string;
+  readonly displayName?: string;
+  readonly gamertag?: string | null;
   readonly status?: TrackerLiveView["status"];
   readonly matches?: readonly TrackerMatchSummary[];
   readonly series?: readonly TrackerSeriesGroup[];
@@ -153,7 +154,8 @@ function getSampleSeriesGroup(): TrackerSeriesGroup {
 export function aFakeTrackerLiveViewWith(overrides: FakeLiveViewOverrides = {}): TrackerLiveView {
   return {
     trackerId: overrides.trackerId ?? "fake-tracker-id",
-    gamertag: overrides.gamertag ?? "Fake Spartan",
+    displayName: overrides.displayName ?? overrides.gamertag ?? "Fake Spartan",
+    gamertag: overrides.gamertag === null ? null : (overrides.gamertag ?? "Fake Spartan"),
     status: overrides.status ?? "active",
     matches: [...(overrides.matches ?? getSampleMatchSummaries())],
     series: [...(overrides.series ?? [getSampleSeriesGroup()])],

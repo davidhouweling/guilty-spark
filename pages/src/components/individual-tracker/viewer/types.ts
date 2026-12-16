@@ -119,7 +119,8 @@ export interface ViewerAccumulatedStats {
 
 export interface IndividualTrackerViewerRenderModel {
   readonly trackerId: string;
-  readonly gamertag: string;
+  readonly displayName: string;
+  readonly gamertag: string | null;
   readonly status: TrackerStatus;
   readonly isLive: boolean;
   readonly hasActiveSeries: boolean;
