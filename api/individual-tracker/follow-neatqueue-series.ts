@@ -11,6 +11,8 @@ export class NeatQueueSeriesNotFoundError extends Error {}
 
 export class NeatQueueSeriesSessionChangedError extends Error {}
 
+export class NeatQueueDirectoryUpdateError extends Error {}
+
 function sourceTrackerId(guildId: string, queueNumber: number, trackerStartedAt: string): string {
   return `neatqueue-${guildId}-${queueNumber.toString()}-${encodeURIComponent(trackerStartedAt)}`;
 }
@@ -84,9 +86,16 @@ export async function followNeatQueueSeries(options: {
   const userTracker = userTrackerStub(options.env, options.userId);
   await userTracker.initializeOwner(options.userId);
   const state = await startTrackerDo(options.env, toSourceStartRequest(options.userId, trackerId, source));
-  const reference = await userTracker.addSourceReference(options.userId, trackerId);
+  let reference: Awaited<ReturnType<UserTrackerDO["addSourceReference"]>>;
+  try {
+    reference = await userTracker.addSourceReference(options.userId, trackerId);
+  } catch (error) {
+    throw new NeatQueueDirectoryUpdateError("Source started but user directory update failed", { cause: error });
+  }
   if (reference.status !== "refreshed") {
-    throw new Error(`Source started but user directory ${reference.status}: ${reference.error}`);
+    throw new NeatQueueDirectoryUpdateError(
+      `Source started but user directory ${reference.status}: ${reference.error}`,
+    );
   }
   return { trackerId, state };
 }
