@@ -6639,6 +6639,67 @@ describe("IndividualTrackerDO", () => {
       ]);
     });
 
+    it("keeps a queue-less manual series active when an ended nudge matches stopped source history", async () => {
+      const sourceQueue = { guildId: "guild-1", queueNumber: 1 };
+      const stoppedSourceSeries = anActiveSeries({
+        queue: sourceQueue,
+        followedSource: aFakeFollowedSourceWith({ matchIds: ["source-match"] }),
+        matchIds: ["source-match"],
+        isActive: false,
+        endReason: "stopped",
+      });
+      storageGetSpy.mockResolvedValue(
+        aFakeIndividualTrackerInternalStateWith({
+          completedSeries: [stoppedSourceSeries],
+          activeSeries: anActiveSeries({ title: "Manual series", matchIds: ["manual-match"] }),
+        }),
+      );
+
+      await individualTrackerDO.fetch(
+        new Request("http://do/nudge", {
+          method: "POST",
+          body: JSON.stringify({ type: "ended", queue: sourceQueue, matchIds: ["late-match"] }),
+        }),
+      );
+
+      const persisted = lastPersistedState(storagePutSpy);
+      expect(persisted.activeSeries).toMatchObject({
+        title: "Manual series",
+        isActive: true,
+        matchIds: ["manual-match"],
+      });
+      expect(persisted.completedSeries).toEqual([stoppedSourceSeries]);
+    });
+
+    it("keeps the existing queue-less fallback when no stopped source history matches", async () => {
+      const unrelatedQueue = { guildId: "guild-1", queueNumber: 1 };
+      const nudgeQueue = { guildId: "guild-1", queueNumber: 2 };
+      const unrelatedStoppedSeries = anActiveSeries({
+        queue: unrelatedQueue,
+        followedSource: aFakeFollowedSourceWith(),
+        isActive: false,
+        endReason: "stopped",
+      });
+      storageGetSpy.mockResolvedValue(
+        aFakeIndividualTrackerInternalStateWith({
+          completedSeries: [unrelatedStoppedSeries],
+          activeSeries: anActiveSeries({ title: "Manual series", matchIds: ["manual-match"] }),
+        }),
+      );
+
+      await individualTrackerDO.fetch(
+        new Request("http://do/nudge", {
+          method: "POST",
+          body: JSON.stringify({ type: "ended", queue: nudgeQueue, matchIds: ["late-match"] }),
+        }),
+      );
+
+      const persisted = lastPersistedState(storagePutSpy);
+      expect(persisted.activeSeries).toBeUndefined();
+      expect(persisted.completedSeries?.[0]).toEqual(unrelatedStoppedSeries);
+      expect(persisted.completedSeries?.[1]?.matchIds).toEqual(["late-match"]);
+    });
+
     it("reconciles an earlier personal series while following a different queue", async () => {
       const previousQueue = { guildId: "guild-1", queueNumber: 1 };
       const followedQueue = { guildId: "guild-1", queueNumber: 2 };

@@ -3488,15 +3488,30 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
 
   private applyEndedNudge(state: IndividualTrackerInternalState, payload: SeriesEndedPayload): void {
     const { activeSeries } = state;
-    // Series without a recorded queue (legacy state, manual series) can't be disambiguated.
+    const { queue } = payload;
+    const stoppedFollowedSeries =
+      queue == null
+        ? undefined
+        : (state.completedSeries ?? []).findLast(
+            (series) =>
+              series.endReason === "stopped" &&
+              series.followedSource != null &&
+              series.queue != null &&
+              isSameQueue(series.queue, queue),
+          );
+    const protectsQueueLessActiveSeries =
+      activeSeries != null && activeSeries.queue == null && stoppedFollowedSeries != null;
     const endsActiveSeries =
       activeSeries != null &&
+      !protectsQueueLessActiveSeries &&
       (payload.queue == null || activeSeries.queue == null || isSameQueue(activeSeries.queue, payload.queue));
-    const endedSeries = endsActiveSeries
-      ? activeSeries
-      : (state.completedSeries ?? []).findLast(
-          (series) => series.queue != null && payload.queue != null && isSameQueue(series.queue, payload.queue),
-        );
+    const endedSeries = protectsQueueLessActiveSeries
+      ? stoppedFollowedSeries
+      : endsActiveSeries
+        ? activeSeries
+        : (state.completedSeries ?? []).findLast(
+            (series) => series.queue != null && payload.queue != null && isSameQueue(series.queue, payload.queue),
+          );
 
     if (
       endedSeries != null &&
