@@ -64,7 +64,10 @@ export function toTrackerProfile(row: IndividualTrackerProfilesRow): TrackerProf
   };
 }
 
-function toTrackerState(state: IndividualTrackerDoState): TrackerState {
+function toTrackerState(state: IndividualTrackerDoState): TrackerState | null {
+  if (state.type === "neatqueue") {
+    return null;
+  }
   return {
     userId: state.userId,
     trackerId: state.trackerId,

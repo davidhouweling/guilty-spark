@@ -15,7 +15,15 @@ export const individualTrackerStateSchema = trackerStateSchema.extend({
   type: z.literal("user"),
   hasActiveSeries: z.boolean().optional(),
 });
-export type IndividualTrackerDoState = z.infer<typeof individualTrackerStateSchema>;
+export const individualTrackerNeatQueueStateSchema = trackerStateSchema.omit({ xuid: true, gamertag: true }).extend({
+  type: z.literal("neatqueue"),
+  hasActiveSeries: z.boolean().optional(),
+});
+export const individualTrackerDoStateSchema = z.discriminatedUnion("type", [
+  individualTrackerStateSchema,
+  individualTrackerNeatQueueStateSchema,
+]);
+export type IndividualTrackerDoState = z.infer<typeof individualTrackerDoStateSchema>;
 
 export const individualTrackerSeriesSeedSchema = z.object({
   queue: seriesQueueIdentitySchema.optional(),
@@ -30,8 +38,7 @@ export const individualTrackerSeriesSeedSchema = z.object({
 });
 export type IndividualTrackerSeriesSeed = z.infer<typeof individualTrackerSeriesSeedSchema>;
 
-export const individualTrackerStartRequestSchema = z.object({
-  // Source-only startup is not supported until its complete lifecycle is integrated.
+const individualTrackerUserStartRequestSchema = z.object({
   type: z.literal("user").optional(),
   userId: z.string(),
   trackerId: z.string(),
@@ -41,12 +48,35 @@ export const individualTrackerStartRequestSchema = z.object({
   seriesSeed: individualTrackerSeriesSeedSchema.optional(),
   selection: selectMatchesRequestSchema.optional(),
 });
+
+const individualTrackerNeatQueueStartRequestSchema = z
+  .object({
+    type: z.literal("neatqueue"),
+    userId: z.string(),
+    trackerId: z.string(),
+    xuid: z.never().optional(),
+    gamertag: z.never().optional(),
+    searchStartTime: z.string(),
+    seriesSeed: individualTrackerSeriesSeedSchema.extend({
+      queue: seriesQueueIdentitySchema,
+    }),
+    selection: z.never().optional(),
+  })
+  .superRefine((request, ctx) => {
+    if (Number.isNaN(Date.parse(request.seriesSeed.startedAt))) {
+      ctx.addIssue({ code: "custom", message: "Source-only start requires a valid startedAt timestamp" });
+    }
+  });
+export const individualTrackerStartRequestSchema = z.union([
+  individualTrackerUserStartRequestSchema,
+  individualTrackerNeatQueueStartRequestSchema,
+]);
 export type IndividualTrackerStartRequest = z.infer<typeof individualTrackerStartRequestSchema>;
 
 export const individualTrackerStartContract = defineContract(
   z.object({
     success: z.literal(true),
-    state: individualTrackerStateSchema,
+    state: individualTrackerDoStateSchema,
     importResult: trackerImportResultSchema.optional(),
   }),
 );

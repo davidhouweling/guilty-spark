@@ -696,10 +696,21 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       });
 
       if (trackerState.status === "stopped") {
-        await this.retryRegistryStop(trackerState);
+        if (trackerState.type !== "neatqueue") {
+          await this.retryRegistryStop(trackerState);
+        }
         return;
       }
       if (trackerState.status !== "active") {
+        return;
+      }
+
+      if (trackerState.type === "neatqueue") {
+        if (trackerState.activeSeries?.followedSource == null) {
+          await this.state.storage.deleteAlarm();
+          return;
+        }
+        await this.pollAndPersist(trackerState, false, "IndividualTracker source-only alarm poll failed");
         return;
       }
 
@@ -751,11 +762,13 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     errorContext: string,
   ): Promise<void> {
     let discoveredNewMatch = false;
-    try {
-      discoveredNewMatch = await this.pollWithMarker(trackerState);
-    } catch (error) {
-      this.logService.error(error, new Map([["context", errorContext]]));
-      this.handleError(trackerState, error);
+    if (trackerState.type !== "neatqueue") {
+      try {
+        discoveredNewMatch = await this.pollWithMarker(trackerState);
+      } catch (error) {
+        this.logService.error(error, new Map([["context", errorContext]]));
+        this.handleError(trackerState, error);
+      }
     }
     if (trackerState.activeSeries?.followedSource != null) {
       try {
@@ -774,6 +787,10 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
     if (shouldNotifyUserTracker) {
       await this.broadcastViewState(trackerState);
+    }
+    if (trackerState.type === "neatqueue" && trackerState.activeSeries?.followedSource == null) {
+      await this.state.storage.deleteAlarm();
+      return;
     }
     await this.state.storage.setAlarm(addMilliseconds(new Date(), this.getNextAlarmInterval(trackerState)).getTime());
   }
@@ -917,6 +934,9 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
   }
 
   private async pollWithMarker(trackerState: IndividualTrackerInternalState): Promise<boolean> {
+    if (trackerState.type === "neatqueue" || trackerState.xuid == null) {
+      return false;
+    }
     this.logService.info(
       "IndividualTracker: polling for new matches with marker strategy",
       new Map([
@@ -1192,6 +1212,9 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     markerFound: boolean;
     markerFoundAtIndex: number;
   }> {
+    if (trackerState.type === "neatqueue" || trackerState.xuid == null) {
+      return { allMatches: [], markerFound: false, markerFoundAtIndex: -1 };
+    }
     const allMatches: PlayerMatchHistory[] = [];
     let markerFound = false;
     let markerFoundAtIndex = -1;
@@ -1287,7 +1310,10 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
   }
 
-  private async enrichScore(summary: IndividualTrackerMatchSummary, trackedXuid: string): Promise<boolean> {
+  private async enrichScore(summary: IndividualTrackerMatchSummary, trackedXuid: string | null): Promise<boolean> {
+    if (trackedXuid == null) {
+      return false;
+    }
     let matchStats: MatchStats;
     try {
       matchStats = Preconditions.checkExists((await this.haloService.getMatchDetails([summary.matchId]))[0]);
@@ -1424,6 +1450,9 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
   }
 
   private async recomputeAccumulatedTotals(trackerState: IndividualTrackerInternalState): Promise<void> {
+    if (trackerState.type === "neatqueue" || trackerState.xuid == null) {
+      return;
+    }
     if (!this.hasPendingRecompute(trackerState)) {
       return;
     }
@@ -1660,7 +1689,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       return parsed.response;
     }
     const response = await this.handleStart(request);
-    if (!response.ok || parsed.data.selection == null) {
+    if (!response.ok || parsed.data.type === "neatqueue" || parsed.data.selection == null) {
       return response;
     }
     const started = await individualTrackerStartContract.fromResponse(response);
@@ -1701,13 +1730,36 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
     const body = parsed.data;
     const now = new Date().toISOString();
+    const isSourceOnly = body.type === "neatqueue";
+
+    if (isSourceOnly) {
+      const existing = await this.getState();
+      if (existing != null) {
+        const existingQueue = existing.activeSeries?.queue;
+        const existingStartedAt = existing.activeSeries?.startedAt;
+        const seedQueue = body.seriesSeed.queue;
+        const sameSession =
+          existing.type === "neatqueue" &&
+          existingQueue != null &&
+          isSameQueue(existingQueue, seedQueue) &&
+          existingStartedAt === body.seriesSeed.startedAt;
+        if (sameSession) {
+          await this.state.storage.setAlarm(Date.now());
+          return individualTrackerStartContract.toResponse({
+            success: true,
+            state: this.sanitizeState(existing),
+          });
+        }
+        return new Response("Tracker session changed", { status: 409 });
+      }
+    }
 
     const trackerState: IndividualTrackerInternalState = {
-      type: "user",
+      type: isSourceOnly ? "neatqueue" : "user",
       userId: body.userId,
       trackerId: body.trackerId,
-      xuid: body.xuid,
-      gamertag: body.gamertag,
+      xuid: isSourceOnly ? null : body.xuid,
+      gamertag: isSourceOnly ? null : body.gamertag,
       status: "active",
       startTime: now,
       lastUpdateTime: now,
@@ -1726,11 +1778,29 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       },
     };
 
-    if (body.seriesSeed != null) {
-      await this.applySeriesSeed(trackerState, body.seriesSeed);
+    if (isSourceOnly) {
+      const seed = body.seriesSeed;
+      const { queue } = seed;
+      const follower = { startedAt: seed.startedAt, followerId: this.state.id.toString() };
+      await this.services.liveTrackerService.updateObserverFollower(
+        queue.guildId,
+        queue.queueNumber,
+        follower,
+        "register",
+      );
+      try {
+        await this.applySeriesSeed(trackerState, seed);
+        await this.setState(trackerState);
+      } catch (error) {
+        await this.unregisterFailedFollow(queue.guildId, queue.queueNumber, follower);
+        throw error;
+      }
+    } else {
+      if (body.seriesSeed != null) {
+        await this.applySeriesSeed(trackerState, body.seriesSeed);
+      }
+      await this.setState(trackerState);
     }
-
-    await this.setState(trackerState);
     this.notifyUserTracker(trackerState);
     const firstAlarmDelayMs = body.seriesSeed != null ? 0 : ALARM_INTERVAL_MS;
     await this.state.storage.setAlarm(addMilliseconds(new Date(), firstAlarmDelayMs).getTime());
@@ -1740,7 +1810,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       new Map([
         ["userId", body.userId],
         ["trackerId", body.trackerId],
-        ["gamertag", body.gamertag],
+        ["gamertag", "gamertag" in body ? body.gamertag : "neutral"],
         ["searchStartTime", trackerState.searchStartTime],
         ["seededSeries", String(body.seriesSeed != null)],
         ["seededMatchCount", (body.seriesSeed?.matchIds.length ?? 0).toString()],
@@ -1760,6 +1830,53 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       new Date(seedSearchStartTime) < new Date(trackerState.searchStartTime)
     ) {
       trackerState.searchStartTime = seedSearchStartTime;
+    }
+
+    if (trackerState.type === "neatqueue") {
+      const queue = Preconditions.checkExists(seriesSeed.queue, "Source-only series seed requires a queue");
+      trackerState.activeSeries = {
+        queue,
+        followedSource: {
+          matchIds: [...seriesSeed.matchIds],
+          sourceTitle: seriesSeed.title,
+          sourceSubtitle: seriesSeed.subtitle,
+          sourceTeamNames: seriesSeed.teams.map((team) => ({ id: team.id, name: team.name })),
+          teamNameOverrides: [],
+        },
+        title: seriesSeed.title,
+        subtitle: seriesSeed.subtitle,
+        guildIconUrl: seriesSeed.guildIconUrl,
+        teams: seriesSeed.teams.map((team) => ({
+          ...team,
+          players: team.players.map((player) => ({
+            ...player,
+            discordId: null,
+            discordName: null,
+          })),
+        })),
+        matchIds: [],
+        startedAt: seriesSeed.startedAt,
+        isActive: true,
+        ...(seriesSeed.plannedMaps != null ? { plannedMaps: seriesSeed.plannedMaps } : {}),
+      };
+      if (seriesSeed.matchIds.length === 0) {
+        return;
+      }
+      try {
+        const hydration = await this.hydrateFollowedMatches(trackerState, seriesSeed.matchIds);
+        const series = Preconditions.checkExists(trackerState.activeSeries);
+        this.mergeFollowedSummaries(trackerState, series, seriesSeed.matchIds, hydration);
+        await this.recomputeFollowedTotals(trackerState);
+      } catch (error) {
+        this.logService.warn(
+          "IndividualTracker: source-only seed hydration failed, matches will be discovered by source polling",
+          new Map([
+            ["trackerId", trackerState.trackerId],
+            ["error", String(error)],
+          ]),
+        );
+      }
+      return;
     }
 
     trackerState.activeSeries = {
@@ -2618,6 +2735,16 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
 
     await this.applyFollowedTerminal(state, series, snapshot);
     await this.setState(state);
+    if (state.type === "neatqueue") {
+      try {
+        await this.state.storage.deleteAlarm();
+      } catch (error) {
+        this.logService.warn(
+          error,
+          new Map([["context", "IndividualTracker: failed to delete alarm after terminal delivery"]]),
+        );
+      }
+    }
     this.notifyUserTracker(state);
     await this.broadcastViewState(state);
     return liveTrackerTerminalDeliveryContract.toResponse({ success: true, applied: true });
@@ -3047,6 +3174,10 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     state: IndividualTrackerInternalState,
     persist = true,
   ): Promise<PreSeriesPlayerInfo | undefined> {
+    if (state.type === "neatqueue") {
+      return undefined;
+    }
+
     const cacheKey = this.getPreSeriesPlayerInfoCacheKey(state);
     if (state.preSeriesPlayerInfoLatestMatchId === cacheKey) {
       return state.preSeriesPlayerInfo;
@@ -3103,6 +3234,9 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
   private async buildPreSeriesPlayerInfo(
     state: IndividualTrackerInternalState,
   ): Promise<PreSeriesPlayerInfo | undefined> {
+    if (state.type === "neatqueue" || state.xuid == null) {
+      return undefined;
+    }
     try {
       await this.getUserHaloService(state.userId);
     } catch (err: unknown) {
@@ -3153,6 +3287,9 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     state: IndividualTrackerInternalState,
     statsHighlightSlots: readonly IndividualStatsHighlightOption[],
   ): Promise<readonly StatsHighlightItem[]> {
+    if (state.type === "neatqueue" || state.xuid == null) {
+      return [];
+    }
     const hasRankSlot =
       statsHighlightSlots.includes("current-rank") ||
       statsHighlightSlots.includes("season-peak") ||
@@ -3325,12 +3462,25 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
   }
 
   private sanitizeState(state: IndividualTrackerInternalState): IndividualTrackerDoState {
+    if (state.type === "neatqueue") {
+      return {
+        type: "neatqueue",
+        userId: state.userId,
+        trackerId: state.trackerId,
+        status: state.status,
+        startTime: state.startTime,
+        lastUpdateTime: state.lastUpdateTime,
+        searchStartTime: state.searchStartTime,
+        idleTimeoutHours: INDIVIDUAL_TRACKER_IDLE_TIMEOUT_HOURS,
+        hasActiveSeries: state.activeSeries != null,
+      };
+    }
     return {
       type: state.type,
       userId: state.userId,
       trackerId: state.trackerId,
-      xuid: state.xuid,
-      gamertag: state.gamertag,
+      xuid: Preconditions.checkExists(state.xuid, "User tracker state requires an XUID"),
+      gamertag: Preconditions.checkExists(state.gamertag, "User tracker state requires a gamertag"),
       status: state.status,
       startTime: state.startTime,
       lastUpdateTime: state.lastUpdateTime,
@@ -3428,6 +3578,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
 
     const lastTrackedMatchId = state.matchIds.at(-1);
     const lastCompletedSeries = state.completedSeries?.at(-1);
+    const completedSourceTitle = state.type === "neatqueue" ? lastCompletedSeries?.title : undefined;
     const hasRecentCompletedSeries =
       state.activeSeries == null &&
       lastTrackedMatchId != null &&
@@ -3436,7 +3587,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
 
     return {
       trackerId: state.trackerId,
-      displayName: state.gamertag,
+      displayName: state.gamertag ?? state.activeSeries?.title ?? completedSourceTitle ?? "NeatQueue source",
       gamertag: state.gamertag,
       status: state.status,
       matches: summaries.map((summary) => ({
