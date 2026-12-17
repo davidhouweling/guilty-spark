@@ -52,7 +52,7 @@ import {
 } from "../../services/individual-tracker/errors";
 import type { LogService } from "../../services/log/types";
 import type { CreateTrackerOptions } from "../../services/individual-tracker/types";
-import { toTracker } from "../../individual-tracker/mapper";
+import { selectedPlayerTrackerId, toTracker } from "../../individual-tracker/mapper";
 import { resolveSeriesSeed } from "../../individual-tracker/series-seed";
 import { assertDoOk, startTrackerDoWithImport, trackerDoStub } from "../../individual-tracker/start-tracker-do";
 import type { RoutesRegisterHandler } from "../base/types";
@@ -303,7 +303,7 @@ export const trackerManageRoutesRegisterHandler: RoutesRegisterHandler = (router
 
       return startTrackerContract.toResponse(
         {
-          tracker: toTracker(tracker, result.state),
+          tracker: toTracker(tracker, result.state, await selectedPlayerTrackerId(env, tracker.UserId)),
           ...(result.importResult != null ? { importResult: result.importResult } : {}),
         },
         { noStore: true },
@@ -399,7 +399,10 @@ export const trackerManageRoutesRegisterHandler: RoutesRegisterHandler = (router
 
       const state = await statusTrackerDo(env, auth.session.userId, tracker.TrackerId);
 
-      return trackerContract.toResponse({ tracker: toTracker(tracker, state) }, { noStore: true });
+      return trackerContract.toResponse(
+        { tracker: toTracker(tracker, state, await selectedPlayerTrackerId(env, tracker.UserId)) },
+        { noStore: true },
+      );
     } catch (error) {
       logService.error(error, new Map([["context", "Individual tracker select active error"]]));
       return errorContract.toResponse({ error: "Failed to select active tracker" }, { status: 500, noStore: true });
@@ -417,10 +420,11 @@ export const trackerManageRoutesRegisterHandler: RoutesRegisterHandler = (router
       }
 
       const rows = await individualTrackerService.listTrackers(auth.session.userId);
+      const selectedTrackerId = await selectedPlayerTrackerId(env, auth.session.userId);
       const trackers = await Promise.all(
         rows.map(async (row) => {
           const state = await statusTrackerDo(env, auth.session.userId, row.TrackerId).catch(() => null);
-          return toTracker(row, state);
+          return toTracker(row, state, selectedTrackerId);
         }),
       );
 
@@ -459,7 +463,10 @@ export const trackerManageRoutesRegisterHandler: RoutesRegisterHandler = (router
 
       const state = await statusTrackerDo(env, auth.session.userId, tracker.TrackerId);
 
-      return trackerContract.toResponse({ tracker: toTracker(tracker, state) }, { noStore: true });
+      return trackerContract.toResponse(
+        { tracker: toTracker(tracker, state, await selectedPlayerTrackerId(env, tracker.UserId)) },
+        { noStore: true },
+      );
     } catch (error) {
       logService.error(error, new Map([["context", "Individual tracker status error"]]));
       return errorContract.toResponse({ error: "Failed to fetch tracker status" }, { status: 500, noStore: true });

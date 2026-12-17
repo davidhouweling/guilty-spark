@@ -28,6 +28,7 @@ export const seriesDetailsRoute: RoutesRegisterHandler = (router, installService
         return query.response;
       }
       const haloService = await resolveTrackerHaloService(
+        env,
         services,
         normalizeTrackerId(url.searchParams.get("trackerId")),
         "Failed to resolve user credentials for series details tracker",
@@ -62,6 +63,7 @@ export const seriesDetailsRoute: RoutesRegisterHandler = (router, installService
       }
       const url = new URL(request.url);
       const haloService = await resolveTrackerHaloService(
+        env,
         services,
         normalizeTrackerId(url.searchParams.get("trackerId")),
         "Failed to resolve user credentials for series details tracker",
