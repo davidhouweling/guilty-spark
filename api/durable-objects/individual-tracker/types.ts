@@ -143,6 +143,8 @@ export interface PreSeriesPlayerInfo {
 }
 
 export interface IndividualTrackerInternalState extends IndividualTrackerState {
+  // Absent on legacy/source state; never synthesize an identity when reading it.
+  playerRunId?: string | undefined;
   searchStartTime: string;
   lastMatchDiscoveredAt: string | undefined;
   lastSuccessfulFetch?: string;
@@ -165,6 +167,12 @@ export interface IndividualTrackerInternalState extends IndividualTrackerState {
     lastSuccessTime: string;
     lastErrorMessage?: string | undefined;
   };
+}
+
+export interface PlayerTrackerRun {
+  userId: string;
+  trackerId: string;
+  runId: string;
 }
 
 export interface IndividualTrackerSeriesTeam {
