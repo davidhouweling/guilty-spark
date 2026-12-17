@@ -34,11 +34,12 @@ import type { LiveTrackerService } from "../../services/live-tracker/live-tracke
 import type { LogService } from "../../services/log/types";
 import type { NeatQueueService } from "../../services/neatqueue/neatqueue";
 import { emptyTrackerDirectory } from "./types";
-import type { UserTrackerInternalState } from "./types";
+import type { UserTrackerInternalState, UserTrackerSelection, UserTrackerSourceCoordination } from "./types";
 
 const USER_TRACKER_STATE_KEY = "userTrackerState";
 const USER_TRACKER_MARKERS_KEY = "userTrackerMarkers";
 const USER_TRACKER_RECONCILE_DEADLINE_KEY = "userTrackerReconcileDeadline";
+const USER_TRACKER_SOURCES_KEY = "userTrackerSources";
 // Fallback poll only; primary updates arrive via tracker websocket messages and nudges.
 const FOLLOW_WS_POLL_INTERVAL_MS = 60000;
 const TRACKER_MARKER_LIMIT = 500;
@@ -136,6 +137,7 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
   private trackerUpdateMarkersHydrationPromise: Promise<void> | null = null;
   private trackerMarkerPersistenceChain: Promise<void> = Promise.resolve();
   private autoStartQueue: Promise<void> = Promise.resolve();
+  private sourceCoordinationQueue: Promise<void> = Promise.resolve();
   private latestBuiltState: UserTrackerInternalState | null = null;
 
   constructor(
@@ -250,6 +252,86 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
   async webSocketError(_ws: WebSocket, error: unknown): Promise<void> {
     this.logService.warn(error, new Map([["context", "UserTracker: WebSocket error"]]));
     return Promise.resolve();
+  }
+
+  // Callers must start an owned source-only tracker through its existing lifecycle before registering its ID.
+  public async addSourceReference(userId: string, trackerId: string): Promise<void> {
+    await this.updateSourceCoordination(userId, (coordination) => {
+      if (trackerId.trim() === "") {
+        throw new Error("Source tracker ID is required");
+      }
+      if (!coordination.sourceTrackerIds.includes(trackerId)) {
+        coordination.sourceTrackerIds.push(trackerId);
+      }
+    });
+  }
+
+  public async selectSourceReference(userId: string, trackerId: string | null): Promise<void> {
+    await this.updateSourceCoordination(userId, (coordination) => {
+      if (trackerId != null && !coordination.sourceTrackerIds.includes(trackerId)) {
+        throw new Error("Source tracker is not registered");
+      }
+      coordination.selectedSourceTrackerId = trackerId;
+    });
+  }
+
+  public async removeSourceReference(userId: string, trackerId: string): Promise<void> {
+    await this.updateSourceCoordination(userId, (coordination) => {
+      coordination.sourceTrackerIds = coordination.sourceTrackerIds.filter((id) => id !== trackerId);
+      if (coordination.selectedSourceTrackerId === trackerId) {
+        coordination.selectedSourceTrackerId = null;
+      }
+    });
+  }
+
+  public async getSourceCoordination(
+    userId: string,
+  ): Promise<{ sourceTrackerIds: string[]; selection: UserTrackerSelection }> {
+    const coordination = await this.withSourceCoordinationLock(async () => this.loadSourceCoordination(userId));
+    if (coordination.selectedSourceTrackerId != null) {
+      return {
+        sourceTrackerIds: coordination.sourceTrackerIds,
+        selection: { type: "neatqueue", trackerId: coordination.selectedSourceTrackerId },
+      };
+    }
+
+    const directory = await this.buildDirectory(userId);
+    return {
+      sourceTrackerIds: coordination.sourceTrackerIds,
+      selection: directory.liveTrackerId == null ? null : { type: "user", trackerId: directory.liveTrackerId },
+    };
+  }
+
+  private async updateSourceCoordination(
+    userId: string,
+    update: (coordination: UserTrackerSourceCoordination) => void,
+  ): Promise<void> {
+    await this.withSourceCoordinationLock(async () => {
+      const coordination = await this.loadSourceCoordination(userId);
+      update(coordination);
+      await this.state.storage.put(USER_TRACKER_SOURCES_KEY, coordination);
+    });
+  }
+
+  private async loadSourceCoordination(userId: string): Promise<UserTrackerSourceCoordination> {
+    const stored = await this.loadState();
+    if (stored.state?.userId !== userId) {
+      throw new Error("User tracker owner mismatch or not initialized");
+    }
+    const coordination = await this.state.storage.get<UserTrackerSourceCoordination>(USER_TRACKER_SOURCES_KEY);
+    return {
+      sourceTrackerIds: [...(coordination?.sourceTrackerIds ?? [])],
+      selectedSourceTrackerId: coordination?.selectedSourceTrackerId ?? null,
+    };
+  }
+
+  private async withSourceCoordinationLock<T>(fn: () => Promise<T>): Promise<T> {
+    const result = this.sourceCoordinationQueue.then(fn, fn);
+    this.sourceCoordinationQueue = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return await result;
   }
 
   async alarm(): Promise<void> {
