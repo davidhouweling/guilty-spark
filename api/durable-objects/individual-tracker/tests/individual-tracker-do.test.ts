@@ -445,7 +445,46 @@ describe("IndividualTrackerDO", () => {
 
       storageGetSpy.mockImplementation(async () => Promise.resolve(persisted));
       const getPlayerMatchesSpy = vi.spyOn(ownerClient, "getPlayerMatches");
-      await individualTrackerDO.alarm();
+      const activeSeries = Preconditions.checkExists(persisted.activeSeries);
+      persisted.completedSeries = [{ ...activeSeries, title: "Older Source", isActive: false, endReason: "stopped" }];
+      persisted.preSeriesPlayerInfoLatestMatchId = "stale";
+      const queue = Preconditions.checkExists(sourceRequest.seriesSeed.queue);
+      const snapshot: LiveTrackerObserverSnapshot = {
+        ...queue,
+        status: "active",
+        startedAt: sourceRequest.seriesSeed.startedAt,
+        lastUpdateTime: sourceRequest.seriesSeed.startedAt,
+        teams: [],
+        matchIds: [],
+        plannedMaps: [],
+      };
+      let releaseSourcePoll!: () => void;
+      const sourcePollGate = new Promise<void>((resolve) => {
+        releaseSourcePoll = resolve;
+      });
+      vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockImplementation(async () => {
+        await sourcePollGate;
+        return snapshot;
+      });
+
+      const alarmPromise = individualTrackerDO.alarm();
+      await vi.advanceTimersByTimeAsync(0);
+      let viewSettled = false;
+      const viewPromise = individualTrackerDO
+        .fetch(new Request("http://do/view-state", { method: "GET" }))
+        .then((viewResponse) => {
+          viewSettled = true;
+          return viewResponse;
+        });
+      await vi.advanceTimersByTimeAsync(0);
+      const viewSettledBeforePoll = viewSettled;
+      releaseSourcePoll();
+      await alarmPromise;
+      const viewResponse = await viewPromise;
+      const view: IndividualTrackerViewStateResponse = await viewResponse.json();
+
+      expect([viewSettledBeforePoll, storagePutSpy.mock.calls.length]).toEqual([true, 2]);
+      expect(view.state?.preSeriesPlayerInfo).toBeUndefined();
       expect(getPlayerMatchesSpy).not.toHaveBeenCalled();
     });
 
@@ -981,6 +1020,7 @@ describe("IndividualTrackerDO", () => {
       expect(response.status).toBe(200);
       const body: IndividualTrackerViewStateResponse = await response.json();
       expect(body.state?.gamertag).toBe("ViewTag");
+      expect(body.state?.displayName).toBe("ViewTag");
       expect(body.state?.status).toBe("active");
       expect(body.state?.lastMatchDiscoveredAt).toBe("2024-11-26T11:55:00.000Z");
       expect(body.state?.matches.map((match) => match.matchId)).toEqual(["match-1", "match-2"]);
@@ -1312,20 +1352,44 @@ describe("IndividualTrackerDO", () => {
         isActive: false,
         queue: { guildId: "guild", queueNumber: 1 },
       };
-      storageGetSpy.mockResolvedValue(
-        aFakeIndividualTrackerInternalStateWith({
-          completedSeries: [empty, { ...empty, queue: { guildId: "guild", queueNumber: 2 } }],
-        }),
-      );
+      storageGetSpy.mockResolvedValue(aFakeIndividualTrackerInternalStateWith({ completedSeries: [empty] }));
+      const playerResponse = await individualTrackerDO.fetch(new Request("http://do/view-state", { method: "GET" }));
+      const playerBody: IndividualTrackerViewStateResponse = await playerResponse.json();
+      expect(playerBody.state?.series[0]).toMatchObject({ sourceOutcome: "stopped", sourceStartedAt: empty.startedAt });
+      const state = aFakeIndividualTrackerInternalStateWith({
+        type: "neatqueue",
+        xuid: null,
+        gamertag: null,
+        preSeriesPlayerInfo: {
+          currentRank: 1500,
+          currentRankTier: "Onyx",
+          currentRankSubTier: 1,
+          currentRankMeasurementMatchesRemaining: null,
+          currentRankInitialMeasurementMatches: null,
+          allTimePeakRank: 2000,
+          esra: 42.5,
+          lastRankedGamePlayed: "2026-01-01T00:00:00.000Z",
+        },
+        preSeriesPlayerInfoLatestMatchId: null,
+        completedSeries: [empty, { ...empty, title: "Latest Source", queue: { guildId: "guild", queueNumber: 2 } }],
+      });
+      storageGetSpy.mockResolvedValue(state);
       const response = await individualTrackerDO.fetch(new Request("http://do/view-state", { method: "GET" }));
       const body: IndividualTrackerViewStateResponse = await response.json();
       expect(body.state?.series).toHaveLength(2);
+      expect(body.state?.displayName).toBe("Latest Source");
+      expect(body.state?.preSeriesPlayerInfo).toBeUndefined();
       expect(new Set(body.state?.series.map((series) => series.id)).size).toBe(2);
       expect(body.state?.series[0]).toMatchObject({
         sourceOutcome: "stopped",
         sourceStartedAt: empty.startedAt,
         matchIds: [],
       });
+
+      state.activeSeries = { ...empty, title: "Active Source", endReason: undefined, isActive: true };
+      const activeResponse = await individualTrackerDO.fetch(new Request("http://do/view-state", { method: "GET" }));
+      const activeBody: IndividualTrackerViewStateResponse = await activeResponse.json();
+      expect(activeBody.state?.displayName).toBe("Active Source");
     });
 
     it("exposes a followed series outcome and known missing results", async () => {

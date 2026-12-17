@@ -3174,6 +3174,10 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     state: IndividualTrackerInternalState,
     persist = true,
   ): Promise<PreSeriesPlayerInfo | undefined> {
+    if (state.type === "neatqueue") {
+      return undefined;
+    }
+
     const cacheKey = this.getPreSeriesPlayerInfoCacheKey(state);
     if (state.preSeriesPlayerInfoLatestMatchId === cacheKey) {
       return state.preSeriesPlayerInfo;
@@ -3574,6 +3578,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
 
     const lastTrackedMatchId = state.matchIds.at(-1);
     const lastCompletedSeries = state.completedSeries?.at(-1);
+    const completedSourceTitle = state.type === "neatqueue" ? lastCompletedSeries?.title : undefined;
     const hasRecentCompletedSeries =
       state.activeSeries == null &&
       lastTrackedMatchId != null &&
@@ -3582,7 +3587,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
 
     return {
       trackerId: state.trackerId,
-      displayName: state.gamertag ?? state.activeSeries?.title ?? "NeatQueue source",
+      displayName: state.gamertag ?? state.activeSeries?.title ?? completedSourceTitle ?? "NeatQueue source",
       gamertag: state.gamertag,
       status: state.status,
       matches: summaries.map((summary) => ({
