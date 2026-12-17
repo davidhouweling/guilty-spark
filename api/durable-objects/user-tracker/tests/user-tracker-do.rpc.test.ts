@@ -16,17 +16,20 @@ it("supports coordination RPC and keeps internals private in a real Workers bind
   try {
     const coordinationResponse = await worker.fetch("http://localhost/coordination");
     await expect(coordinationResponse.json()).resolves.toEqual({
+      added: { status: "refreshed" },
+      selected: { status: "refreshed" },
       coordination: {
         sourceTrackerIds: ["source-1"],
         selection: { type: "neatqueue", trackerId: "source-1" },
       },
-      status: { state: { userId: "rpc-test-user", lastUpdateTime: "2026-01-01T00:00:00.000Z" } },
+      status: { state: { userId: "rpc-test-user", lastUpdateTime: expect.any(String) } },
       statusCode: 200,
     });
 
     const privateMethodResponse = await worker.fetch("http://localhost/private-method");
     await expect(privateMethodResponse.json()).resolves.toEqual({
       internalMethodDenial: 'TypeError: The RPC receiver does not implement the method "loadState".',
+      projectionMethodDenial: 'TypeError: The RPC receiver does not implement the method "includeSourceTrackers".',
       webSocketMessageDenial: "TypeError: 'webSocketMessage' is a reserved method and cannot be called over RPC.",
       webSocketCloseDenial: "TypeError: 'webSocketClose' is a reserved method and cannot be called over RPC.",
       webSocketErrorDenial: "TypeError: 'webSocketError' is a reserved method and cannot be called over RPC.",
