@@ -12,6 +12,7 @@ import { withStreamerViewSettingsDefaults } from "@guilty-spark/shared/individua
 import { UserTrackerDO } from "../user-tracker-do";
 import {
   aFakeDurableObjectNamespaceWith,
+  aFakeDurableObjectId,
   aFakeDurableObjectStateWith,
   aFakeDurableObjectStorageWith,
   aFakeWebSocket,
@@ -2508,10 +2509,28 @@ describe("UserTrackerDO", () => {
       findTrackers: MockInstance<DatabaseService["findIndividualTrackersByUserId"]>;
     }> {
       const harness = aPersistentStateHarness();
+      const sourceOne = aFakeIndividualTrackerDOWith({
+        viewStateResponse: { state: aFakeIndividualTrackerViewStateWith({ trackerId: "source-1", gamertag: null }) },
+      });
+      const sourceTwo = aFakeIndividualTrackerDOWith({
+        viewStateResponse: { state: aFakeIndividualTrackerViewStateWith({ trackerId: "source-2", gamertag: null }) },
+      });
+      const player = aFakeIndividualTrackerDOWith({ viewStateResponse: { state: null } });
+      const namespace = aFakeDurableObjectNamespaceWith(player);
+      vi.spyOn(namespace, "idFromName").mockImplementation((name) => aFakeDurableObjectId(name));
+      vi.spyOn(namespace, "get").mockImplementation((id) => {
+        if (id.toString().endsWith(":source-1")) {
+          return sourceOne;
+        }
+        if (id.toString().endsWith(":source-2")) {
+          return sourceTwo;
+        }
+        return player;
+      });
       const localEnv = aFakeEnvWith({
-        INDIVIDUAL_TRACKER_DO: aFakeDurableObjectNamespaceWith(
-          aFakeIndividualTrackerDOWith({ viewStateResponse: { state: null } }),
-        ),
+        // The fake namespace supplies the Durable Object stubs for these tests.
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-class-instance-assignment
+        INDIVIDUAL_TRACKER_DO: namespace,
       });
       const services = installFakeServicesWith({ env: localEnv });
       const findTrackers = vi.spyOn(services.databaseService, "findIndividualTrackersByUserId").mockResolvedValue([]);
@@ -2542,6 +2561,334 @@ describe("UserTrackerDO", () => {
       await expect(create().getSourceCoordination("user-1")).resolves.toEqual({
         sourceTrackerIds: ["source-2"],
         selection: { type: "neatqueue", trackerId: "source-2" },
+      });
+    });
+
+    describe("source directory projection", () => {
+      async function setupProjection(withPlayer = true): Promise<{
+        tracker: UserTrackerDO;
+        harness: PersistentStateHarness;
+        sourceFetch: MockInstance<ReturnType<typeof aFakeIndividualTrackerDOWith>["fetch"]>;
+        localEnv: Env;
+        idFromName: MockInstance<Env["INDIVIDUAL_TRACKER_DO"]["idFromName"]>;
+      }> {
+        const harness = aPersistentStateHarness();
+        const player = aFakeIndividualTrackerDOWith({
+          viewStateResponse: { state: aFakeIndividualTrackerViewStateWith({ trackerId: "player" }) },
+        });
+        const source = aFakeIndividualTrackerDOWith();
+        const secondSource = aFakeIndividualTrackerDOWith({
+          viewStateResponse: { state: aFakeIndividualTrackerViewStateWith({ trackerId: "source-2", gamertag: null }) },
+        });
+        const sourceFetch = vi.spyOn(source, "fetch").mockImplementation(
+          async () =>
+            await Promise.resolve(
+              individualTrackerViewStateContract.toResponse({
+                state: aFakeIndividualTrackerViewStateWith({
+                  trackerId: "source",
+                  displayName: "Finals",
+                  gamertag: null,
+                  activeSeriesContext: {
+                    title: "Finals",
+                    subtitle: null,
+                    guildIconUrl: null,
+                    teams: [
+                      {
+                        id: 0,
+                        name: "Team",
+                        players: [{ discordId: "private", discordName: "private", gamertag: "Player", xboxId: "xuid" }],
+                      },
+                    ],
+                  },
+                }),
+              }),
+            ),
+        );
+        const namespace = aFakeDurableObjectNamespaceWith(player);
+        const idFromName = vi.spyOn(namespace, "idFromName").mockImplementation((name) => aFakeDurableObjectId(name));
+        vi.spyOn(namespace, "get").mockImplementation((id) => {
+          if (id.toString() === "user-1:source") {
+            return source;
+          }
+          return id.toString() === "user-1:source-2" ? secondSource : player;
+        });
+        // The fake namespace supplies the Durable Object stubs for these tests.
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-class-instance-assignment
+        const localEnv = aFakeEnvWith({ INDIVIDUAL_TRACKER_DO: namespace });
+        const services = installFakeServicesWith({ env: localEnv });
+        vi.spyOn(services.databaseService, "findIndividualTrackersByUserId").mockResolvedValue(
+          withPlayer
+            ? [
+                aFakeIndividualTrackersRow({
+                  UserId: "user-1",
+                  TrackerId: "player",
+                  Gamertag: "Player",
+                  Status: "active",
+                  IsLive: 1,
+                }),
+              ]
+            : [],
+        );
+        const tracker = new UserTrackerDO(harness.state, localEnv, () => services, webSocketAdapter);
+        expect((await tracker.fetch(new Request("http://do/view-state?userId=user-1"))).status).toBe(200);
+        await tracker.addSourceReference("user-1", "source");
+        return { tracker, harness, sourceFetch, localEnv, idFromName };
+      }
+      it("projects mixed entries and selected source without exposing Discord identities", async () => {
+        const { tracker, idFromName } = await setupProjection();
+        let response = await tracker.fetch(new Request("http://do/view-state?userId=user-1"));
+        let directory = (await userTrackerViewStateContract.fromResponse(response)).state?.directory;
+        expect(directory?.liveTrackerId).toBe("player");
+        expect(directory?.trackers.map(({ type, trackerId, isLive }) => ({ type, trackerId, isLive }))).toEqual([
+          { type: "user", trackerId: "player", isLive: true },
+          { type: "neatqueue", trackerId: "source", isLive: false },
+        ]);
+        expect(directory?.trackers[1]?.activeSeriesContext?.teams[0]?.players[0]).toMatchObject({
+          discordId: null,
+          discordName: null,
+          gamertag: "Player",
+          xboxId: "xuid",
+        });
+        expect(idFromName).toHaveBeenCalledWith("user-1:source");
+        await tracker.selectSourceReference("user-1", "source");
+        response = await tracker.fetch(new Request("http://do/view-state?userId=user-1"));
+        directory = (await userTrackerViewStateContract.fromResponse(response)).state?.directory;
+        expect(directory?.liveTrackerId).toBe("source");
+        expect(directory?.trackers.map(({ isLive }) => isLive)).toEqual([false, true]);
+      });
+      it.each(["completed", "stopped"] as const)(
+        "retains a selected %s source and falls back on removal",
+        async (outcome) => {
+          const { tracker, sourceFetch } = await setupProjection();
+          await tracker.selectSourceReference("user-1", "source");
+          sourceFetch.mockImplementation(
+            async () =>
+              await Promise.resolve(
+                individualTrackerViewStateContract.toResponse({
+                  state: aFakeIndividualTrackerViewStateWith({
+                    trackerId: "source",
+                    displayName: "Finals",
+                    gamertag: null,
+                    status: "stopped",
+                    series: [
+                      {
+                        id: "series",
+                        title: "Finals",
+                        subtitle: "",
+                        matchIds: [],
+                        matchBackgroundUrls: [],
+                        score: "0:0",
+                        killsDeathsAssistsKda: "",
+                        damageDealtTakenRatio: "",
+                        sourceOutcome: outcome,
+                      },
+                    ],
+                  }),
+                }),
+              ),
+          );
+          const response = await tracker.fetch(new Request("http://do/view-state?userId=user-1"));
+          const directory = (await userTrackerViewStateContract.fromResponse(response)).state?.directory;
+          expect(directory?.liveTrackerId).toBe("source");
+          expect(directory?.trackers[1]).toMatchObject({
+            status: "stopped",
+            isLive: true,
+            series: [{ sourceOutcome: outcome }],
+          });
+          await tracker.removeSourceReference("user-1", "source");
+          const removed = await tracker.fetch(new Request("http://do/view-state?userId=user-1"));
+          const afterRemoval = (await userTrackerViewStateContract.fromResponse(removed)).state?.directory;
+          expect(afterRemoval?.liveTrackerId).toBe("player");
+          expect(afterRemoval?.trackers).toHaveLength(1);
+          expect(afterRemoval?.trackers[0]?.isLive).toBe(true);
+        },
+      );
+      it("surfaces temporary and invalid source views without removing the reference", async () => {
+        const { tracker, sourceFetch, harness } = await setupProjection();
+        await tracker.selectSourceReference("user-1", "source");
+        sourceFetch.mockRejectedValueOnce(new Error("unavailable"));
+        expect((await tracker.fetch(new Request("http://do/view-state?userId=user-1"))).status).toBe(500);
+        sourceFetch.mockResolvedValueOnce(individualTrackerViewStateContract.toResponse({ state: null }));
+        expect((await tracker.fetch(new Request("http://do/view-state?userId=user-1"))).status).toBe(500);
+        sourceFetch.mockResolvedValueOnce(
+          individualTrackerViewStateContract.toResponse({
+            state: aFakeIndividualTrackerViewStateWith({ trackerId: "source", gamertag: "Not a source" }),
+          }),
+        );
+        expect((await tracker.fetch(new Request("http://do/view-state?userId=user-1"))).status).toBe(500);
+        expect(harness.persistedStorage.get("userTrackerSources")).toEqual({
+          sourceTrackerIds: ["source"],
+          selectedSourceTrackerId: "source",
+        });
+        const recovered = await tracker.fetch(new Request("http://do/view-state?userId=user-1"));
+        expect((await userTrackerViewStateContract.fromResponse(recovered)).state?.directory.liveTrackerId).toBe(
+          "source",
+        );
+      });
+      it("resolves identical source IDs against each owner rather than another owner's tracker", async () => {
+        const { tracker, localEnv, idFromName } = await setupProjection();
+        const otherState = aPersistentStateHarness().state;
+        const services = installFakeServicesWith({ env: localEnv });
+        vi.spyOn(services.databaseService, "findIndividualTrackersByUserId").mockResolvedValue([]);
+        const other = new UserTrackerDO(otherState, localEnv, () => services, webSocketAdapter);
+        await other.fetch(new Request("http://do/view-state?userId=user-2"));
+        await expect(other.addSourceReference("user-2", "source")).resolves.toMatchObject({ status: "refresh-failed" });
+        expect(idFromName).toHaveBeenCalledWith("user-2:source");
+        expect((await tracker.fetch(new Request("http://do/view-state?userId=user-1"))).status).toBe(200);
+        await expect(tracker.selectSourceReference("user-2", "source")).rejects.toThrow("owner mismatch");
+      });
+      it("refreshes source views on nudges without losing the player fallback", async () => {
+        const { tracker, harness, sourceFetch } = await setupProjection();
+        await tracker.selectSourceReference("user-1", "source");
+        await tracker.fetch(new Request("http://do/view-state?userId=user-1"));
+        sourceFetch.mockImplementation(
+          async () =>
+            await Promise.resolve(
+              individualTrackerViewStateContract.toResponse({
+                state: aFakeIndividualTrackerViewStateWith({
+                  trackerId: "source",
+                  gamertag: null,
+                  displayName: "Updated",
+                }),
+              }),
+            ),
+        );
+        await tracker.fetch(
+          new Request("http://do/nudge", {
+            method: "POST",
+            body: JSON.stringify({ userId: "user-1", trackerId: "source", lastUpdateTime: "2026-12-17T00:00:00Z" }),
+          }),
+        );
+        await vi.waitFor(() => {
+          expect(harness.persistedStorage.get(USER_TRACKER_STATE_KEY)).toMatchObject({
+            viewState: {
+              directory: { liveTrackerId: "source", trackers: [{ trackerId: "player" }, { displayName: "Updated" }] },
+            },
+          });
+        });
+        await tracker.removeSourceReference("user-1", "source");
+        await tracker.fetch(
+          new Request("http://do/nudge", {
+            method: "POST",
+            body: JSON.stringify({ userId: "user-1", trackerId: "player", lastUpdateTime: "2026-12-17T00:00:01Z" }),
+          }),
+        );
+        await vi.waitFor(() => {
+          expect(harness.persistedStorage.get(USER_TRACKER_STATE_KEY)).toMatchObject({
+            viewState: { directory: { liveTrackerId: "player", trackers: [{ trackerId: "player", isLive: true }] } },
+          });
+        });
+      });
+      it("broadcasts mutations to connected clients and starts and stops the alarm", async () => {
+        const { tracker, harness } = await setupProjection(false);
+        await tracker.removeSourceReference("user-1", "source");
+        vi.spyOn(harness.state, "getWebSockets").mockReturnValue([aFakeWebSocket()]);
+        await expect(tracker.addSourceReference("user-1", "source")).resolves.toEqual({ status: "refreshed" });
+        await expect(tracker.selectSourceReference("user-1", "source")).resolves.toEqual({ status: "refreshed" });
+        expect(
+          userTrackerDirectoryMessageContract.parse(Preconditions.checkExists(webSocketAdapter.broadcasts.at(-1)))
+            .directory.liveTrackerId,
+        ).toBe("source");
+        expect(harness.setAlarmMock).toHaveBeenCalled();
+        await expect(tracker.removeSourceReference("user-1", "source")).resolves.toEqual({ status: "refreshed" });
+        expect(
+          userTrackerDirectoryMessageContract.parse(Preconditions.checkExists(webSocketAdapter.broadcasts.at(-1)))
+            .directory,
+        ).toMatchObject({ trackers: [], liveTrackerId: null });
+        expect(harness.deleteAlarmMock).toHaveBeenCalled();
+      });
+      it.each(["add source", "select source", "clear selection", "remove source"] as const)(
+        "does not broadcast a stale in-flight view after %s",
+        async (action) => {
+          const { tracker, harness, sourceFetch } = await setupProjection();
+          if (action !== "select source") {
+            await tracker.selectSourceReference("user-1", "source");
+          }
+          vi.spyOn(harness.state, "getWebSockets").mockReturnValue([aFakeWebSocket()]);
+          let resolveLookup: ((response: Response) => void) | undefined;
+          const delayed = new Promise<Response>((resolve) => {
+            resolveLookup = resolve;
+          });
+          sourceFetch.mockImplementationOnce(async () => await delayed);
+          const calls = sourceFetch.mock.calls.length;
+          const refresh = tracker.alarm();
+          await vi.waitFor(() => {
+            expect(sourceFetch).toHaveBeenCalledTimes(calls + 1);
+          });
+          const mutation =
+            action === "add source"
+              ? tracker.addSourceReference("user-1", "source-2")
+              : action === "remove source"
+                ? tracker.removeSourceReference("user-1", "source")
+                : tracker.selectSourceReference("user-1", action === "select source" ? "source" : null);
+          await vi.waitFor(() => {
+            expect(harness.persistedStorage.get("userTrackerSources")).toMatchObject({
+              selectedSourceTrackerId: action === "select source" || action === "add source" ? "source" : null,
+              sourceTrackerIds:
+                action === "remove source" ? [] : action === "add source" ? ["source", "source-2"] : ["source"],
+            });
+          });
+          Preconditions.checkExists(resolveLookup)(
+            individualTrackerViewStateContract.toResponse({
+              state: aFakeIndividualTrackerViewStateWith({
+                trackerId: "source",
+                gamertag: null,
+                displayName: "Stale view",
+              }),
+            }),
+          );
+          await Promise.all([refresh, mutation]);
+          const directories = webSocketAdapter.broadcasts.map(
+            (message) => userTrackerDirectoryMessageContract.parse(message).directory,
+          );
+          expect(
+            directories.some((directory) => directory.trackers.some((entry) => entry.displayName === "Stale view")),
+          ).toBe(false);
+          const sourceSelected = action === "select source" || action === "add source";
+          expect(directories.at(-1)?.liveTrackerId).toBe(sourceSelected ? "source" : "player");
+          expect(directories.at(-1)?.trackers[0]?.isLive).toBe(!sourceSelected);
+          expect(directories.at(-1)?.trackers.some((entry) => entry.trackerId === "source-2")).toBe(
+            action === "add source",
+          );
+        },
+      );
+      it("retains retry alarms for repeated source lookup failures with an empty cached directory", async () => {
+        const { tracker, harness, sourceFetch } = await setupProjection(false);
+        await tracker.removeSourceReference("user-1", "source");
+        vi.spyOn(harness.state, "getWebSockets").mockReturnValue([aFakeWebSocket()]);
+        harness.setAlarmMock.mockClear();
+        harness.deleteAlarmMock.mockClear();
+        sourceFetch
+          .mockRejectedValueOnce(new Error("unavailable"))
+          .mockRejectedValueOnce(new Error("unavailable"))
+          .mockRejectedValueOnce(new Error("unavailable"));
+        await expect(tracker.addSourceReference("user-1", "source")).resolves.toEqual({
+          status: "refresh-failed",
+          error: "Source tracker directory lookup failed: unavailable",
+        });
+        expect(harness.persistedStorage.get("userTrackerSources")).toMatchObject({
+          sourceTrackerIds: ["source"],
+          selectedSourceTrackerId: null,
+        });
+        expect(harness.persistedStorage.get(USER_TRACKER_STATE_KEY)).toMatchObject({
+          viewState: { directory: { trackers: [] } },
+        });
+        await tracker.alarm();
+        await tracker.alarm();
+        expect(harness.setAlarmMock).toHaveBeenCalledTimes(3);
+        expect(harness.deleteAlarmMock).not.toHaveBeenCalled();
+        await tracker.alarm();
+        expect(
+          userTrackerDirectoryMessageContract.parse(Preconditions.checkExists(webSocketAdapter.broadcasts.at(-1)))
+            .directory.trackers[0]?.trackerId,
+        ).toBe("source");
+        harness.setAlarmMock.mockRejectedValueOnce(new Error("alarm unavailable"));
+        await expect(tracker.selectSourceReference("user-1", "source")).resolves.toEqual({
+          status: "sync-failed",
+          error: "alarm unavailable",
+        });
+        expect(harness.persistedStorage.get("userTrackerSources")).toMatchObject({ selectedSourceTrackerId: "source" });
+        await expect(tracker.selectSourceReference("user-1", "source")).resolves.toEqual({ status: "refreshed" });
       });
     });
 
