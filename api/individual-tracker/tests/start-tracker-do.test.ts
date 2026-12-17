@@ -5,14 +5,15 @@ import { aFakeEnvWith } from "../../base/fakes/env.fake";
 import { aFakeIndividualTrackerDOWith } from "../../durable-objects/individual-tracker/fakes/individual-tracker-do.fake";
 import { startTrackerDo } from "../start-tracker-do";
 
-function aStartRequest(overrides: Partial<IndividualTrackerStartRequest> = {}): IndividualTrackerStartRequest {
+type IndividualTrackerUserStartRequest = Extract<IndividualTrackerStartRequest, { type?: "user" | undefined }>;
+
+function aStartRequest(): IndividualTrackerUserStartRequest {
   return {
     userId: "user-1",
     trackerId: "tracker-1",
     xuid: "xuid-1",
     gamertag: "Chief",
     searchStartTime: "2026-08-01T00:00:00.000Z",
-    ...overrides,
   };
 }
 

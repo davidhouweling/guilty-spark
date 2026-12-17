@@ -70,16 +70,23 @@ const aFakeWinMatchStats = (): ReturnType<typeof aFakeMatchStatsWith> =>
     ],
   });
 
+type IndividualTrackerUserStartRequest = Extract<IndividualTrackerStartRequest, { type?: "user" | undefined }>;
+
 const createMockStartRequest = (
-  overrides: Partial<IndividualTrackerStartRequest> = {},
-): IndividualTrackerStartRequest => ({
-  userId: "test-user-id",
-  trackerId: "test-tracker-id",
-  xuid: "test-xuid",
-  gamertag: "TestGamertag",
-  searchStartTime: new Date().toISOString(),
-  ...overrides,
-});
+  overrides: Partial<Pick<IndividualTrackerUserStartRequest, "seriesSeed" | "selection">> & {
+    searchStartTime?: string | undefined;
+  } = {},
+): IndividualTrackerUserStartRequest => {
+  const { searchStartTime, ...optionalOverrides } = overrides;
+  return {
+    userId: "test-user-id",
+    trackerId: "test-tracker-id",
+    xuid: "test-xuid",
+    gamertag: "TestGamertag",
+    searchStartTime: searchStartTime ?? new Date().toISOString(),
+    ...optionalOverrides,
+  };
+};
 
 const aFakePlayerMatch = (
   matchId: string,
@@ -217,6 +224,57 @@ describe("IndividualTrackerDO", () => {
         matchIds: [],
       },
     };
+
+    it.each(["completed", "stopped"] as const)(
+      "delivers a %s terminal result after alarm cleanup fails and keeps retries at 409",
+      async (status) => {
+        storageGetSpy.mockImplementation(async () =>
+          Promise.resolve(storagePutSpy.mock.calls.length === 0 ? null : lastPersistedState(storagePutSpy)),
+        );
+        storageDeleteAlarmSpy.mockRejectedValueOnce(new Error("cleanup failed"));
+        const warning = vi.spyOn(services.logService, "warn");
+        const userTracker = aFakeUserTrackerDOWith();
+        const userTrackerFetchSpy = vi.spyOn(userTracker, "fetch");
+        const adapter = aFakeWebSocketHibernationAdapter();
+        const tracker = new IndividualTrackerDO(
+          mockState,
+          aFakeEnvWith({ USER_TRACKER_DO: aFakeDurableObjectNamespaceWith(userTracker) }),
+          () => services,
+          adapter,
+        );
+        const start = (): Request =>
+          new Request("http://do/start", { method: "POST", body: JSON.stringify(sourceRequest) });
+        expect((await tracker.fetch(start())).status).toBe(200);
+        expect(userTrackerFetchSpy).toHaveBeenCalledOnce();
+        userTrackerFetchSpy.mockClear();
+
+        const response = await tracker.fetch(
+          new Request("http://do/followed-terminal", {
+            method: "POST",
+            body: JSON.stringify({
+              ...sourceRequest.seriesSeed.queue,
+              startedAt: sourceRequest.seriesSeed.startedAt,
+              lastUpdateTime: sourceRequest.seriesSeed.startedAt,
+              status,
+              teams: [],
+              matchIds: [],
+              plannedMaps: [],
+              knownResultsIncomplete: false,
+            }),
+          }),
+        );
+
+        expect(await response.json()).toEqual({ success: true, applied: true });
+        expect(lastPersistedState(storagePutSpy).completedSeries).toHaveLength(1);
+        expect(warning).toHaveBeenCalledWith(new Error("cleanup failed"), expect.any(Map));
+        expect(userTrackerFetchSpy).toHaveBeenCalledOnce();
+        expect(adapter.broadcasts).toHaveLength(1);
+        await tracker.alarm();
+        expect(storageDeleteAlarmSpy).toHaveBeenCalledTimes(2);
+        expect((await tracker.fetch(start())).status).toBe(409);
+        expect(storageSetAlarmSpy).toHaveBeenCalledOnce();
+      },
+    );
 
     it("registers start lifetime before persisting and skips import when selection is omitted", async () => {
       const waitUntilSpy = vi.spyOn(mockState, "waitUntil");

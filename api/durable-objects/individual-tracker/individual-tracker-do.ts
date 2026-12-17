@@ -1733,12 +1733,6 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     const isSourceOnly = body.type === "neatqueue";
 
     if (isSourceOnly) {
-      if (body.seriesSeed?.queue == null) {
-        return new Response("Source-only start requires a queued series seed", { status: 400 });
-      }
-      if (!isParseableTimestamp(body.seriesSeed.startedAt)) {
-        return new Response("Source-only start requires a valid startedAt timestamp", { status: 400 });
-      }
       const existing = await this.getState();
       if (existing != null) {
         const existingQueue = existing.activeSeries?.queue;
@@ -1764,8 +1758,8 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       type: isSourceOnly ? "neatqueue" : "user",
       userId: body.userId,
       trackerId: body.trackerId,
-      xuid: isSourceOnly ? null : (body.xuid ?? null),
-      gamertag: isSourceOnly ? null : (body.gamertag ?? null),
+      xuid: isSourceOnly ? null : body.xuid,
+      gamertag: isSourceOnly ? null : body.gamertag,
       status: "active",
       startTime: now,
       lastUpdateTime: now,
@@ -1784,9 +1778,9 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       },
     };
 
-    if (isSourceOnly && body.seriesSeed != null) {
+    if (isSourceOnly) {
       const seed = body.seriesSeed;
-      const queue = Preconditions.checkExists(seed.queue);
+      const { queue } = seed;
       const follower = { startedAt: seed.startedAt, followerId: this.state.id.toString() };
       await this.services.liveTrackerService.updateObserverFollower(
         queue.guildId,
@@ -2742,7 +2736,14 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     await this.applyFollowedTerminal(state, series, snapshot);
     await this.setState(state);
     if (state.type === "neatqueue") {
-      await this.state.storage.deleteAlarm();
+      try {
+        await this.state.storage.deleteAlarm();
+      } catch (error) {
+        this.logService.warn(
+          error,
+          new Map([["context", "IndividualTracker: failed to delete alarm after terminal delivery"]]),
+        );
+      }
     }
     this.notifyUserTracker(state);
     await this.broadcastViewState(state);

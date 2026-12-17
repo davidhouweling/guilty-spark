@@ -99,6 +99,19 @@ describe("individualTrackerStartRequestSchema", () => {
     expect(individualTrackerStartRequestSchema.parse(validRequest)).toEqual(validRequest);
   });
 
+  it("keeps user and source start requirements in the exported type", () => {
+    const sourceStart: IndividualTrackerStartRequest = sourceRequest;
+    // @ts-expect-error User starts require a player identity.
+    const incompleteUserStart: IndividualTrackerStartRequest = {
+      userId: "u1",
+      trackerId: "t1",
+      searchStartTime: "2024-11-26T11:00:00.000Z",
+    };
+    // @ts-expect-error Source-only starts cannot include player identity.
+    const sourceStartWithIdentity: IndividualTrackerStartRequest = { ...sourceRequest, xuid: "x1" };
+    expect([sourceStart, incompleteUserStart, sourceStartWithIdentity]).toHaveLength(3);
+  });
+
   it("preserves user start parsing that ignores additional fields", () => {
     expect(individualTrackerStartRequestSchema.parse({ ...validRequest, additionalField: "ignored" })).toEqual(
       validRequest,

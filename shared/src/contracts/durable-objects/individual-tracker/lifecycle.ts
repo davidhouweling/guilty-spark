@@ -38,34 +38,39 @@ export const individualTrackerSeriesSeedSchema = z.object({
 });
 export type IndividualTrackerSeriesSeed = z.infer<typeof individualTrackerSeriesSeedSchema>;
 
-export const individualTrackerStartRequestSchema = z
+const individualTrackerUserStartRequestSchema = z.object({
+  type: z.literal("user").optional(),
+  userId: z.string(),
+  trackerId: z.string(),
+  xuid: z.string(),
+  gamertag: z.string(),
+  searchStartTime: z.string(),
+  seriesSeed: individualTrackerSeriesSeedSchema.optional(),
+  selection: selectMatchesRequestSchema.optional(),
+});
+
+const individualTrackerNeatQueueStartRequestSchema = z
   .object({
-    type: z.enum(["user", "neatqueue"]).optional(),
+    type: z.literal("neatqueue"),
     userId: z.string(),
     trackerId: z.string(),
-    xuid: z.string().optional(),
-    gamertag: z.string().optional(),
+    xuid: z.never().optional(),
+    gamertag: z.never().optional(),
     searchStartTime: z.string(),
-    seriesSeed: individualTrackerSeriesSeedSchema.optional(),
-    selection: selectMatchesRequestSchema.optional(),
+    seriesSeed: individualTrackerSeriesSeedSchema.extend({
+      queue: seriesQueueIdentitySchema,
+    }),
+    selection: z.never().optional(),
   })
   .superRefine((request, ctx) => {
-    if (request.type === "neatqueue") {
-      if (request.seriesSeed?.queue == null) {
-        ctx.addIssue({ code: "custom", message: "Source-only start requires a queued series seed" });
-      }
-      if (request.seriesSeed != null && Number.isNaN(Date.parse(request.seriesSeed.startedAt))) {
-        ctx.addIssue({ code: "custom", message: "Source-only start requires a valid startedAt timestamp" });
-      }
-      if (request.xuid != null || request.gamertag != null || request.selection != null) {
-        ctx.addIssue({ code: "custom", message: "Source-only start cannot include player identity or selection" });
-      }
-      return;
-    }
-    if (request.xuid == null || request.gamertag == null) {
-      ctx.addIssue({ code: "custom", message: "User start requires xuid and gamertag" });
+    if (Number.isNaN(Date.parse(request.seriesSeed.startedAt))) {
+      ctx.addIssue({ code: "custom", message: "Source-only start requires a valid startedAt timestamp" });
     }
   });
+export const individualTrackerStartRequestSchema = z.union([
+  individualTrackerUserStartRequestSchema,
+  individualTrackerNeatQueueStartRequestSchema,
+]);
 export type IndividualTrackerStartRequest = z.infer<typeof individualTrackerStartRequestSchema>;
 
 export const individualTrackerStartContract = defineContract(
