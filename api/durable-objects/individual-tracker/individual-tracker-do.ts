@@ -97,6 +97,7 @@ import { CloudflareWebSocketHibernationAdapter } from "../../base/websocket-hibe
 import type { WebSocketHibernationAdapter } from "../../base/websocket-hibernation-adapter";
 import type {
   IndividualTrackerInternalState,
+  PlayerTrackerRun,
   IndividualTrackerMatchSummary,
   FollowedMatchHydration,
   IndividualTrackerSeriesGroup,
@@ -671,6 +672,33 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       () => undefined,
     );
     return await runAfterPrevious;
+  }
+
+  // Internal, dormant selection primitives. Results describe the run at this read,
+  // not a lease across subsequent I/O; consumers must fail closed on RPC errors.
+  public async getPlayerRun(userId: string, trackerId: string): Promise<PlayerTrackerRun | null> {
+    return await this.withStateLock(async () => {
+      const state = await this.getState();
+      if (
+        state?.type !== "user" ||
+        state.userId !== userId ||
+        state.trackerId !== trackerId ||
+        state.status !== "active" ||
+        state.playerRunId == null ||
+        state.playerRunId === ""
+      ) {
+        return null;
+      }
+      return { userId, trackerId, runId: state.playerRunId };
+    });
+  }
+
+  public async validatePlayerRun(run: PlayerTrackerRun): Promise<boolean> {
+    const current = await this.getPlayerRun(run.userId, run.trackerId);
+    if (current == null) {
+      return false;
+    }
+    return current.runId === run.runId;
   }
 
   async alarm(): Promise<void> {
@@ -1819,8 +1847,11 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       }
     }
 
+    // Player /start already replaces state, even for an identical request.
+    // Only that replacement creates a run; continuing/import retry paths retain it.
     const trackerState: IndividualTrackerInternalState = {
       type: isSourceOnly ? "neatqueue" : "user",
+      ...(!isSourceOnly ? { playerRunId: crypto.randomUUID() } : {}),
       userId: body.userId,
       trackerId: body.trackerId,
       xuid: isSourceOnly ? null : body.xuid,
