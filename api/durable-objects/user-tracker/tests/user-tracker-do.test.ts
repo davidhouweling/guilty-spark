@@ -2520,6 +2520,7 @@ describe("UserTrackerDO", () => {
       create: () => UserTrackerDO;
       harness: PersistentStateHarness;
       findTrackers: MockInstance<DatabaseService["findIndividualTrackersByUserId"]>;
+      player: ReturnType<typeof aFakeIndividualTrackerDOWith>;
     }> {
       const harness = aPersistentStateHarness();
       const sourceOne = aFakeIndividualTrackerDOWith({
@@ -2549,8 +2550,92 @@ describe("UserTrackerDO", () => {
       const tracker = create();
       const response = await tracker.fetch(new Request(`http://do/view-state?userId=${userId}`));
       expect(response.status).toBe(200);
-      return { tracker, create, harness, findTrackers };
+      return { tracker, create, harness, findTrackers, player };
     }
+
+    it("does not grant explicit authority to legacy live or first-active display choices", async () => {
+      const { tracker, findTrackers } = await setup();
+      findTrackers.mockResolvedValue([
+        aFakeIndividualTrackersRow({ UserId: "user-1", TrackerId: "player", Status: "active", IsLive: 1 }),
+      ]);
+      await expect(tracker.getSourceCoordination("user-1")).resolves.toMatchObject({
+        selection: { type: "user", trackerId: "player" },
+      });
+      await expect(tracker.getExplicitSelection("user-1")).resolves.toBeNull();
+      findTrackers.mockResolvedValue([
+        aFakeIndividualTrackersRow({ UserId: "user-1", TrackerId: "player", Status: "active", IsLive: 0 }),
+      ]);
+      await expect(tracker.getSourceCoordination("user-1")).resolves.toMatchObject({
+        selection: { type: "user", trackerId: "player" },
+      });
+      await expect(tracker.getExplicitSelection("user-1")).resolves.toBeNull();
+    });
+
+    it("keeps the previous source choice when player capture fails", async () => {
+      const { tracker, player } = await setup();
+      await tracker.addSourceReference("user-1", "source-1");
+      await tracker.selectSourceReference("user-1", "source-1");
+      vi.spyOn(player, "getPlayerRun").mockRejectedValueOnce(new Error("capture unavailable"));
+      await expect(tracker.selectPlayerTracker("user-1", "player")).rejects.toThrow("capture unavailable");
+      await expect(tracker.getExplicitSelection("user-1")).resolves.toEqual({
+        type: "neatqueue",
+        trackerId: "source-1",
+      });
+    });
+
+    it("persists an explicit player run and switches between player and source choices", async () => {
+      const { tracker, create, player } = await setup();
+      const run = { userId: "user-1", trackerId: "player", runId: "run-1" };
+      vi.spyOn(player, "getPlayerRun").mockResolvedValue({ ...run, [Symbol.dispose]: vi.fn() });
+      const validate = vi.spyOn(player, "validatePlayerRun").mockResolvedValue(true);
+      await tracker.addSourceReference("user-1", "source-1");
+      await tracker.selectSourceReference("user-1", "source-1");
+      await expect(create().getExplicitSelection("user-1")).resolves.toEqual({
+        type: "neatqueue",
+        trackerId: "source-1",
+      });
+      await tracker.selectPlayerTracker("user-1", "player");
+      await expect(create().getExplicitSelection("user-1")).resolves.toEqual({ type: "user", run });
+      expect(validate).toHaveBeenCalledWith(run);
+      await tracker.selectSourceReference("user-1", "source-1");
+      await expect(create().getExplicitSelection("user-1")).resolves.toEqual({
+        type: "neatqueue",
+        trackerId: "source-1",
+      });
+      await tracker.removeSourceReference("user-1", "source-1");
+      await expect(create().getExplicitSelection("user-1")).resolves.toBeNull();
+    });
+
+    it("fails closed for stopped, replaced or unavailable selected runs without rebinding", async () => {
+      const { tracker, create, player } = await setup();
+      const run = { userId: "user-1", trackerId: "player", runId: "old-run" };
+      const capture = vi.spyOn(player, "getPlayerRun").mockResolvedValue({ ...run, [Symbol.dispose]: vi.fn() });
+      const validate = vi.spyOn(player, "validatePlayerRun").mockResolvedValue(false);
+      await tracker.selectPlayerTracker("user-1", "player");
+      await expect(create().getExplicitSelection("user-1")).resolves.toBeNull();
+      expect(capture).toHaveBeenCalledTimes(1);
+      validate.mockRejectedValueOnce(new Error("run unavailable"));
+      await expect(tracker.getExplicitSelection("user-1")).rejects.toThrow("run unavailable");
+      capture.mockResolvedValueOnce(null);
+      await expect(tracker.selectPlayerTracker("user-1", "player")).rejects.toThrow("run is unavailable");
+      await expect(tracker.getExplicitSelection("user-1")).resolves.toBeNull();
+    });
+
+    it("rejects wrong owners and serializes simultaneous player and source choices", async () => {
+      const { tracker, player } = await setup();
+      const run = { userId: "user-1", trackerId: "player", runId: "run-1" };
+      vi.spyOn(player, "getPlayerRun").mockResolvedValue({ ...run, [Symbol.dispose]: vi.fn() });
+      await tracker.addSourceReference("user-1", "source-1");
+      await expect(tracker.selectPlayerTracker("user-2", "player")).rejects.toThrow("owner mismatch");
+      await expect(tracker.getExplicitSelection("user-2")).rejects.toThrow("owner mismatch");
+      const playerChoice = tracker.selectPlayerTracker("user-1", "player");
+      const sourceChoice = tracker.selectSourceReference("user-1", "source-1");
+      await Promise.all([playerChoice, sourceChoice]);
+      await expect(tracker.getExplicitSelection("user-1")).resolves.toEqual({
+        type: "neatqueue",
+        trackerId: "source-1",
+      });
+    });
 
     it("persists references and selection across reloads and directory refreshes", async () => {
       const { tracker, create } = await setup();
@@ -2911,6 +2996,8 @@ describe("UserTrackerDO", () => {
       await expect(first.tracker.getSourceCoordination("user-2")).rejects.toThrow("owner mismatch");
       const uninitialized = new UserTrackerDO(aPersistentStateHarness().state, env, installFakeServicesWith);
       await expect(uninitialized.addSourceReference("user-1", "source-3")).rejects.toThrow("not initialized");
+      await expect(uninitialized.selectPlayerTracker("user-1", "player")).rejects.toThrow("not initialized");
+      await expect(uninitialized.getExplicitSelection("user-1")).rejects.toThrow("not initialized");
       await expect(first.create().getSourceCoordination("user-1")).resolves.toMatchObject({
         sourceTrackerIds: ["source-1"],
       });
