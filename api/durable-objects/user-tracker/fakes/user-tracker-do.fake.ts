@@ -4,6 +4,7 @@ import type {
   UserTrackerViewStateResponse,
 } from "@guilty-spark/shared/contracts/durable-objects/user-tracker/management";
 import type { UserTrackerNudgeResponse } from "@guilty-spark/shared/contracts/durable-objects/user-tracker/nudge";
+import { vi } from "vitest";
 import type { UserTrackerDO } from "../user-tracker-do";
 import { aFakeDurableObjectId } from "../../../base/fakes/do.fake";
 
@@ -89,6 +90,18 @@ export function aFakeUserTrackerDOWith(opts: FakeUserTrackerDOOpts = {}): FakeUs
   return {
     ["__DURABLE_OBJECT_BRAND"]: undefined as never,
     fetch: fetchMock,
+    addSourceReference: vi.fn<FakeUserTrackerDO["addSourceReference"]>(() => {
+      throw new Error("Source coordination not supported in fake");
+    }),
+    selectSourceReference: vi.fn<FakeUserTrackerDO["selectSourceReference"]>(() => {
+      throw new Error("Source coordination not supported in fake");
+    }),
+    removeSourceReference: vi.fn<FakeUserTrackerDO["removeSourceReference"]>(() => {
+      throw new Error("Source coordination not supported in fake");
+    }),
+    getSourceCoordination: vi.fn<FakeUserTrackerDO["getSourceCoordination"]>(() => {
+      throw new Error("Source coordination not supported in fake");
+    }),
     connect: (): Socket => {
       throw new Error("Socket connections not supported in fake");
     },

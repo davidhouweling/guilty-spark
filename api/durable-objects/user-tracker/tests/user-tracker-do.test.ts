@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Mock } from "vitest";
+import type { Mock, MockInstance } from "vitest";
 import { aTrackerWith } from "@guilty-spark/shared/contracts/individual-tracker/fakes/follow.fake";
 import {
   userTrackerDirectoryMessageContract,
@@ -23,6 +23,7 @@ import {
   aFakeIndividualTrackerViewStateWith,
 } from "../../individual-tracker/fakes/individual-tracker-do.fake";
 import { aFakeIndividualTrackersRow } from "../../../services/database/fakes/database.fake";
+import type { DatabaseService } from "../../../services/database/database";
 import { installFakeServicesWith } from "../../../services/fakes/services";
 import { aFakeWebSocketHibernationAdapter } from "../../../base/fakes/websocket-hibernation-adapter.fake";
 import type { FakeWebSocketHibernationAdapter } from "../../../base/fakes/websocket-hibernation-adapter.fake";
@@ -2497,5 +2498,114 @@ describe("UserTrackerDO", () => {
     await Promise.all([firstRequest, secondRequest]);
 
     expect(createTrackerSpy).toHaveBeenCalledTimes(1);
+  });
+
+  describe("source coordination", () => {
+    async function setup(userId = "user-1"): Promise<{
+      tracker: UserTrackerDO;
+      create: () => UserTrackerDO;
+      harness: PersistentStateHarness;
+      findTrackers: MockInstance<DatabaseService["findIndividualTrackersByUserId"]>;
+    }> {
+      const harness = aPersistentStateHarness();
+      const localEnv = aFakeEnvWith({
+        INDIVIDUAL_TRACKER_DO: aFakeDurableObjectNamespaceWith(
+          aFakeIndividualTrackerDOWith({ viewStateResponse: { state: null } }),
+        ),
+      });
+      const services = installFakeServicesWith({ env: localEnv });
+      const findTrackers = vi.spyOn(services.databaseService, "findIndividualTrackersByUserId").mockResolvedValue([]);
+      const create = (): UserTrackerDO => new UserTrackerDO(harness.state, localEnv, () => services, webSocketAdapter);
+      const tracker = create();
+      const response = await tracker.fetch(new Request(`http://do/view-state?userId=${userId}`));
+      expect(response.status).toBe(200);
+      return { tracker, create, harness, findTrackers };
+    }
+
+    it("persists references and selection across reloads and directory refreshes", async () => {
+      const { tracker, create } = await setup();
+      await Promise.all([
+        tracker.addSourceReference("user-1", "source-1"),
+        tracker.addSourceReference("user-1", "source-2"),
+        tracker.addSourceReference("user-1", "source-1"),
+      ]);
+      await tracker.selectSourceReference("user-1", "source-1");
+      await tracker.selectSourceReference("user-1", "source-2");
+
+      const reloaded = create();
+      await reloaded.fetch(new Request("http://do/view-state?userId=user-1"));
+      await expect(reloaded.getSourceCoordination("user-1")).resolves.toEqual({
+        sourceTrackerIds: ["source-1", "source-2"],
+        selection: { type: "neatqueue", trackerId: "source-2" },
+      });
+      await reloaded.removeSourceReference("user-1", "source-1");
+      await expect(create().getSourceCoordination("user-1")).resolves.toEqual({
+        sourceTrackerIds: ["source-2"],
+        selection: { type: "neatqueue", trackerId: "source-2" },
+      });
+    });
+
+    it("isolates owners and rejects operations against another or uninitialized owner", async () => {
+      const first = await setup();
+      const second = await setup("user-2");
+      await first.tracker.addSourceReference("user-1", "source-1");
+      await second.tracker.addSourceReference("user-2", "source-2");
+      await expect(first.tracker.selectSourceReference("user-2", "source-1")).rejects.toThrow("owner mismatch");
+      await expect(first.tracker.removeSourceReference("user-2", "source-1")).rejects.toThrow("owner mismatch");
+      await expect(first.tracker.getSourceCoordination("user-2")).rejects.toThrow("owner mismatch");
+      const uninitialized = new UserTrackerDO(aPersistentStateHarness().state, env, installFakeServicesWith);
+      await expect(uninitialized.addSourceReference("user-1", "source-3")).rejects.toThrow("not initialized");
+      await expect(first.create().getSourceCoordination("user-1")).resolves.toMatchObject({
+        sourceTrackerIds: ["source-1"],
+      });
+      await expect(second.create().getSourceCoordination("user-2")).resolves.toMatchObject({
+        sourceTrackerIds: ["source-2"],
+      });
+    });
+
+    it("falls back to existing live, first active, or no player on removal or clearing selection", async () => {
+      const { tracker, findTrackers } = await setup();
+      const paused = aFakeIndividualTrackersRow({ UserId: "user-1", TrackerId: "paused", Status: "paused", IsLive: 0 });
+      const active = aFakeIndividualTrackersRow({ UserId: "user-1", TrackerId: "active", Status: "active", IsLive: 0 });
+      const live = aFakeIndividualTrackersRow({ UserId: "user-1", TrackerId: "live", Status: "active", IsLive: 1 });
+      findTrackers.mockResolvedValue([paused, active, live]);
+      await tracker.addSourceReference("user-1", "source-1");
+      await tracker.selectSourceReference("user-1", "source-1");
+      await tracker.removeSourceReference("user-1", "source-1");
+      await expect(tracker.getSourceCoordination("user-1")).resolves.toEqual({
+        sourceTrackerIds: [],
+        selection: { type: "user", trackerId: "live" },
+      });
+      findTrackers.mockResolvedValue([paused, active]);
+      await tracker.addSourceReference("user-1", "source-2");
+      await tracker.selectSourceReference("user-1", "source-2");
+      await tracker.selectSourceReference("user-1", null);
+      await expect(tracker.getSourceCoordination("user-1")).resolves.toEqual({
+        sourceTrackerIds: ["source-2"],
+        selection: { type: "user", trackerId: "active" },
+      });
+      findTrackers.mockResolvedValue([paused]);
+      await expect(tracker.getSourceCoordination("user-1")).resolves.toMatchObject({ selection: null });
+    });
+
+    it("keeps references through lookup and storage failures and rejects unregistered selection", async () => {
+      const { tracker, create, harness, findTrackers } = await setup();
+      await tracker.addSourceReference("user-1", "source-1");
+      await expect(tracker.selectSourceReference("user-1", "missing")).rejects.toThrow("not registered");
+      findTrackers.mockRejectedValueOnce(new Error("lookup unavailable"));
+      await expect(tracker.getSourceCoordination("user-1")).rejects.toThrow("lookup unavailable");
+      vi.spyOn(harness.state.storage, "put").mockRejectedValueOnce(new Error("storage unavailable"));
+      await expect(tracker.selectSourceReference("user-1", "source-1")).rejects.toThrow("storage unavailable");
+      await expect(create().getSourceCoordination("user-1")).resolves.toEqual({
+        sourceTrackerIds: ["source-1"],
+        selection: null,
+      });
+      await tracker.selectSourceReference("user-1", "source-1");
+      findTrackers.mockRejectedValue(new Error("lookup unavailable"));
+      await expect(create().getSourceCoordination("user-1")).resolves.toEqual({
+        sourceTrackerIds: ["source-1"],
+        selection: { type: "neatqueue", trackerId: "source-1" },
+      });
+    });
   });
 });
