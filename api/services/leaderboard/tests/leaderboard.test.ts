@@ -10,6 +10,7 @@ import {
   LeaderboardWindow,
 } from "@guilty-spark/shared/halo/leaderboard";
 import { LEADERBOARD_MAX_PAGE_SIZE } from "@guilty-spark/shared/contracts/leaderboard/leaderboard";
+import { PLAYER_COMPARE_CATEGORY_METRICS, PlayerCompareCategory } from "@guilty-spark/shared/contracts/stats/player";
 import { getPlayerXuid } from "@guilty-spark/shared/halo/match-stats";
 import type { LeaderboardRankingRow } from "../../database/types/leaderboard_ranking_row";
 import {
@@ -1465,6 +1466,45 @@ describe("LeaderboardService", () => {
     );
   });
 
+  it("ranks only the requested compare category's metrics", async () => {
+    const databaseService = aFakeDatabaseServiceWith();
+    const haloService = aFakeHaloServiceWith({ databaseService });
+    const service = new LeaderboardService({ databaseService, haloService, logService: aFakeLogServiceWith() });
+    vi.spyOn(haloService, "getUserByGamertag").mockResolvedValue({ xuid: "xuid-1", gamertag: "Alpha" });
+    vi.spyOn(databaseService, "getLeaderboardPlayerGuildStats").mockResolvedValue([
+      { GuildId: "guild-a", GamesPlayed: 12 },
+    ]);
+    vi.spyOn(databaseService, "getLeaderboardQueueChannelIds").mockResolvedValue(["queue-1"]);
+    vi.spyOn(service, "getLeaderboardPlayerStats").mockResolvedValue({
+      stats: aFakeLeaderboardPlayerStatsRow({ XboxXuid: "xuid-1", Gamertag: "Alpha" }),
+      window: LeaderboardWindow.ThreeMonths,
+      resetAt: null,
+      startEpochSeconds: 1234,
+      minGamesPlayed: 5,
+      defaultAggregation: LeaderboardMetricAggregation.Total,
+    });
+    const ranks = vi
+      .spyOn(databaseService, "getLeaderboardPlayersMetricRanks")
+      .mockResolvedValue(new Map([["xuid-1", new Map([[LeaderboardMetric.GamesPlayed, { rank: 2, total: 40 }]])]]));
+
+    const result = await service.getLeaderboardPlayerCompareForGamertags({
+      gamertags: ["Alpha"],
+      requestedGuildId: undefined,
+      queueChannelId: undefined,
+      window: undefined,
+      category: PlayerCompareCategory.Results,
+    });
+
+    expect(ranks).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        xboxXuids: ["xuid-1"],
+        metrics: PLAYER_COMPARE_CATEGORY_METRICS[PlayerCompareCategory.Results],
+      }),
+    );
+    expect(result?.players[0]?.ranks).toEqual({ [LeaderboardMetric.GamesPlayed]: { rank: 2, total: 40 } });
+    expect(result?.totalPlayers).toBe(40);
+  });
+
   it("compares players using the first shared server when no server is requested", async () => {
     const databaseService = aFakeDatabaseServiceWith();
     const haloService = aFakeHaloServiceWith({ databaseService });
@@ -1542,7 +1582,9 @@ describe("LeaderboardService", () => {
     ]);
     expect(result?.players.map((player) => player.player.gamertag)).toEqual(["Alpha", "Bravo"]);
     expect(lookup).toHaveBeenCalledTimes(1);
-    expect(ranks).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ xboxXuids: ["xuid-1", "xuid-2"] }));
+    expect(ranks).not.toHaveBeenCalled();
+    expect(result?.players.map((player) => player.ranks)).toEqual([{}, {}]);
+    expect(result?.totalPlayers).toBeNull();
     expect(summaries).not.toHaveBeenCalled();
     expect(getPairRelationshipSpy).toHaveBeenCalledTimes(1);
     expect(getPairRelationshipSpy).toHaveBeenCalledWith({
