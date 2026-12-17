@@ -35,9 +35,11 @@ import { installServices as installServicesImpl } from "../../services/install";
 import type { LiveTrackerService } from "../../services/live-tracker/live-tracker";
 import type { LogService } from "../../services/log/types";
 import type { NeatQueueService } from "../../services/neatqueue/neatqueue";
+import type { IndividualTrackerDO } from "../individual-tracker/individual-tracker-do";
 import { emptyTrackerDirectory } from "./types";
 import type {
   SourceCoordinationUpdateResult,
+  UserTrackerExplicitSelection,
   UserTrackerInternalState,
   UserTrackerSelection,
   UserTrackerSourceCoordination,
@@ -280,7 +282,49 @@ export class UserTrackerDO extends DurableObject<Env> {
         throw new Error("Source tracker is not registered");
       }
       coordination.selectedSourceTrackerId = trackerId;
+      delete coordination.selectedPlayerRun;
     });
+  }
+
+  // Internal only: capture and validation are point-in-time observations, not leases.
+  public async selectPlayerTracker(userId: string, trackerId: string): Promise<SourceCoordinationUpdateResult> {
+    return await this.#updateSourceCoordination(userId, async (coordination) => {
+      if (trackerId.trim() === "") {
+        throw new Error("Player tracker ID is required");
+      }
+      const stub = this.#playerTrackerStub(userId, trackerId);
+      const run = await stub.getPlayerRun(userId, trackerId);
+      if (run?.userId !== userId || run.trackerId !== trackerId || run.runId === "") {
+        throw new Error("Player tracker run is unavailable");
+      }
+      coordination.selectedSourceTrackerId = null;
+      coordination.selectedPlayerRun = { userId: run.userId, trackerId: run.trackerId, runId: run.runId };
+    });
+  }
+
+  // Never substitute a legacy D1 choice or display fallback for explicit authority.
+  public async getExplicitSelection(userId: string): Promise<UserTrackerExplicitSelection> {
+    return await this.#withSourceCoordinationLock(async () => {
+      const coordination = await this.#loadSourceCoordination(userId);
+      if (coordination.selectedSourceTrackerId != null) {
+        return { type: "neatqueue", trackerId: coordination.selectedSourceTrackerId };
+      }
+      const run = coordination.selectedPlayerRun;
+      if (run == null) {
+        return null;
+      }
+      if (run.userId !== userId || run.trackerId === "" || run.runId === "") {
+        throw new Error("Invalid player tracker selection");
+      }
+      return (await this.#playerTrackerStub(userId, run.trackerId).validatePlayerRun(run))
+        ? { type: "user", run }
+        : null;
+    });
+  }
+
+  #playerTrackerStub(userId: string, trackerId: string): DurableObjectStub<IndividualTrackerDO> {
+    const namespace = this.env.INDIVIDUAL_TRACKER_DO;
+    return namespace.get(namespace.idFromName(`${userId}:${trackerId}`));
   }
 
   public async removeSourceReference(userId: string, trackerId: string): Promise<SourceCoordinationUpdateResult> {
@@ -313,11 +357,11 @@ export class UserTrackerDO extends DurableObject<Env> {
   // Coordination is persisted before projection; a refresh failure does not roll it back.
   async #updateSourceCoordination(
     userId: string,
-    update: (coordination: UserTrackerSourceCoordination) => void,
+    update: (coordination: UserTrackerSourceCoordination) => void | Promise<void>,
   ): Promise<SourceCoordinationUpdateResult> {
     await this.#withSourceCoordinationLock(async () => {
       const coordination = await this.#loadSourceCoordination(userId);
-      update(coordination);
+      await update(coordination);
       await this.ctx.storage.put(USER_TRACKER_SOURCES_KEY, coordination);
       this.pendingPush = true;
     });
@@ -352,6 +396,7 @@ export class UserTrackerDO extends DurableObject<Env> {
     return {
       sourceTrackerIds: [...(coordination?.sourceTrackerIds ?? [])],
       selectedSourceTrackerId: coordination?.selectedSourceTrackerId ?? null,
+      ...(coordination?.selectedPlayerRun == null ? {} : { selectedPlayerRun: coordination.selectedPlayerRun }),
     };
   }
 
@@ -705,6 +750,10 @@ export class UserTrackerDO extends DurableObject<Env> {
   }
 
   async #storeDirectoryState(userId: string, directory: TrackerDirectory): Promise<UserTrackerInternalState> {
+    const stored = await this.#loadState();
+    if (stored.state?.userId != null && stored.state.userId !== userId) {
+      throw new Error("User tracker owner mismatch");
+    }
     const lastUpdateTime = new Date().toISOString();
     const nextState: UserTrackerInternalState = {
       state: {
