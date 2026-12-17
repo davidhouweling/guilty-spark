@@ -701,6 +701,27 @@ export class IndividualTrackerDO extends DurableObject<Env> {
     return current.runId === run.runId;
   }
 
+  public async removeSourceTracker(userId: string, trackerId: string): Promise<boolean> {
+    return await this.#withStateLock(async () => {
+      const state = await this.#getState();
+      if (state == null) {
+        return true;
+      }
+      if (state.type !== "neatqueue" || state.userId !== userId || state.trackerId !== trackerId) {
+        return false;
+      }
+      const series = state.activeSeries ?? state.completedSeries?.findLast((item) => item.followedSource != null);
+      await this.#handleStop();
+      if (series?.followedSource != null && series.queue != null) {
+        await this.#unregisterFollower(series.queue.guildId, series.queue.queueNumber, {
+          startedAt: series.startedAt,
+          followerId: this.state.id.toString(),
+        });
+      }
+      return true;
+    });
+  }
+
   public override async alarm(): Promise<void> {
     await this.#withStateLock(async () => this.#runAlarm());
   }
@@ -1882,7 +1903,7 @@ export class IndividualTrackerDO extends DurableObject<Env> {
         await this.#applySeriesSeed(trackerState, seed);
         await this.#setState(trackerState);
       } catch (error) {
-        await this.#unregisterFailedFollow(queue.guildId, queue.queueNumber, follower);
+        await this.#unregisterFollower(queue.guildId, queue.queueNumber, follower);
         throw error;
       }
     } else {
@@ -2784,7 +2805,7 @@ export class IndividualTrackerDO extends DurableObject<Env> {
     try {
       await this.#setState(state);
     } catch (error) {
-      await this.#unregisterFailedFollow(guildId, queueNumber, follower);
+      await this.#unregisterFollower(guildId, queueNumber, follower);
       throw error;
     }
     await this.state.storage.setAlarm(Date.now());
@@ -2793,7 +2814,7 @@ export class IndividualTrackerDO extends DurableObject<Env> {
     return followSeriesContract.toResponse({ success: true });
   }
 
-  async #unregisterFailedFollow(
+  async #unregisterFollower(
     guildId: string,
     queueNumber: number,
     follower: LiveTrackerObserverFollowerRequest,
@@ -2802,7 +2823,7 @@ export class IndividualTrackerDO extends DurableObject<Env> {
       await this.services.liveTrackerService.updateObserverFollower(guildId, queueNumber, follower, "unregister");
     } catch (error) {
       this.logService.warn(
-        "IndividualTracker: Failed to remove follower registration after persistence failure",
+        "IndividualTracker: Failed to remove follower registration",
         new Map([["error", String(error)]]),
       );
     }

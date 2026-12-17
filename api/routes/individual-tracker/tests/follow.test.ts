@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockInstance } from "vitest";
 import {
   followNeatQueueContract,
+  removeNeatQueueSourceContract,
   selectNeatQueueSourceContract,
 } from "@guilty-spark/shared/contracts/individual-tracker/follow";
 import { individualTrackerStartRequestSchema } from "@guilty-spark/shared/contracts/durable-objects/individual-tracker/lifecycle";
@@ -46,6 +47,101 @@ function post(body: object): Request {
     body: JSON.stringify(body),
   });
 }
+
+describe("POST /api/individual-tracker/manage/remove-neatqueue", () => {
+  let userDo: ReturnType<typeof aFakeUserTrackerDOWith>;
+  let trackerDo: ReturnType<typeof aFakeIndividualTrackerDOWith>;
+  let env: Env;
+  let services: ReturnType<typeof installFakeServicesWith>;
+  let router: ReturnType<typeof createApiRouter>;
+
+  function remove(body: string): Request {
+    return new Request("http://localhost/api/individual-tracker/manage/remove-neatqueue", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+    });
+  }
+
+  beforeEach(() => {
+    userDo = aFakeUserTrackerDOWith();
+    vi.spyOn(userDo, "hasSourceReference").mockResolvedValue(true);
+    vi.spyOn(userDo, "removeSourceReference").mockResolvedValue({ status: "refreshed", [Symbol.dispose]: vi.fn() });
+    trackerDo = aFakeIndividualTrackerDOWith();
+    vi.spyOn(trackerDo, "removeSourceTracker");
+    env = aFakeEnvWith({
+      USER_TRACKER_DO: aFakeDurableObjectNamespaceWith(userDo),
+      INDIVIDUAL_TRACKER_DO: aFakeDurableObjectNamespaceWith(trackerDo),
+    });
+    services = installFakeServicesWith({ env });
+    vi.spyOn(services.authService, "validateSession").mockResolvedValue(aFakeAuthSessionWith({ userId: "owner" }));
+    router = createApiRouter();
+    individualTrackerRoutesRegisterHandler(router, () => services);
+  });
+
+  it("stops and removes an owned source using the session identity", async () => {
+    const id = vi.spyOn(env.INDIVIDUAL_TRACKER_DO, "idFromName");
+    const response = await router.fetch(remove(JSON.stringify({ trackerId: "source", userId: "other" })), env);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(await removeNeatQueueSourceContract.fromResponse(response)).toEqual({ success: true });
+    expect(id).toHaveBeenCalledWith("owner:source");
+    expect(userDo.hasSourceReference).toHaveBeenCalledWith("owner", "source");
+    expect(trackerDo.removeSourceTracker).toHaveBeenCalledExactlyOnceWith("owner", "source");
+    expect(userDo.removeSourceReference).toHaveBeenCalledExactlyOnceWith("owner", "source");
+    expect(userDo.selectPlayerTracker).not.toHaveBeenCalled();
+  });
+
+  it("requires a session and a valid tracker ID", async () => {
+    vi.spyOn(services.authService, "validateSession").mockResolvedValueOnce(null);
+    expect((await router.fetch(remove('{"trackerId":"source"}'), env)).status).toBe(401);
+    for (const body of ["{", "{}", '{"trackerId":"  "}']) {
+      expect((await router.fetch(remove(body), env)).status).toBe(400);
+    }
+    expect(trackerDo.removeSourceTracker).not.toHaveBeenCalled();
+  });
+
+  it("rejects unregistered sources and mismatched tracker state", async () => {
+    vi.spyOn(userDo, "hasSourceReference").mockResolvedValueOnce(false);
+    expect((await router.fetch(remove('{"trackerId":"source"}'), env)).status).toBe(404);
+    expect(trackerDo.removeSourceTracker).not.toHaveBeenCalled();
+    vi.spyOn(trackerDo, "removeSourceTracker").mockResolvedValueOnce(false);
+    expect((await router.fetch(remove('{"trackerId":"source"}'), env)).status).toBe(409);
+    expect(userDo.removeSourceReference).not.toHaveBeenCalled();
+  });
+
+  it("reports an uncertain stop and retains the reference", async () => {
+    vi.spyOn(trackerDo, "removeSourceTracker").mockRejectedValueOnce(new Error("unavailable"));
+    const response = await router.fetch(remove('{"trackerId":"source"}'), env);
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({
+      error: "Source tracker removal failed; it may have stopped. Retry removal.",
+    });
+    expect(userDo.removeSourceReference).not.toHaveBeenCalled();
+  });
+
+  it("reports a stopped tracker when reference persistence fails", async () => {
+    vi.spyOn(userDo, "removeSourceReference").mockRejectedValueOnce(new Error("storage unavailable"));
+    const response = await router.fetch(remove('{"trackerId":"source"}'), env);
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({
+      error: "Source tracker stopped, but reference removal failed. Retry removal.",
+    });
+  });
+
+  it.each(["refresh-failed", "sync-failed"] as const)("reports a removed tracker if directory %s", async (status) => {
+    vi.spyOn(userDo, "removeSourceReference").mockResolvedValueOnce({
+      status,
+      error: "unavailable",
+      [Symbol.dispose]: vi.fn(),
+    });
+    const response = await router.fetch(remove('{"trackerId":"source"}'), env);
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({
+      error: "Source tracker removed, but the directory update failed. Check your trackers.",
+    });
+  });
+});
 
 describe("POST /api/individual-tracker/manage/select-neatqueue", () => {
   let userDo: ReturnType<typeof aFakeUserTrackerDOWith>;

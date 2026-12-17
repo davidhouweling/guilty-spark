@@ -715,6 +715,74 @@ describe("IndividualTrackerDO", () => {
       expect(storageSetAlarmSpy).not.toHaveBeenCalled();
     });
 
+    it("deletes the followed tracker and unregisters its follower without stopping the source", async () => {
+      await individualTrackerDO.fetch(
+        new Request("http://do/start", { method: "POST", body: JSON.stringify(sourceRequest) }),
+      );
+      const persisted = lastPersistedState(storagePutSpy);
+      storageGetSpy.mockResolvedValue(persisted);
+      const stopSource = vi.spyOn(services.liveTrackerService, "stopTracker");
+      expect(await individualTrackerDO.removeSourceTracker(persisted.userId, persisted.trackerId)).toBe(true);
+      expect(storageDeleteAlarmSpy).toHaveBeenCalled();
+      expect(storageDeleteSpy).toHaveBeenCalledWith("individualTrackerState");
+      expect(followerSpy).toHaveBeenLastCalledWith(
+        "guild-1",
+        5,
+        { startedAt: sourceRequest.seriesSeed.startedAt, followerId: mockState.id.toString() },
+        "unregister",
+      );
+      expect(stopSource).not.toHaveBeenCalled();
+    });
+
+    it("continues removal if the source session no longer accepts follower cleanup", async () => {
+      await individualTrackerDO.fetch(
+        new Request("http://do/start", { method: "POST", body: JSON.stringify(sourceRequest) }),
+      );
+      const persisted = lastPersistedState(storagePutSpy);
+      storageGetSpy.mockResolvedValue(persisted);
+      followerSpy.mockRejectedValueOnce(new Error("source unavailable"));
+      const warn = vi.spyOn(services.logService, "warn");
+      expect(await individualTrackerDO.removeSourceTracker(persisted.userId, persisted.trackerId)).toBe(true);
+      expect(storageDeleteSpy).toHaveBeenCalledWith("individualTrackerState");
+      expect(warn).toHaveBeenCalled();
+    });
+
+    it("cleans up a retired followed series when removing retained results", async () => {
+      await individualTrackerDO.fetch(
+        new Request("http://do/start", { method: "POST", body: JSON.stringify(sourceRequest) }),
+      );
+      const state = lastPersistedState(storagePutSpy);
+      const series = Preconditions.checkExists(state.activeSeries);
+      delete state.activeSeries;
+      state.completedSeries = [series];
+      storageGetSpy.mockResolvedValue(state);
+      expect(await individualTrackerDO.removeSourceTracker(state.userId, state.trackerId)).toBe(true);
+      expect(followerSpy).toHaveBeenLastCalledWith(
+        "guild-1",
+        5,
+        { startedAt: sourceRequest.seriesSeed.startedAt, followerId: mockState.id.toString() },
+        "unregister",
+      );
+    });
+
+    it("rejects player trackers and mismatched source ownership without deleting state", async () => {
+      const state = aFakeIndividualTrackerInternalStateWith({ userId: "owner", trackerId: "tracker" });
+      storageGetSpy.mockResolvedValue(state);
+      expect(await individualTrackerDO.removeSourceTracker("owner", "tracker")).toBe(false);
+      storageGetSpy.mockResolvedValue({ ...state, type: "neatqueue" });
+      expect(await individualTrackerDO.removeSourceTracker("other", "tracker")).toBe(false);
+      expect(await individualTrackerDO.removeSourceTracker("owner", "other")).toBe(false);
+      expect(storageDeleteSpy).not.toHaveBeenCalled();
+      expect(storageDeleteAlarmSpy).not.toHaveBeenCalled();
+      expect(followerSpy).not.toHaveBeenCalled();
+    });
+
+    it("allows retry after the tracker state was already deleted", async () => {
+      storageGetSpy.mockResolvedValue(null);
+      expect(await individualTrackerDO.removeSourceTracker("owner", "tracker")).toBe(true);
+      expect(storageDeleteSpy).not.toHaveBeenCalled();
+    });
+
     it("persists source state before applying a terminal delivery racing registration", async () => {
       storageGetSpy.mockImplementation(async () =>
         Promise.resolve(storagePutSpy.mock.calls.length === 0 ? null : lastPersistedState(storagePutSpy)),
