@@ -662,6 +662,24 @@ describe("IndividualTrackerDO", () => {
       expect(storagePutSpy).toHaveBeenCalledOnce();
     });
 
+    it("preserves a pending alarm on same-session retry", async () => {
+      storageGetSpy.mockImplementation(async () =>
+        Promise.resolve(storagePutSpy.mock.calls.length === 0 ? null : lastPersistedState(storagePutSpy)),
+      );
+      const request = (): Request =>
+        new Request("http://do/start", { method: "POST", body: JSON.stringify(sourceRequest) });
+      expect((await individualTrackerDO.fetch(request())).status).toBe(200);
+      const pendingAlarm = Date.now() + 60_000;
+      const getAlarmSpy = vi.spyOn(mockStorage, "getAlarm").mockResolvedValue(pendingAlarm);
+
+      expect((await individualTrackerDO.fetch(request())).status).toBe(200);
+
+      expect(getAlarmSpy).toHaveBeenCalledOnce();
+      expect(storageSetAlarmSpy).toHaveBeenCalledOnce();
+      expect(storageSetAlarmSpy).toHaveBeenCalledWith(Date.now());
+      expect(followerSpy).toHaveBeenCalledOnce();
+    });
+
     it("persists initial state with active status and zero check count", async () => {
       const request = new Request("http://do/start", {
         method: "POST",
@@ -5480,7 +5498,10 @@ describe("IndividualTrackerDO", () => {
           matchIds: ["source-match"],
           selectedMatchIds: ["source-match"],
           discoveredMatches: {
-            "source-match": aFakeIndividualTrackerMatchSummaryWith({ matchId: "source-match" }),
+            "source-match": aFakeIndividualTrackerMatchSummaryWith({
+              matchId: "source-match",
+              ...(type === "neatqueue" ? { score: "", teamOutcomes: [2, 3] } : { teamOutcomes: null }),
+            }),
           },
         });
         storageGetSpy.mockImplementation(async () => Promise.resolve(structuredClone(state)));
@@ -5493,10 +5514,10 @@ describe("IndividualTrackerDO", () => {
         let tracker = new IndividualTrackerDO(mockState, env, () => services, socket);
         await tracker.fetch(followRequest());
         const series = Preconditions.checkExists(state.activeSeries);
-        series.matchIds = ["source-match"];
         series.title = "Local title";
         Preconditions.checkExists(series.followedSource).teamNameOverrides = [{ id: 0, name: "Local name" }];
         const observed = structuredClone(series);
+        const getMatchDetails = vi.spyOn(services.haloService, "getMatchDetails");
         snapshot.mockClear().mockResolvedValue(null);
 
         await tracker.alarm();
@@ -5515,6 +5536,7 @@ describe("IndividualTrackerDO", () => {
         expect(state.completedSeries).toEqual([
           {
             ...observed,
+            matchIds: ["source-match"],
             isActive: false,
             endReason: "stopped",
             followedSource: { ...observed.followedSource, consecutiveLookupFailures: 3 },
@@ -5523,6 +5545,11 @@ describe("IndividualTrackerDO", () => {
         expect(state.status).toBe("active");
         expect(state.selectedMatchIds).toEqual(["source-match"]);
         expect(state.discoveredMatches["source-match"]).toBeDefined();
+        if (type === "neatqueue") {
+          expect(getMatchDetails).not.toHaveBeenCalled();
+        } else {
+          expect(getMatchDetails).toHaveBeenCalled();
+        }
         expect(storageDeleteSpy).not.toHaveBeenCalled();
         expect(broadcast).toHaveBeenCalledOnce();
         expect(Preconditions.checkExists(storagePutSpy.mock.invocationCallOrder.at(-1))).toBeLessThan(
@@ -5539,9 +5566,112 @@ describe("IndividualTrackerDO", () => {
           await tracker.fetch(new Request("http://do/view-state"))
         ).json();
         expect(view.state?.hasRecentCompletedSeries).toBe(false);
-        expect(view.state?.series[0]).toMatchObject({ sourceOutcome: "stopped", title: "Local title" });
+        expect(view.state?.series[0]).toMatchObject({
+          sourceOutcome: "stopped",
+          title: "Local title",
+          ...(type === "neatqueue" ? { knownResultsIncomplete: true } : {}),
+        });
+        if (type === "neatqueue") {
+          const summary = Preconditions.checkExists(state.discoveredMatches["source-match"]);
+          summary.score = "50:42";
+          summary.teamOutcomes = null;
+          const outcomesView: IndividualTrackerViewStateResponse = await (
+            await tracker.fetch(new Request("http://do/view-state"))
+          ).json();
+          expect(outcomesView.state?.series[0]).toMatchObject({ knownResultsIncomplete: true });
+        }
       },
     );
+
+    it.each(["neatqueue", "user"] as const)(
+      "retains validated source IDs when %s hydration fails before lookup exhaustion",
+      async (type) => {
+        const state = aFakeIndividualTrackerInternalStateWith({
+          type,
+          xuid: type === "neatqueue" ? null : "fake-xuid",
+          gamertag: type === "neatqueue" ? null : "FakeGamertag",
+          activeSeries: {
+            queue,
+            followedSource: aFakeFollowedSourceWith(),
+            title: "Series",
+            subtitle: "Guild",
+            guildIconUrl: null,
+            teams: [],
+            matchIds: [],
+            startedAt: source.startedAt,
+            isActive: true,
+          },
+        });
+        storageGetSpy.mockResolvedValue(state);
+        const snapshot = vi
+          .spyOn(services.liveTrackerService, "getObserverSnapshot")
+          .mockResolvedValue({ ...source, matchIds: ["unhydrated-match"] });
+        const getMatchDetails = vi
+          .spyOn(services.haloService, "getMatchDetails")
+          .mockRejectedValue(new Error("Hydration failed"));
+
+        await individualTrackerDO.alarm();
+
+        expect(state.activeSeries?.followedSource?.matchIds).toEqual(["unhydrated-match"]);
+        expect(state.activeSeries?.followedSource?.consecutiveLookupFailures).toBe(0);
+        expect(state.activeSeries?.matchIds).toEqual([]);
+        expect(state.selectedMatchIds).toEqual([]);
+        expect(getMatchDetails).toHaveBeenCalledOnce();
+
+        snapshot.mockResolvedValue(null);
+        await individualTrackerDO.alarm();
+        await individualTrackerDO.alarm();
+        await individualTrackerDO.alarm();
+
+        const response: IndividualTrackerViewStateResponse = await (
+          await individualTrackerDO.fetch(new Request("http://do/view-state"))
+        ).json();
+        expect(state.completedSeries?.[0]?.followedSource?.matchIds).toEqual(["unhydrated-match"]);
+        expect(response.state?.series[0]).toMatchObject({
+          sourceOutcome: "stopped",
+          knownResultsIncomplete: true,
+        });
+        expect(state.checkCount).toBe(type === "user" ? 4 : 0);
+      },
+    );
+
+    it("notifies for a valid source-ID-only change", async () => {
+      const state = aFakeIndividualTrackerInternalStateWith({
+        type: "neatqueue",
+        xuid: null,
+        gamertag: null,
+        activeSeries: {
+          queue,
+          followedSource: aFakeFollowedSourceWith(),
+          title: "Series",
+          subtitle: "Guild",
+          guildIconUrl: null,
+          teams: [],
+          plannedMaps: [],
+          matchIds: [],
+          startedAt: source.startedAt,
+          isActive: true,
+        },
+      });
+      storageGetSpy.mockResolvedValue(state);
+      vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue({
+        ...source,
+        teams: [],
+        plannedMaps: [],
+        matchIds: ["not-ready"],
+      });
+      vi.spyOn(services.haloService, "getMatchDetails").mockRejectedValue(
+        new RequestError(new URL("https://example.com"), new Response("", { status: 404 })),
+      );
+      const adapter = aFakeWebSocketHibernationAdapter();
+      const tracker = new IndividualTrackerDO(mockState, env, () => services, adapter);
+
+      await tracker.alarm();
+
+      expect(state.activeSeries?.followedSource?.matchIds).toEqual(["not-ready"]);
+      expect(state.activeSeries?.matchIds).toEqual([]);
+      expect(adapter.broadcasts).toHaveLength(1);
+    });
 
     it.each(["neatqueue", "user"] as const)(
       "resets consecutive failures before failed hydration and recovers polling for %s",

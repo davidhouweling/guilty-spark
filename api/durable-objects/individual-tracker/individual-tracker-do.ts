@@ -803,8 +803,8 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     const queue = Preconditions.checkExists(series.queue);
     const snapshot = await this.lookupFollowedSnapshot(state, series, queue);
     const before = JSON.stringify([series, state.selectedMatchIds]);
-    const hydration = await this.hydrateFollowedMatches(state, snapshot.matchIds);
     followed.matchIds = [...snapshot.matchIds];
+    const hydration = await this.hydrateFollowedMatches(state, snapshot.matchIds);
     this.updateFollowedSeriesContext(series, snapshot);
     const { summaryChanged, newlyDiscovered } = this.mergeFollowedSummaries(
       state,
@@ -840,6 +840,9 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       followed.consecutiveLookupFailures = (followed.consecutiveLookupFailures ?? 0) + 1;
       if (followed.consecutiveLookupFailures >= 3) {
         series.endReason = "stopped";
+        series.matchIds = [
+          ...new Set([...series.matchIds, ...followed.matchIds.filter((id) => state.discoveredMatches[id] != null)]),
+        ];
         this.retireActiveSeries(state);
       }
       throw error;
@@ -1779,7 +1782,9 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
           isSameQueue(existingQueue, seedQueue) &&
           existingStartedAt === body.seriesSeed.startedAt;
         if (sameSession) {
-          await this.state.storage.setAlarm(Date.now());
+          if ((await this.state.storage.getAlarm()) == null) {
+            await this.state.storage.setAlarm(Date.now());
+          }
           return individualTrackerStartContract.toResponse({
             success: true,
             state: this.sanitizeState(existing),
@@ -3586,6 +3591,19 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       const title = seriesContext?.title ?? seriesGroupOverride?.titleOverride ?? defaultTitle;
       const subtitle = seriesContext?.subtitle ?? seriesGroupOverride?.subtitleOverride ?? defaultSubtitle;
       const guildIconUrl = seriesContext?.guildIconUrl ?? null;
+      const followedSource = seriesContext?.followedSource;
+      const knownResultsIncomplete =
+        followedSource?.terminalSnapshot?.knownResultsIncomplete === true ||
+        (followedSource?.matchIds.some((id) => {
+          const summary = state.discoveredMatches[id];
+          return (
+            summary == null ||
+            (seriesContext?.endReason === "stopped" &&
+              followedSource.terminalSnapshot == null &&
+              (summary.score === "" || summary.teamOutcomes == null))
+          );
+        }) ??
+          false);
       let seriesId = `series:${buildSeriesGroupKey(matchIds)}`;
       if (matchIds.length === 0 && seriesContext?.endReason != null) {
         const queue = Preconditions.checkExists(seriesContext.queue);
@@ -3608,9 +3626,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
           ? {
               sourceOutcome: seriesContext.endReason,
               sourceStartedAt: seriesContext.startedAt,
-              knownResultsIncomplete:
-                seriesContext.followedSource?.terminalSnapshot?.knownResultsIncomplete === true ||
-                (seriesContext.followedSource?.matchIds.some((id) => state.discoveredMatches[id] == null) ?? false),
+              knownResultsIncomplete,
             }
           : {}),
       };
