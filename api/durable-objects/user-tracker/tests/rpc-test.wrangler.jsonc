@@ -1,0 +1,31 @@
+{
+  "name": "user-tracker-rpc-test",
+  "main": "./rpc-test-worker.ts",
+  "compatibility_date": "2026-02-28",
+  "compatibility_flags": ["nodejs_compat"],
+  "durable_objects": {
+    "bindings": [{ "name": "USER_TRACKER_DO", "class_name": "TestUserTrackerDO" }],
+  },
+  "migrations": [{ "tag": "v1", "new_classes": ["TestUserTrackerDO"] }],
+  "kv_namespaces": [{ "binding": "APP_DATA", "id": "00000000000000000000000000000001" }],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "user-tracker-rpc-test",
+      "database_id": "00000000-0000-0000-0000-000000000001",
+    },
+  ],
+  "vars": {
+    "MODE": "development",
+    "DISCORD_APP_ID": "rpc-test",
+    "DISCORD_PUBLIC_KEY": "rpc-test",
+    "DISCORD_TOKEN": "rpc-test",
+    "XBOX_USERNAME": "rpc-test",
+    "XBOX_PASSWORD": "rpc-test",
+    "MICROSOFT_CLIENT_ID": "rpc-test",
+    "MICROSOFT_CLIENT_SECRET": "rpc-test",
+    "MICROSOFT_REDIRECT_URI": "http://localhost:8787/auth/microsoft/callback",
+    "SESSION_SECRET": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "TOKEN_ENCRYPTION_SECRET": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  },
+}

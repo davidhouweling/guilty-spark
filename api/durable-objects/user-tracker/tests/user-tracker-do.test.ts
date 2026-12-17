@@ -28,6 +28,18 @@ import { installFakeServicesWith } from "../../../services/fakes/services";
 import { aFakeWebSocketHibernationAdapter } from "../../../base/fakes/websocket-hibernation-adapter.fake";
 import type { FakeWebSocketHibernationAdapter } from "../../../base/fakes/websocket-hibernation-adapter.fake";
 
+vi.mock("cloudflare:workers", () => ({
+  DurableObject: class {
+    protected readonly ctx: DurableObjectState;
+    protected readonly env: Env;
+
+    constructor(ctx: DurableObjectState, env: Env) {
+      this.ctx = ctx;
+      this.env = env;
+    }
+  },
+}));
+
 const USER_TRACKER_STATE_KEY = "userTrackerState";
 
 interface PersistentStateHarness {
