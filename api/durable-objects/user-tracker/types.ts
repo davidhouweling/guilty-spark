@@ -8,6 +8,15 @@ export interface UserTrackerInternalState {
   viewState: UserTrackerViewState | null;
 }
 
+export interface UserTrackerSourceCoordination {
+  sourceTrackerIds: string[];
+  // Null delegates selection to the existing player live/first-active fallback.
+  selectedSourceTrackerId: string | null;
+}
+
+export type UserTrackerSelection =
+  { type: "user"; trackerId: string } | { type: "neatqueue"; trackerId: string } | null;
+
 export const emptyTrackerDirectory: TrackerDirectory = {
   trackers: [],
   liveTrackerId: null,

@@ -1,4 +1,6 @@
 import * as Sentry from "@sentry/cloudflare";
+// eslint-disable-next-line import-x/no-unresolved -- Workers runtime built-in
+import { DurableObject } from "cloudflare:workers";
 import { Preconditions } from "@guilty-spark/shared/base/preconditions";
 import { parseJsonBody } from "@guilty-spark/shared/base/request-parsing";
 import {
@@ -34,11 +36,12 @@ import type { LiveTrackerService } from "../../services/live-tracker/live-tracke
 import type { LogService } from "../../services/log/types";
 import type { NeatQueueService } from "../../services/neatqueue/neatqueue";
 import { emptyTrackerDirectory } from "./types";
-import type { UserTrackerInternalState } from "./types";
+import type { UserTrackerInternalState, UserTrackerSelection, UserTrackerSourceCoordination } from "./types";
 
 const USER_TRACKER_STATE_KEY = "userTrackerState";
 const USER_TRACKER_MARKERS_KEY = "userTrackerMarkers";
 const USER_TRACKER_RECONCILE_DEADLINE_KEY = "userTrackerReconcileDeadline";
+const USER_TRACKER_SOURCES_KEY = "userTrackerSources";
 // Fallback poll only; primary updates arrive via tracker websocket messages and nudges.
 const FOLLOW_WS_POLL_INTERVAL_MS = 60000;
 const TRACKER_MARKER_LIMIT = 500;
@@ -110,10 +113,7 @@ function normalizeTrackerDirectory(directory: NormalizableTrackerDirectory): Tra
   };
 }
 
-export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
-  __DURABLE_OBJECT_BRAND = undefined as never;
-  private readonly state: DurableObjectState;
-  private readonly env: Env;
+export class UserTrackerDO extends DurableObject<Env> {
   private readonly logService: LogService;
   private readonly databaseService: DatabaseService;
   private readonly individualTrackerService: IndividualTrackerService;
@@ -136,6 +136,7 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
   private trackerUpdateMarkersHydrationPromise: Promise<void> | null = null;
   private trackerMarkerPersistenceChain: Promise<void> = Promise.resolve();
   private autoStartQueue: Promise<void> = Promise.resolve();
+  private sourceCoordinationQueue: Promise<void> = Promise.resolve();
   private latestBuiltState: UserTrackerInternalState | null = null;
 
   constructor(
@@ -144,8 +145,7 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     installServices = installServicesImpl,
     webSocketAdapter: WebSocketHibernationAdapter = new CloudflareWebSocketHibernationAdapter(),
   ) {
-    this.state = state;
-    this.env = env;
+    super(state, env);
     const { logService, databaseService, individualTrackerService, liveTrackerService, neatQueueService } =
       installServices({ env });
     this.logService = logService;
@@ -156,7 +156,7 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     this.webSocketAdapter = webSocketAdapter;
   }
 
-  public async fetch(request: Request): Promise<Response> {
+  public override async fetch(request: Request): Promise<Response> {
     return await Sentry.withScope(async () => {
       const url = new URL(request.url);
       const action = url.pathname.split("/").pop();
@@ -174,37 +174,37 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
             if (request.method !== "GET") {
               return new Response("Method Not Allowed", { status: 405 });
             }
-            return await this.handleStatus();
+            return await this.#handleStatus();
           }
           case "view-state": {
             if (request.method !== "GET") {
               return new Response("Method Not Allowed", { status: 405 });
             }
-            return await this.handleViewState(request);
+            return await this.#handleViewState(request);
           }
           case "auto-start": {
             if (request.method !== "POST") {
               return new Response("Method Not Allowed", { status: 405 });
             }
-            return await this.handleAutoStart(request);
+            return await this.#handleAutoStart(request);
           }
           case "nudge": {
             if (request.method !== "POST") {
               return new Response("Method Not Allowed", { status: 405 });
             }
-            return await this.handleNudge(request);
+            return await this.#handleNudge(request);
           }
           case "settings-changed": {
             if (request.method !== "POST") {
               return new Response("Method Not Allowed", { status: 405 });
             }
-            return this.handleSettingsChanged();
+            return this.#handleSettingsChanged();
           }
           case "websocket": {
             if (request.method !== "GET") {
               return new Response("Method Not Allowed", { status: 405 });
             }
-            return await this.handleWebSocket(request);
+            return await this.#handleWebSocket(request);
           }
           case undefined: {
             return new Response("Bad Request", { status: 400 });
@@ -221,45 +221,125 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     });
   }
 
-  async webSocketMessage(_ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+  override webSocketMessage = async (_ws: WebSocket, message: string | ArrayBuffer): Promise<void> => {
     this.logService.debug(
       "UserTracker: WebSocket message received (ignored)",
       new Map([["messageType", typeof message]]),
     );
     return Promise.resolve();
-  }
+  };
 
-  async webSocketClose(_ws: WebSocket, code: number, reason: string, wasClean: boolean): Promise<void> {
+  override webSocketClose = async (_ws: WebSocket, code: number, reason: string, wasClean: boolean): Promise<void> => {
     this.logService.debug(
       "UserTracker: WebSocket client disconnected",
       new Map([
         ["code", code.toString()],
         ["reason", reason],
         ["wasClean", wasClean.toString()],
-        ["remainingClients", this.state.getWebSockets().length.toString()],
+        ["remainingClients", this.ctx.getWebSockets().length.toString()],
       ]),
     );
 
-    if (this.state.getWebSockets().length === 0) {
-      await this.stopUpdateLoop();
+    if (this.ctx.getWebSockets().length === 0) {
+      await this.#stopUpdateLoop();
     }
 
     return Promise.resolve();
-  }
+  };
 
-  async webSocketError(_ws: WebSocket, error: unknown): Promise<void> {
+  override webSocketError = async (_ws: WebSocket, error: unknown): Promise<void> => {
     this.logService.warn(error, new Map([["context", "UserTracker: WebSocket error"]]));
     return Promise.resolve();
+  };
+
+  // Callers must start an owned source-only tracker through its existing lifecycle before registering its ID.
+  public async addSourceReference(userId: string, trackerId: string): Promise<void> {
+    await this.#updateSourceCoordination(userId, (coordination) => {
+      if (trackerId.trim() === "") {
+        throw new Error("Source tracker ID is required");
+      }
+      if (!coordination.sourceTrackerIds.includes(trackerId)) {
+        coordination.sourceTrackerIds.push(trackerId);
+      }
+    });
   }
 
-  async alarm(): Promise<void> {
+  public async selectSourceReference(userId: string, trackerId: string | null): Promise<void> {
+    await this.#updateSourceCoordination(userId, (coordination) => {
+      if (trackerId != null && !coordination.sourceTrackerIds.includes(trackerId)) {
+        throw new Error("Source tracker is not registered");
+      }
+      coordination.selectedSourceTrackerId = trackerId;
+    });
+  }
+
+  public async removeSourceReference(userId: string, trackerId: string): Promise<void> {
+    await this.#updateSourceCoordination(userId, (coordination) => {
+      coordination.sourceTrackerIds = coordination.sourceTrackerIds.filter((id) => id !== trackerId);
+      if (coordination.selectedSourceTrackerId === trackerId) {
+        coordination.selectedSourceTrackerId = null;
+      }
+    });
+  }
+
+  public async getSourceCoordination(
+    userId: string,
+  ): Promise<{ sourceTrackerIds: string[]; selection: UserTrackerSelection }> {
+    const coordination = await this.#withSourceCoordinationLock(async () => this.#loadSourceCoordination(userId));
+    if (coordination.selectedSourceTrackerId != null) {
+      return {
+        sourceTrackerIds: coordination.sourceTrackerIds,
+        selection: { type: "neatqueue", trackerId: coordination.selectedSourceTrackerId },
+      };
+    }
+
+    const directory = await this.#buildDirectory(userId);
+    return {
+      sourceTrackerIds: coordination.sourceTrackerIds,
+      selection: directory.liveTrackerId == null ? null : { type: "user", trackerId: directory.liveTrackerId },
+    };
+  }
+
+  async #updateSourceCoordination(
+    userId: string,
+    update: (coordination: UserTrackerSourceCoordination) => void,
+  ): Promise<void> {
+    await this.#withSourceCoordinationLock(async () => {
+      const coordination = await this.#loadSourceCoordination(userId);
+      update(coordination);
+      await this.ctx.storage.put(USER_TRACKER_SOURCES_KEY, coordination);
+    });
+  }
+
+  async #loadSourceCoordination(userId: string): Promise<UserTrackerSourceCoordination> {
+    const stored = await this.#loadState();
+    if (stored.state?.userId !== userId) {
+      throw new Error("User tracker owner mismatch or not initialized");
+    }
+    const coordination = await this.ctx.storage.get<UserTrackerSourceCoordination>(USER_TRACKER_SOURCES_KEY);
+    return {
+      sourceTrackerIds: [...(coordination?.sourceTrackerIds ?? [])],
+      selectedSourceTrackerId: coordination?.selectedSourceTrackerId ?? null,
+    };
+  }
+
+  async #withSourceCoordinationLock<T>(fn: () => Promise<T>): Promise<T> {
+    const result = this.sourceCoordinationQueue.then(fn, fn);
+    this.sourceCoordinationQueue = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return await result;
+  }
+
+  override alarm = async (): Promise<void> => {
     await Sentry.withScope(async () => {
       Sentry.setTag("durableObject", "UserTrackerDO");
       Sentry.setTag("method", "alarm");
 
-      const connectedClientCount = this.state.getWebSockets().length;
+      const connectedClientCount = this.ctx.getWebSockets().length;
       const hasConnectedClients = connectedClientCount > 0;
-      let stored = await this.loadStateForTickLog();
+      let stored = await this.#loadStateForTickLog();
       this.logService.debug(
         "UserTracker alarm start",
         new Map([
@@ -271,7 +351,7 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       );
 
       if (!hasConnectedClients) {
-        await this.stopUpdateLoop();
+        await this.#stopUpdateLoop();
         return;
       }
 
@@ -282,7 +362,7 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
         await this.queueDirectoryPush();
         didRefresh = true;
       } catch (error) {
-        stored = await this.loadStateForErrorContext("UserTracker alarm error context load failed");
+        stored = await this.#loadStateForErrorContext("UserTracker alarm error context load failed");
         this.logService.error(
           error,
           new Map([
@@ -297,7 +377,7 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       }
 
       if (!didRefresh) {
-        await this.scheduleNextAlarm(FOLLOW_WS_POLL_INTERVAL_MS);
+        await this.#scheduleNextAlarm(FOLLOW_WS_POLL_INTERVAL_MS);
         return;
       }
 
@@ -311,23 +391,23 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
         ]),
       );
 
-      const hasConnectedClientsAfterTick = this.state.getWebSockets().length > 0;
+      const hasConnectedClientsAfterTick = this.ctx.getWebSockets().length > 0;
       if (!hasConnectedClientsAfterTick) {
-        await this.stopUpdateLoop();
+        await this.#stopUpdateLoop();
         return;
       }
 
-      const refreshedStored = await this.loadStateForTickLog();
+      const refreshedStored = await this.#loadStateForTickLog();
       const refreshedDirectory = refreshedStored.viewState?.directory;
-      if (refreshedDirectory != null && !this.hasFollowableTrackers(refreshedDirectory)) {
-        this.resetTrackerSubscriptionsState();
+      if (refreshedDirectory != null && !this.#hasFollowableTrackers(refreshedDirectory)) {
+        this.#resetTrackerSubscriptionsState();
       }
-      await this.scheduleFollowAlarmIfNeeded(refreshedStored);
+      await this.#scheduleFollowAlarmIfNeeded(refreshedStored);
     });
-  }
+  };
 
-  private async loadState(): Promise<UserTrackerInternalState> {
-    const stored = await this.state.storage.get<UserTrackerInternalState>(USER_TRACKER_STATE_KEY);
+  async #loadState(): Promise<UserTrackerInternalState> {
+    const stored = await this.ctx.storage.get<UserTrackerInternalState>(USER_TRACKER_STATE_KEY);
     if (stored != null) {
       if (stored.viewState != null) {
         return {
@@ -348,9 +428,9 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     };
   }
 
-  private async loadStateForTickLog(): Promise<UserTrackerInternalState> {
+  async #loadStateForTickLog(): Promise<UserTrackerInternalState> {
     try {
-      const stored = await this.state.storage.get<UserTrackerInternalState>(USER_TRACKER_STATE_KEY);
+      const stored = await this.ctx.storage.get<UserTrackerInternalState>(USER_TRACKER_STATE_KEY);
       if (stored == null) {
         return {
           state: null,
@@ -368,16 +448,16 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     }
   }
 
-  private async handleStatus(): Promise<Response> {
-    const stored = await this.loadState();
+  async #handleStatus(): Promise<Response> {
+    const stored = await this.#loadState();
     const response: UserTrackerStatusResponse = {
       state: stored.state,
     };
     return userTrackerStatusContract.toResponse(response, { noStore: true });
   }
 
-  private async handleViewState(request: Request): Promise<Response> {
-    const stored = await this.getOrBuildState(request);
+  async #handleViewState(request: Request): Promise<Response> {
+    const stored = await this.#getOrBuildState(request);
 
     const response: UserTrackerViewStateResponse = {
       state: stored?.viewState ?? null,
@@ -385,63 +465,63 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     return userTrackerViewStateContract.toResponse(response, { noStore: true });
   }
 
-  private async handleNudge(request: Request): Promise<Response> {
+  async #handleNudge(request: Request): Promise<Response> {
     const parsedBody = await parseJsonBody(request, trackerChangedPayloadSchema, "Invalid user tracker nudge payload");
     if (!parsedBody.success) {
       return parsedBody.response;
     }
 
     const payload = parsedBody.data;
-    const shouldAcceptNudge = await this.shouldAcceptNudge(payload);
+    const shouldAcceptNudge = await this.#shouldAcceptNudge(payload);
     if (!shouldAcceptNudge) {
       return userTrackerNudgeContract.toResponse({ success: true }, { noStore: true });
     }
 
-    const shouldQueuePushForNudge = await this.shouldQueuePushForNudge(payload);
+    const shouldQueuePushForNudge = await this.#shouldQueuePushForNudge(payload);
     if (!shouldQueuePushForNudge) {
       return userTrackerNudgeContract.toResponse({ success: true }, { noStore: true });
     }
 
-    this.queueDirectoryPushAndSyncAlarm();
+    this.#queueDirectoryPushAndSyncAlarm();
     return userTrackerNudgeContract.toResponse({ success: true }, { noStore: true });
   }
 
-  private handleSettingsChanged(): Response {
-    this.queueDirectoryPushAndSyncAlarm();
+  #handleSettingsChanged(): Response {
+    this.#queueDirectoryPushAndSyncAlarm();
     return new Response(null, { status: 204 });
   }
 
-  private async handleWebSocket(request: Request): Promise<Response> {
+  async #handleWebSocket(request: Request): Promise<Response> {
     if (request.headers.get("Upgrade") !== "websocket") {
       return new Response("Expected WebSocket upgrade", { status: 426 });
     }
 
-    const stored = await this.getOrBuildState(request);
+    const stored = await this.#getOrBuildState(request);
     if (stored?.state?.userId == null) {
       return new Response("Missing userId", { status: 400 });
     }
 
     const directory = stored.viewState?.directory ?? emptyTrackerDirectory;
-    const payload = this.serializeDirectory(directory);
-    await this.ensureUpdateLoopStarted(stored);
-    const response = this.webSocketAdapter.upgrade(this.state, payload);
+    const payload = this.#serializeDirectory(directory);
+    await this.#ensureUpdateLoopStarted(stored);
+    const response = this.webSocketAdapter.upgrade(this.ctx, payload);
     return response;
   }
 
-  private async getOrBuildState(request: Request): Promise<UserTrackerInternalState | null> {
-    const stored = await this.loadState();
-    const userId = stored.state?.userId ?? this.getRequestedUserId(request);
+  async #getOrBuildState(request: Request): Promise<UserTrackerInternalState | null> {
+    const stored = await this.#loadState();
+    const userId = stored.state?.userId ?? this.#getRequestedUserId(request);
 
     if (userId == null) {
       return stored.viewState == null ? null : stored;
     }
 
-    if (stored.viewState != null && stored.state?.userId === userId && this.state.getWebSockets().length > 0) {
+    if (stored.viewState != null && stored.state?.userId === userId && this.ctx.getWebSockets().length > 0) {
       return stored;
     }
 
     await this.queueDirectoryPush(userId);
-    const refreshedStored = await this.loadState();
+    const refreshedStored = await this.#loadState();
     if (refreshedStored.state?.userId === userId) {
       return refreshedStored;
     }
@@ -454,11 +534,11 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     return refreshedStored;
   }
 
-  private getRequestedUserId(request: Request): string | null {
-    return this.getRequestedQueryParam(request, "userId");
+  #getRequestedUserId(request: Request): string | null {
+    return this.#getRequestedQueryParam(request, "userId");
   }
 
-  private getRequestedQueryParam(request: Request, name: string): string | null {
+  #getRequestedQueryParam(request: Request, name: string): string | null {
     const value = new URL(request.url).searchParams.get(name);
     const normalizedValue = value?.trim();
     if (normalizedValue == null || normalizedValue === "") {
@@ -468,15 +548,15 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     return normalizedValue;
   }
 
-  private async handleAutoStart(request: Request): Promise<Response> {
-    const userId = this.getRequestedUserId(request);
-    const gamertag = this.getRequestedQueryParam(request, "gamertag");
-    const xuid = this.getRequestedQueryParam(request, "xuid");
+  async #handleAutoStart(request: Request): Promise<Response> {
+    const userId = this.#getRequestedUserId(request);
+    const gamertag = this.#getRequestedQueryParam(request, "gamertag");
+    const xuid = this.#getRequestedQueryParam(request, "xuid");
     if (userId == null || gamertag == null || xuid == null) {
       return new Response("Bad Request", { status: 400 });
     }
 
-    await this.withAutoStartLock(async () =>
+    await this.#withAutoStartLock(async () =>
       autoStartTrackerIfNeeded(
         this.env,
         {
@@ -490,12 +570,12 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       ),
     );
 
-    await this.queueDirectoryPushAndSyncAlarmAsync(userId);
+    await this.#queueDirectoryPushAndSyncAlarmAsync(userId);
 
     return userTrackerAutoStartContract.toResponse({ success: true }, { noStore: true });
   }
 
-  private async withAutoStartLock(fn: () => Promise<void>): Promise<void> {
+  async #withAutoStartLock(fn: () => Promise<void>): Promise<void> {
     const runAfterPrevious = this.autoStartQueue.then(fn, fn);
     this.autoStartQueue = runAfterPrevious.then(
       () => undefined,
@@ -504,7 +584,7 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     await runAfterPrevious;
   }
 
-  private async buildDirectory(userId: string): Promise<TrackerDirectory> {
+  async #buildDirectory(userId: string): Promise<TrackerDirectory> {
     const [allTrackers, rawStreamerSettings] = await Promise.all([
       this.databaseService.findIndividualTrackersByUserId(userId),
       this.individualTrackerService.getSettingsForView(userId),
@@ -536,7 +616,7 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     };
   }
 
-  private async storeDirectoryState(userId: string, directory: TrackerDirectory): Promise<UserTrackerInternalState> {
+  async #storeDirectoryState(userId: string, directory: TrackerDirectory): Promise<UserTrackerInternalState> {
     const lastUpdateTime = new Date().toISOString();
     const nextState: UserTrackerInternalState = {
       state: {
@@ -550,15 +630,15 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       },
     };
 
-    await this.state.storage.put(USER_TRACKER_STATE_KEY, nextState);
+    await this.ctx.storage.put(USER_TRACKER_STATE_KEY, nextState);
     this.latestBuiltState = nextState;
     return nextState;
   }
 
-  private async ensureUpdateLoopStarted(stored: UserTrackerInternalState): Promise<void> {
-    await this.scheduleFollowAlarmIfNeeded(stored);
+  async #ensureUpdateLoopStarted(stored: UserTrackerInternalState): Promise<void> {
+    await this.#scheduleFollowAlarmIfNeeded(stored);
 
-    if (!this.hasFollowableTrackers(stored.viewState?.directory)) {
+    if (!this.#hasFollowableTrackers(stored.viewState?.directory)) {
       this.trackerSubscriptionsInstalled = false;
       return;
     }
@@ -568,18 +648,18 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     }
 
     this.trackerSubscriptionsInstalled = true;
-    void this.installTrackerSubscriptionsAsync();
+    void this.#installTrackerSubscriptionsAsync();
   }
 
-  private hasFollowableTrackers(directory: TrackerDirectory | null | undefined): boolean {
+  #hasFollowableTrackers(directory: TrackerDirectory | null | undefined): boolean {
     return (directory?.trackers.length ?? 0) > 0;
   }
 
   // Only pauses the alarm on a confirmed empty directory; an unknown directory keeps polling.
-  private async scheduleFollowAlarmIfNeeded(stored: UserTrackerInternalState): Promise<void> {
+  async #scheduleFollowAlarmIfNeeded(stored: UserTrackerInternalState): Promise<void> {
     const directory = stored.viewState?.directory;
-    if (directory == null || this.hasFollowableTrackers(directory)) {
-      await this.scheduleNextAlarm(FOLLOW_WS_POLL_INTERVAL_MS);
+    if (directory == null || this.#hasFollowableTrackers(directory)) {
+      await this.#scheduleNextAlarm(FOLLOW_WS_POLL_INTERVAL_MS);
       return;
     }
 
@@ -587,39 +667,39 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
       "UserTracker alarm loop paused - no active or paused trackers",
       new Map([["userId", stored.state?.userId ?? "unknown"]]),
     );
-    await this.state.storage.deleteAlarm();
+    await this.ctx.storage.deleteAlarm();
   }
 
-  private queueDirectoryPushAndSyncAlarm(): void {
-    void this.queueDirectoryPushAndSyncAlarmAsync();
+  #queueDirectoryPushAndSyncAlarm(): void {
+    void this.#queueDirectoryPushAndSyncAlarmAsync();
   }
 
-  private async queueDirectoryPushAndSyncAlarmAsync(fallbackUserId?: string): Promise<void> {
+  async #queueDirectoryPushAndSyncAlarmAsync(fallbackUserId?: string): Promise<void> {
     await this.queueDirectoryPush(fallbackUserId);
 
-    if (this.state.getWebSockets().length === 0) {
+    if (this.ctx.getWebSockets().length === 0) {
       return;
     }
 
-    const stored = await this.loadStateForTickLog();
+    const stored = await this.#loadStateForTickLog();
     const directory = stored.viewState?.directory;
-    if (directory != null && !this.hasFollowableTrackers(directory)) {
-      this.resetTrackerSubscriptionsState();
+    if (directory != null && !this.#hasFollowableTrackers(directory)) {
+      this.#resetTrackerSubscriptionsState();
     } else if (!this.trackerSubscriptionsInstalled) {
       this.trackerSubscriptionsInstalled = true;
-      await this.installTrackerSubscriptionsAsync();
+      await this.#installTrackerSubscriptionsAsync();
     }
 
-    await this.scheduleFollowAlarmIfNeeded(stored);
+    await this.#scheduleFollowAlarmIfNeeded(stored);
   }
 
-  private async stopUpdateLoop(): Promise<void> {
-    this.resetTrackerSubscriptionsState();
-    await this.state.storage.delete(USER_TRACKER_RECONCILE_DEADLINE_KEY);
-    await this.state.storage.deleteAlarm();
+  async #stopUpdateLoop(): Promise<void> {
+    this.#resetTrackerSubscriptionsState();
+    await this.ctx.storage.delete(USER_TRACKER_RECONCILE_DEADLINE_KEY);
+    await this.ctx.storage.deleteAlarm();
   }
 
-  private resetTrackerSubscriptionsState(): void {
+  #resetTrackerSubscriptionsState(): void {
     this.closeTrackerSubscriptions();
     this.closeTrackerSubscriptions = (): void => {
       // reset after closing
@@ -627,8 +707,8 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     this.trackerSubscriptionsInstalled = false;
   }
 
-  private async installTrackerSubscriptionsAsync(): Promise<void> {
-    const stored = await this.loadState();
+  async #installTrackerSubscriptionsAsync(): Promise<void> {
+    const stored = await this.#loadState();
     const userId = stored.state?.userId;
     if (userId == null) {
       this.trackerSubscriptionsInstalled = false;
@@ -636,8 +716,8 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     }
 
     try {
-      const closeSubscriptions = await this.subscribeToTrackerUpdateSockets(userId);
-      if (this.state.getWebSockets().length === 0) {
+      const closeSubscriptions = await this.#subscribeToTrackerUpdateSockets(userId);
+      if (this.ctx.getWebSockets().length === 0) {
         closeSubscriptions();
         this.trackerSubscriptionsInstalled = false;
         return;
@@ -651,7 +731,7 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     }
   }
 
-  private async subscribeToTrackerUpdateSockets(userId: string): Promise<() => void> {
+  async #subscribeToTrackerUpdateSockets(userId: string): Promise<() => void> {
     const rows = await this.databaseService.findIndividualTrackersByUserId(userId);
     const nonStoppedRows = rows.filter(isNonStopped);
     const sockets = (
@@ -675,7 +755,7 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
 
             socket.accept();
             socket.addEventListener("message", (): void => {
-              this.queueDirectoryPushAndSyncAlarm();
+              this.#queueDirectoryPushAndSyncAlarm();
             });
             return socket;
           } catch (error) {
@@ -703,30 +783,30 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     };
   }
 
-  private async queueDirectoryPush(fallbackUserId?: string): Promise<void> {
+  private readonly queueDirectoryPush = async (fallbackUserId?: string): Promise<void> => {
     if (fallbackUserId != null) {
       this.pendingPushFallbackUserId = fallbackUserId;
     }
 
     if (this.pushInProgress) {
       this.pendingPush = true;
-      return this.getOrCreatePushCompletionPromise();
+      return this.#getOrCreatePushCompletionPromise();
     }
 
     this.pushInProgress = true;
-    const pushCompletionPromise = this.getOrCreatePushCompletionPromise();
-    void this.queueDirectoryPushAsync();
+    const pushCompletionPromise = this.#getOrCreatePushCompletionPromise();
+    void this.#queueDirectoryPushAsync();
     return pushCompletionPromise;
-  }
+  };
 
-  private async queueDirectoryPushAsync(): Promise<void> {
+  async #queueDirectoryPushAsync(): Promise<void> {
     let shouldContinueWithQueuedPush: boolean;
 
     try {
-      await this.drainPendingPushes();
+      await this.#drainPendingPushes();
     } finally {
       this.pushInProgress = false;
-      shouldContinueWithQueuedPush = this.hasPendingPush();
+      shouldContinueWithQueuedPush = this.#hasPendingPush();
       if (!shouldContinueWithQueuedPush) {
         const resolve = this.resolvePushCompletion;
         this.resolvePushCompletion = null;
@@ -740,7 +820,7 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     }
   }
 
-  private async drainPendingPushes(): Promise<void> {
+  async #drainPendingPushes(): Promise<void> {
     this.pendingPush = true;
 
     while (this.pendingPush) {
@@ -751,11 +831,11 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
 
       try {
         this.lastDirectoryRefreshError = null;
-        await this.refreshAndBroadcastIfChanged(fallbackUserId ?? undefined);
+        await this.#refreshAndBroadcastIfChanged(fallbackUserId ?? undefined);
       } catch (error) {
         this.lastDirectoryRefreshError =
           error instanceof Error ? error : new Error("UserTracker directory refresh failed");
-        const stored = await this.loadStateForErrorContext("UserTracker directory refresh error context load failed");
+        const stored = await this.#loadStateForErrorContext("UserTracker directory refresh error context load failed");
         const refreshMode = stored.viewState == null || dirtyTrackerCountAtRefreshStart === 0 ? "full" : "incremental";
         this.logService.error(
           error,
@@ -770,9 +850,9 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     }
   }
 
-  private async loadStateForErrorContext(loadFailureContext: string): Promise<UserTrackerInternalState> {
+  async #loadStateForErrorContext(loadFailureContext: string): Promise<UserTrackerInternalState> {
     try {
-      return await this.loadState();
+      return await this.#loadState();
     } catch (error) {
       this.logService.warn(error, new Map([["context", loadFailureContext]]));
       return {
@@ -782,41 +862,45 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     }
   }
 
-  private async refreshAndBroadcastIfChanged(fallbackUserId?: string): Promise<void> {
-    const stored = await this.loadState();
+  async #refreshAndBroadcastIfChanged(fallbackUserId?: string): Promise<void> {
+    const stored = await this.#loadState();
     const userId = stored.state?.userId ?? fallbackUserId;
     if (userId == null) {
       return;
     }
 
-    const previousPayload = stored.viewState == null ? null : this.serializeDirectory(stored.viewState.directory);
-    const dirtyTrackerIds = this.consumeDirtyTrackerIds();
+    const previousPayload = stored.viewState == null ? null : this.#serializeDirectory(stored.viewState.directory);
+    const dirtyTrackerIds = this.#consumeDirtyTrackerIds();
     let nextDirectory: TrackerDirectory;
     try {
       if (dirtyTrackerIds.size === 0 || stored.viewState == null) {
-        nextDirectory = await this.buildDirectory(userId);
+        nextDirectory = await this.#buildDirectory(userId);
       } else {
-        nextDirectory = await this.buildDirectoryWithDirtyTrackers(userId, stored.viewState.directory, dirtyTrackerIds);
+        nextDirectory = await this.#buildDirectoryWithDirtyTrackers(
+          userId,
+          stored.viewState.directory,
+          dirtyTrackerIds,
+        );
       }
     } catch (error) {
-      this.restoreDirtyTrackerIds(dirtyTrackerIds);
+      this.#restoreDirtyTrackerIds(dirtyTrackerIds);
       throw error;
     }
 
-    const nextPayload = this.serializeDirectory(nextDirectory);
-    await this.storeDirectoryState(userId, nextDirectory);
+    const nextPayload = this.#serializeDirectory(nextDirectory);
+    await this.#storeDirectoryState(userId, nextDirectory);
 
     if (previousPayload == null || nextPayload !== previousPayload) {
-      this.webSocketAdapter.broadcast(this.state, nextPayload);
+      this.webSocketAdapter.broadcast(this.ctx, nextPayload);
     }
   }
 
-  private async scheduleNextAlarm(intervalMs: number): Promise<void> {
-    await this.state.storage.setAlarm(Date.now() + intervalMs);
+  async #scheduleNextAlarm(intervalMs: number): Promise<void> {
+    await this.ctx.storage.setAlarm(Date.now() + intervalMs);
   }
 
-  private async shouldAcceptNudge(payload: TrackerChangedPayload): Promise<boolean> {
-    const stored = await this.loadState();
+  async #shouldAcceptNudge(payload: TrackerChangedPayload): Promise<boolean> {
+    const stored = await this.#loadState();
     const storedUserId = stored.state?.userId;
     if (storedUserId == null || storedUserId === payload.userId) {
       return true;
@@ -834,29 +918,29 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     return false;
   }
 
-  private async shouldQueuePushForNudge(payload: TrackerChangedPayload): Promise<boolean> {
-    await this.hydrateTrackerUpdateMarkers();
+  async #shouldQueuePushForNudge(payload: TrackerChangedPayload): Promise<boolean> {
+    await this.#hydrateTrackerUpdateMarkers();
 
     const markerKey = `${payload.userId}:${payload.trackerId}`;
     const previousMarker = this.trackerUpdateMarkers.get(markerKey);
-    if (previousMarker != null && this.isStaleOrDuplicateMarker(payload.lastUpdateTime, previousMarker)) {
+    if (previousMarker != null && this.#isStaleOrDuplicateMarker(payload.lastUpdateTime, previousMarker)) {
       return false;
     }
 
     // Refresh insertion order for existing keys so frequently-updated trackers are not evicted first.
     this.trackerUpdateMarkers.delete(markerKey);
     this.trackerUpdateMarkers.set(markerKey, payload.lastUpdateTime);
-    this.markTrackerDirty(payload.trackerId);
-    this.enforceTrackerMarkerLimit();
-    await this.persistTrackerUpdateMarkers();
+    this.#markTrackerDirty(payload.trackerId);
+    this.#enforceTrackerMarkerLimit();
+    await this.#persistTrackerUpdateMarkers();
     return true;
   }
 
-  private markTrackerDirty(trackerId: string): void {
+  #markTrackerDirty(trackerId: string): void {
     this.dirtyTrackerIds.add(trackerId);
   }
 
-  private consumeDirtyTrackerIds(): Set<string> {
+  #consumeDirtyTrackerIds(): Set<string> {
     if (this.dirtyTrackerIds.size === 0) {
       return new Set<string>();
     }
@@ -866,13 +950,13 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     return dirtyTrackerIds;
   }
 
-  private restoreDirtyTrackerIds(trackerIds: Set<string>): void {
+  #restoreDirtyTrackerIds(trackerIds: Set<string>): void {
     for (const trackerId of trackerIds) {
       this.dirtyTrackerIds.add(trackerId);
     }
   }
 
-  private async buildDirectoryWithDirtyTrackers(
+  async #buildDirectoryWithDirtyTrackers(
     userId: string,
     previousDirectory: TrackerDirectory,
     dirtyTrackerIds: Set<string>,
@@ -905,7 +989,7 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     );
     const nextStatsHighlightSlots = normalizeStatsHighlightSlots(streamerSettings.visibleSections?.statsHighlightSlots);
     if (!statsHighlightSlotsAreEqual(previousStatsHighlightSlots, nextStatsHighlightSlots)) {
-      return await this.buildDirectory(userId);
+      return await this.#buildDirectory(userId);
     }
 
     const statsHighlightSlots = nextStatsHighlightSlots;
@@ -946,7 +1030,7 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     };
   }
 
-  private isStaleOrDuplicateMarker(nextMarker: string, previousMarker: string): boolean {
+  #isStaleOrDuplicateMarker(nextMarker: string, previousMarker: string): boolean {
     const nextMarkerMs = toUpdateTimeMs(nextMarker);
     const previousMarkerMs = toUpdateTimeMs(previousMarker);
     if (nextMarkerMs != null && previousMarkerMs != null) {
@@ -957,7 +1041,7 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     return nextMarker === previousMarker;
   }
 
-  private async hydrateTrackerUpdateMarkers(): Promise<void> {
+  async #hydrateTrackerUpdateMarkers(): Promise<void> {
     if (this.trackerUpdateMarkersHydrated) {
       return;
     }
@@ -968,7 +1052,7 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     }
 
     this.trackerUpdateMarkersHydrationPromise = (async (): Promise<void> => {
-      const storedEntries = await this.state.storage.get(USER_TRACKER_MARKERS_KEY);
+      const storedEntries = await this.ctx.storage.get(USER_TRACKER_MARKERS_KEY);
       if (!Array.isArray(storedEntries)) {
         this.trackerUpdateMarkersHydrated = true;
         return;
@@ -992,7 +1076,7 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     await this.trackerUpdateMarkersHydrationPromise;
   }
 
-  private enforceTrackerMarkerLimit(): void {
+  #enforceTrackerMarkerLimit(): void {
     while (this.trackerUpdateMarkers.size > TRACKER_MARKER_LIMIT) {
       const oldestMarkerKey = this.trackerUpdateMarkers.keys().next().value;
       if (oldestMarkerKey == null) {
@@ -1003,14 +1087,14 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     }
   }
 
-  private async persistTrackerUpdateMarkers(): Promise<void> {
+  async #persistTrackerUpdateMarkers(): Promise<void> {
     this.trackerMarkerPersistenceChain = this.trackerMarkerPersistenceChain
       .catch(() => {
         // previous persistence errors are already logged; keep chain alive
       })
       .then(async () => {
         const markerEntries = Array.from(this.trackerUpdateMarkers.entries());
-        await this.state.storage.put(USER_TRACKER_MARKERS_KEY, markerEntries);
+        await this.ctx.storage.put(USER_TRACKER_MARKERS_KEY, markerEntries);
       })
       .catch((error: unknown) => {
         this.logService.warn(
@@ -1025,18 +1109,18 @@ export class UserTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
     await this.trackerMarkerPersistenceChain;
   }
 
-  private serializeDirectory(directory: TrackerDirectory): string {
+  #serializeDirectory(directory: TrackerDirectory): string {
     return userTrackerDirectoryMessageContract.serialize({
       type: "directory",
       directory,
     });
   }
 
-  private hasPendingPush(): boolean {
+  #hasPendingPush(): boolean {
     return this.pendingPush;
   }
 
-  private async getOrCreatePushCompletionPromise(): Promise<void> {
+  async #getOrCreatePushCompletionPromise(): Promise<void> {
     if (this.pushCompletionPromise != null) {
       return this.pushCompletionPromise;
     }
