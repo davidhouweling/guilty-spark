@@ -225,6 +225,7 @@ export function aFakeIndividualTrackerDOWith(opts: FakeIndividualTrackerDOOpts =
     ["__DURABLE_OBJECT_BRAND"]: undefined as never,
     getPlayerRun: async () => Promise.resolve(null),
     validatePlayerRun: async () => Promise.resolve<false>(false),
+    removeSourceTracker: async () => Promise.resolve<true>(true),
     fetch: fetchMock,
     connect: (): Socket => {
       throw new Error("Socket connections not supported in fake");
