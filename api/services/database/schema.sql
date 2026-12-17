@@ -134,6 +134,18 @@ CREATE INDEX IF NOT EXISTS IdxIndividualTrackersUserIdCreatedAt
     ON IndividualTrackers (UserId, CreatedAt ASC);
 CREATE UNIQUE INDEX IF NOT EXISTS UqIndividualTrackersLivePerUser ON IndividualTrackers (UserId) WHERE IsLive = 1;
 
+CREATE TABLE IF NOT EXISTS IndividualTrackerSelectionFence (
+    UserId TEXT PRIMARY KEY NOT NULL,
+    Generation INTEGER NOT NULL CHECK (Generation > 0),
+    Pending INTEGER NOT NULL CHECK (Pending IN (0, 1))
+);
+
+CREATE TABLE IF NOT EXISTS IndividualTrackerLifetimes (
+    TrackerId TEXT PRIMARY KEY NOT NULL,
+    Token TEXT NOT NULL,
+    FOREIGN KEY (TrackerId) REFERENCES IndividualTrackers(TrackerId) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS LeaderboardConfig (
     GuildId TEXT PRIMARY KEY NOT NULL,
     EnabledWindowsJson TEXT NOT NULL DEFAULT '["1W","1M","3M","6M","12M"]' CHECK (json_valid(EnabledWindowsJson)),
