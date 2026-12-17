@@ -5641,6 +5641,7 @@ describe("IndividualTrackerDO", () => {
           type,
           xuid: type === "neatqueue" ? null : "fake-xuid",
           gamertag: type === "neatqueue" ? null : "FakeGamertag",
+          lastUpdateTime: "2024-11-26T10:00:00.000Z",
           activeSeries: {
             queue,
             followedSource: aFakeFollowedSourceWith(),
@@ -5657,11 +5658,14 @@ describe("IndividualTrackerDO", () => {
         const snapshot = vi
           .spyOn(services.liveTrackerService, "getObserverSnapshot")
           .mockResolvedValue({ ...source, matchIds: ["unhydrated-match"] });
-        const getMatchDetails = vi
-          .spyOn(services.haloService, "getMatchDetails")
-          .mockRejectedValue(new Error("Hydration failed"));
+        const hydrationError = new Error("Hydration failed");
+        const getMatchDetails = vi.spyOn(services.haloService, "getMatchDetails").mockRejectedValue(hydrationError);
+        const logError = vi.spyOn(services.logService, "error");
+        const adapter = aFakeWebSocketHibernationAdapter();
+        const broadcast = vi.spyOn(adapter, "broadcast");
+        const tracker = new IndividualTrackerDO(mockState, env, () => services, adapter);
 
-        await individualTrackerDO.alarm();
+        await tracker.alarm();
 
         expect(state.activeSeries?.followedSource?.matchIds).toEqual(["unhydrated-match"]);
         expect(state.activeSeries?.followedSource?.consecutiveLookupFailures).toBe(0);
@@ -5678,14 +5682,23 @@ describe("IndividualTrackerDO", () => {
         ]);
         expect(persistedAfterHydrationFailure.activeSeries?.plannedMaps).toEqual(source.plannedMaps);
         expect(getMatchDetails).toHaveBeenCalledOnce();
+        expect(state.lastUpdateTime).toBe("2024-11-26T12:00:00.000Z");
+        expect(state.errorState.consecutiveErrors).toBe(1);
+        expect(state.errorState.backoffMinutes).toBeGreaterThan(0.5);
+        expect(storageSetAlarmSpy).toHaveBeenLastCalledWith(Date.now() + state.errorState.backoffMinutes * 60 * 1000);
+        expect(logError).toHaveBeenCalledWith(hydrationError, expect.any(Map));
+        expect(broadcast).toHaveBeenCalledOnce();
+        expect(Preconditions.checkExists(storagePutSpy.mock.invocationCallOrder.at(-1))).toBeLessThan(
+          Preconditions.checkExists(broadcast.mock.invocationCallOrder[0]),
+        );
 
         snapshot.mockResolvedValue(null);
-        await individualTrackerDO.alarm();
-        await individualTrackerDO.alarm();
-        await individualTrackerDO.alarm();
+        await tracker.alarm();
+        await tracker.alarm();
+        await tracker.alarm();
 
         const response: IndividualTrackerViewStateResponse = await (
-          await individualTrackerDO.fetch(new Request("http://do/view-state"))
+          await tracker.fetch(new Request("http://do/view-state"))
         ).json();
         expect(state.completedSeries?.[0]?.followedSource?.matchIds).toEqual(["unhydrated-match"]);
         expect(state.completedSeries?.[0]?.teams).toMatchObject([

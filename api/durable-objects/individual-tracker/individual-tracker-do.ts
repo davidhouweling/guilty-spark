@@ -771,12 +771,16 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
     const followedSeries = trackerState.activeSeries;
     if (followedSeries?.followedSource != null) {
+      const followedSyncOutcome = { contextChangedBeforeHydrationFailure: false };
       try {
-        discoveredNewMatch = (await this.syncFollowedSeries(trackerState)) || discoveredNewMatch;
+        discoveredNewMatch = (await this.syncFollowedSeries(trackerState, followedSyncOutcome)) || discoveredNewMatch;
       } catch (error) {
         this.logService.error(error, new Map([["context", "IndividualTracker followed series sync failed"]]));
         this.handleError(trackerState, error);
-        discoveredNewMatch = followedSeries.endReason === "stopped" || discoveredNewMatch;
+        discoveredNewMatch =
+          followedSyncOutcome.contextChangedBeforeHydrationFailure ||
+          followedSeries.endReason === "stopped" ||
+          discoveredNewMatch;
       }
     }
 
@@ -796,7 +800,10 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     await this.state.storage.setAlarm(addMilliseconds(new Date(), this.getNextAlarmInterval(trackerState)).getTime());
   }
 
-  private async syncFollowedSeries(state: IndividualTrackerInternalState): Promise<boolean> {
+  private async syncFollowedSeries(
+    state: IndividualTrackerInternalState,
+    syncOutcome: { contextChangedBeforeHydrationFailure: boolean },
+  ): Promise<boolean> {
     const series = Preconditions.checkExists(state.activeSeries);
     const followed = Preconditions.checkExists(series.followedSource);
     const queue = Preconditions.checkExists(series.queue);
@@ -804,7 +811,17 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     const before = JSON.stringify([series, state.selectedMatchIds]);
     followed.matchIds = [...snapshot.matchIds];
     this.updateFollowedSeriesContext(series, snapshot);
-    const hydration = await this.hydrateFollowedMatches(state, snapshot.matchIds);
+    const contextChanged = before !== JSON.stringify([series, state.selectedMatchIds]);
+    let hydration: FollowedMatchHydration;
+    try {
+      hydration = await this.hydrateFollowedMatches(state, snapshot.matchIds);
+    } catch (error) {
+      if (contextChanged) {
+        state.lastUpdateTime = new Date().toISOString();
+        syncOutcome.contextChangedBeforeHydrationFailure = true;
+      }
+      throw error;
+    }
     const { summaryChanged, newlyDiscovered } = this.mergeFollowedSummaries(
       state,
       series,
