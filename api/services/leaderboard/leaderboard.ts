@@ -335,94 +335,84 @@ export class LeaderboardService {
       return null;
     }
 
-    const playerResponses: PlayerStatsResponse[] = [];
-    let resolvedWindow = window;
-    for (const entry of discoveries) {
-      const response = await this.getLeaderboardPlayerStatsForGamertag(
-        entry.player.gamertag,
-        selectedServer.guildId,
-        queueChannelId,
-        resolvedWindow,
-        minGamesPlayed,
-      );
-      if (response == null) {
-        return null;
-      }
-
-      resolvedWindow = response.window;
-      playerResponses.push(response);
-    }
-
-    const [firstResponse] = playerResponses;
-    if (firstResponse == null) {
-      return null;
-    }
-
+    const first = Preconditions.checkExists(discoveries[0]);
     const queueChannelIds =
       queueChannelId == null ? selectedServer.queueOptions.map((queueOption) => queueOption.channelId) : undefined;
-    const firstPlayerStats = await this.getLeaderboardPlayerStats({
+    const scope = {
       guildId: selectedServer.guildId,
-      xboxXuid: firstResponse.player.xboxXuid,
       queueChannelId: queueChannelId ?? null,
       ...(queueChannelIds == null ? {} : { queueChannelIds }),
-      window: firstResponse.window,
+    };
+    const firstPlayerStats = await this.getLeaderboardPlayerStats({
+      ...scope,
+      xboxXuid: first.player.xuid,
+      window,
     });
     if (firstPlayerStats == null) {
       return null;
     }
 
-    const pairSummaries = await this.getComparePairSummaries(
-      playerResponses,
-      selectedServer.guildId,
-      queueChannelId ?? null,
-      queueChannelIds,
-      firstPlayerStats.startEpochSeconds,
-    );
+    const query = { ...scope, startEpochSeconds: firstPlayerStats.startEpochSeconds };
+    const xboxXuids = discoveries.map(({ player }) => player.xuid);
+    const resolvedMinGamesPlayed = this.clampMinGamesPlayed(minGamesPlayed ?? firstPlayerStats.minGamesPlayed);
+    const statsByXuid = new Map([[first.player.xuid, firstPlayerStats.stats]]);
+    for (const { player } of discoveries.slice(1)) {
+      if (!statsByXuid.has(player.xuid)) {
+        const stats = await this.databaseService.getLeaderboardPlayerStats({ ...query, xboxXuid: player.xuid });
+        if (stats != null) {
+          statsByXuid.set(player.xuid, stats);
+        }
+      }
+    }
+    const ranksByXuid = await this.getLeaderboardPlayersMetricRanks({
+      ...query,
+      xboxXuids: [...statsByXuid.keys()],
+      minGamesPlayed: resolvedMinGamesPlayed,
+      metrics: Object.values(LeaderboardMetric).filter((metric) => !isMedalLeaderboardMetric(metric)),
+    });
+    const pairSummaries = await this.getComparePairSummaries(xboxXuids, query);
 
     return {
-      players: playerResponses.map((response) => ({
-        player: response.player,
-        stats: response.stats,
-        ranks: response.ranks,
+      players: discoveries.map(({ player }) => ({
+        player: { xboxXuid: player.xuid, gamertag: player.gamertag },
+        stats: statsByXuid.get(player.xuid) ?? null,
+        ranks: Object.fromEntries(ranksByXuid.get(player.xuid) ?? []),
       })),
       servers: sharedServers.map((server) => ({ ...server, queueOptions: [...server.queueOptions] })),
       selectedGuildId: selectedServer.guildId,
       selectedGuildName: selectedServer.guildName,
       queueOptions: [...selectedServer.queueOptions],
-      window: firstResponse.window,
-      resetAt: firstResponse.resetAt,
-      minGamesPlayed: firstResponse.minGamesPlayed,
-      totalPlayers: firstResponse.totalPlayers,
+      window: firstPlayerStats.window,
+      resetAt: firstPlayerStats.resetAt,
+      minGamesPlayed: resolvedMinGamesPlayed,
+      totalPlayers: ranksByXuid.get(first.player.xuid)?.get(LeaderboardMetric.GamesPlayed)?.total ?? null,
       pairSummaries,
     };
   }
 
   private async getComparePairSummaries(
-    playerResponses: readonly PlayerStatsResponse[],
-    guildId: string,
-    queueChannelId: string | null,
-    queueChannelIds: readonly string[] | undefined,
-    startEpochSeconds: number,
+    xboxXuids: readonly string[],
+    query: Omit<GetLeaderboardPlayerPairRelationshipOpts, "xboxXuid1" | "xboxXuid2">,
   ): Promise<PlayerCompareResponse["pairSummaries"]> {
-    const pairs: PlayerCompareResponse["pairSummaries"] = [];
-    for (const player of playerResponses) {
-      for (const opponent of playerResponses) {
-        if (player.player.xboxXuid === opponent.player.xboxXuid) {
+    const players = xboxXuids.map((xuid) => ({
+      xuid,
+      pairs: new Array<PlayerCompareResponse["pairSummaries"][number]>(),
+    }));
+    for (const [index, player] of players.entries()) {
+      for (const opponent of players.slice(index + 1)) {
+        if (player.xuid === opponent.xuid) {
           continue;
         }
 
         const relationship = await this.getLeaderboardPlayerPairRelationship({
-          guildId,
-          xboxXuid1: player.player.xboxXuid,
-          xboxXuid2: opponent.player.xboxXuid,
-          queueChannelId,
-          ...(queueChannelIds == null ? {} : { queueChannelIds: [...queueChannelIds] }),
-          startEpochSeconds,
+          ...query,
+          xboxXuid1: player.xuid,
+          xboxXuid2: opponent.xuid,
         });
 
-        pairs.push({
-          playerXboxXuid: player.player.xboxXuid,
-          opponentXboxXuid: opponent.player.xboxXuid,
+        const summary = {
+          playerXboxXuid: player.xuid,
+          opponentXboxXuid: opponent.xuid,
           seriesPlayedWith: relationship.SeriesPlayedWith,
           playerSeriesWinsWith: relationship.Player1SeriesWinsWith,
           seriesPlayedAgainst: relationship.SeriesPlayedAgainst,
@@ -438,11 +428,27 @@ export class LeaderboardService {
           playerPerfects: relationship.Player1Perfects,
           opponentKills: relationship.Player2Kills,
           opponentPerfects: relationship.Player2Perfects,
+        };
+        player.pairs.push(summary);
+        opponent.pairs.push({
+          ...summary,
+          playerXboxXuid: opponent.xuid,
+          opponentXboxXuid: player.xuid,
+          playerSeriesWinsWith: relationship.Player2SeriesWinsWith,
+          playerSeriesWinsAgainst: summary.opponentSeriesWinsAgainst,
+          opponentSeriesWinsAgainst: summary.playerSeriesWinsAgainst,
+          playerGameWinsWith: relationship.Player2GameWinsWith,
+          playerGameWinsAgainst: summary.opponentGameWinsAgainst,
+          opponentGameWinsAgainst: summary.playerGameWinsAgainst,
+          playerKills: summary.opponentKills,
+          playerPerfects: summary.opponentPerfects,
+          opponentKills: summary.playerKills,
+          opponentPerfects: summary.playerPerfects,
         });
       }
     }
 
-    return pairs;
+    return players.flatMap(({ pairs }) => pairs);
   }
 
   private async getCompareDiscoveries(gamertags: readonly string[]): Promise<LeaderboardCompareDiscovery[] | null> {
@@ -612,6 +618,12 @@ export class LeaderboardService {
       minGamesPlayed,
       metrics,
     });
+  }
+
+  async getLeaderboardPlayersMetricRanks(
+    options: Omit<GetLeaderboardPlayerMetricRanksOpts, "xboxXuid"> & { xboxXuids: readonly string[] },
+  ): Promise<Map<string, Map<LeaderboardMetric, LeaderboardPlayerMetricRank | null>>> {
+    return this.databaseService.getLeaderboardPlayersMetricRanks(options);
   }
 
   async getLeaderboardPlayerRelationships({
