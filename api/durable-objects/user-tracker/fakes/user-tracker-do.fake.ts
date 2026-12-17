@@ -105,9 +105,8 @@ export function aFakeUserTrackerDOWith(opts: FakeUserTrackerDOOpts = {}): FakeUs
     selectPlayerTracker: vi.fn<FakeUserTrackerDO["selectPlayerTracker"]>(() => {
       throw new Error("Player selection not supported in fake");
     }),
-    getExplicitSelection: vi.fn<FakeUserTrackerDO["getExplicitSelection"]>(() => {
-      throw new Error("Selection not supported in fake");
-    }),
+    initializeOwner: vi.fn<FakeUserTrackerDO["initializeOwner"]>(async () => Promise.resolve()),
+    getExplicitSelection: vi.fn<FakeUserTrackerDO["getExplicitSelection"]>(async () => Promise.resolve(null)),
     connect: (): Socket => {
       throw new Error("Socket connections not supported in fake");
     },

@@ -137,7 +137,18 @@ function toTrackerActiveSeriesContext(context: TrackerActiveSeriesContext): Trac
   };
 }
 
-export function toTracker(row: IndividualTrackersRow, state: IndividualTrackerDoState | null): UserTracker {
+export async function selectedPlayerTrackerId(env: Env, userId: string): Promise<string | null> {
+  const stub = env.USER_TRACKER_DO.get(env.USER_TRACKER_DO.idFromName(userId));
+  await stub.initializeOwner(userId);
+  const selection = await stub.getExplicitSelection(userId);
+  return selection?.type === "user" ? selection.run.trackerId : null;
+}
+
+export function toTracker(
+  row: IndividualTrackersRow,
+  state: IndividualTrackerDoState | null,
+  selectedTrackerId: string | null = null,
+): UserTracker {
   const status = state?.status ?? row.Status;
   return {
     type: "user",
@@ -145,7 +156,7 @@ export function toTracker(row: IndividualTrackersRow, state: IndividualTrackerDo
     gamertag: row.Gamertag,
     xuid: row.Xuid,
     status,
-    isLive: row.IsLive === 1 && status !== "stopped",
+    isLive: row.TrackerId === selectedTrackerId && status !== "stopped",
     state: state == null ? null : toTrackerState(state),
   };
 }
@@ -154,6 +165,7 @@ export function toTrackerView(
   row: IndividualTrackersRow,
   doState: IndividualTrackerViewState | null,
   streamerSettings?: StreamerViewSettings,
+  selectedTrackerId: string | null = null,
 ): TrackerViewState {
   const status = doState?.status ?? row.Status;
   return {
@@ -161,7 +173,7 @@ export function toTrackerView(
     displayName: row.Gamertag,
     gamertag: row.Gamertag,
     status,
-    isLive: row.IsLive === 1 && status !== "stopped",
+    isLive: row.TrackerId === selectedTrackerId && status !== "stopped",
     ...(streamerSettings !== undefined ? { streamerSettings } : {}),
     matches:
       doState == null

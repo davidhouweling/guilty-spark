@@ -14,6 +14,7 @@ import { IdentityNotOwnedError, ProfileNotFoundError, TrackerLimitReachedError, 
 import { aFakeEnvWith } from "../../../base/fakes/env.fake";
 import { aFakeDurableObjectNamespaceWith } from "../../../base/fakes/do.fake";
 import { aFakeIndividualTrackerDOWith } from "../../../durable-objects/individual-tracker/fakes/individual-tracker-do.fake";
+import { aFakeUserTrackerDOWith } from "../../../durable-objects/user-tracker/fakes/user-tracker-do.fake";
 import type { FakeIndividualTrackerDO } from "../../../durable-objects/individual-tracker/fakes/individual-tracker-do.fake";
 import { aFakeLogServiceWith } from "../../log/fakes/log.fake";
 import type { LogService } from "../../log/types";
@@ -365,18 +366,24 @@ describe("IndividualTrackerService", () => {
       expect(setLiveSpy).not.toHaveBeenCalled();
     });
 
-    it("sets the tracker live and returns the refreshed row", async () => {
+    it("selects an owned tracker through the user DO instead of D1", async () => {
       const owned = aFakeIndividualTrackersRow({ TrackerId: "t1", UserId: "user-1", IsLive: 0 });
-      const refreshed = aFakeIndividualTrackersRow({ TrackerId: "t1", UserId: "user-1", IsLive: 1 });
-      vi.spyOn(databaseService, "getIndividualTracker").mockResolvedValueOnce(owned).mockResolvedValueOnce(refreshed);
-      const setLiveSpy: MockInstance<DatabaseService["setLiveIndividualTracker"]> = vi
-        .spyOn(databaseService, "setLiveIndividualTracker")
-        .mockResolvedValue();
+      const userDO = aFakeUserTrackerDOWith();
+      vi.spyOn(userDO, "selectPlayerTracker").mockResolvedValue({ status: "refreshed", [Symbol.dispose]: vi.fn() });
+      service = new IndividualTrackerService({
+        env: aFakeEnvWith({ USER_TRACKER_DO: aFakeDurableObjectNamespaceWith(userDO) }),
+        logService: aFakeLogServiceWith(),
+        databaseService,
+      });
+      vi.spyOn(databaseService, "getIndividualTracker").mockResolvedValue(owned);
+      const setLiveSpy = vi.spyOn(databaseService, "setLiveIndividualTracker");
 
       const result = await service.setLiveTracker("user-1", "t1");
 
-      expect(result.IsLive).toBe(1);
-      expect(setLiveSpy).toHaveBeenCalledWith("user-1", "t1");
+      expect(result).toEqual(owned);
+      expect(userDO.initializeOwner).toHaveBeenCalledWith("user-1");
+      expect(userDO.selectPlayerTracker).toHaveBeenCalledWith("user-1", "t1");
+      expect(setLiveSpy).not.toHaveBeenCalled();
     });
   });
 
