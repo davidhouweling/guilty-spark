@@ -36,3 +36,9 @@ export type FollowNeatQueueRequest = z.infer<typeof followNeatQueueRequestSchema
 
 export const followNeatQueueContract = defineContract(z.object({ trackerId: z.string().min(1) }));
 export type FollowNeatQueueResponse = z.infer<typeof followNeatQueueContract.schema>;
+
+export const selectNeatQueueSourceRequestSchema = z.object({ trackerId: z.string().trim().min(1) });
+export type SelectNeatQueueSourceRequest = z.infer<typeof selectNeatQueueSourceRequestSchema>;
+
+export const selectNeatQueueSourceContract = defineContract(z.object({ success: z.literal(true) }));
+export type SelectNeatQueueSourceResponse = z.infer<typeof selectNeatQueueSourceContract.schema>;

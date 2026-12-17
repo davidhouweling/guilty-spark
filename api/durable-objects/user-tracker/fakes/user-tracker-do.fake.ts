@@ -96,6 +96,9 @@ export function aFakeUserTrackerDOWith(opts: FakeUserTrackerDOOpts = {}): FakeUs
     selectSourceReference: vi.fn<FakeUserTrackerDO["selectSourceReference"]>(() => {
       throw new Error("Source coordination not supported in fake");
     }),
+    hasSourceReference: vi.fn<FakeUserTrackerDO["hasSourceReference"]>(() => {
+      throw new Error("Source coordination not supported in fake");
+    }),
     removeSourceReference: vi.fn<FakeUserTrackerDO["removeSourceReference"]>(() => {
       throw new Error("Source coordination not supported in fake");
     }),
