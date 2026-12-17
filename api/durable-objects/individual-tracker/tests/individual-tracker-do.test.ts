@@ -6187,6 +6187,66 @@ describe("IndividualTrackerDO", () => {
         Preconditions.checkExists(match.Players[0]?.PlayerTeamStats[0]).Stats.CoreStats.Kills,
       );
     });
+
+    it("recomputes spectators after lookup exhaustion without refetching them", async () => {
+      const sourceMatchIds = ["spectator", "participant", "null-summary", "empty-outcomes", "missing"];
+      const state = aFakeIndividualTrackerInternalStateWith({
+        xuid: "1111111111",
+        matchIds: sourceMatchIds,
+        selectedMatchIds: sourceMatchIds,
+        discoveredMatches: {
+          spectator: aFakeIndividualTrackerMatchSummaryWith({
+            matchId: "spectator",
+            outcome: "Unknown",
+            teamOutcomes: [2, 3],
+            killsDeathsAssistsKda: "-:-:- (-)",
+            damageDealtTakenRatio: "-:- (-)",
+          }),
+          participant: aFakeIndividualTrackerMatchSummaryWith({ matchId: "participant" }),
+          "null-summary": aFakeIndividualTrackerMatchSummaryWith({
+            matchId: "null-summary",
+            outcome: "Unknown",
+            teamOutcomes: null,
+          }),
+          "empty-outcomes": aFakeIndividualTrackerMatchSummaryWith({
+            matchId: "empty-outcomes",
+            outcome: "Unknown",
+            teamOutcomes: [],
+          }),
+        },
+        completedSeries: [
+          {
+            queue,
+            followedSource: aFakeFollowedSourceWith({
+              matchIds: sourceMatchIds,
+              consecutiveLookupFailures: 3,
+            }),
+            title: "Series",
+            subtitle: null,
+            guildIconUrl: null,
+            teams: [],
+            matchIds: sourceMatchIds.filter((matchId) => matchId !== "missing"),
+            startedAt: source.startedAt,
+            isActive: false,
+            endReason: "stopped",
+          },
+        ],
+      });
+      storageGetSpy.mockResolvedValue(state);
+      const detailLookup = vi.spyOn(ownerClient, "getMatchStats").mockImplementation(async (matchId) => {
+        if (matchId === "participant") {
+          return Promise.resolve({ ...aFakeWinMatchStats(), MatchId: matchId });
+        }
+        return Promise.reject(new Error("match details unavailable"));
+      });
+      await individualTrackerDO.alarm();
+      await individualTrackerDO.alarm();
+
+      expect(state.selectedMatchIds).toEqual(sourceMatchIds);
+      expect(state.accumulatedMatchIds).toEqual(["spectator", "participant"]);
+      expect(state.accumulatedPlayerTotals?.kills).toBeGreaterThan(0);
+      expect(detailLookup.mock.calls.map(([matchId]) => matchId)).not.toContain("spectator");
+    });
   });
 
   describe("handleEndSeries()", () => {

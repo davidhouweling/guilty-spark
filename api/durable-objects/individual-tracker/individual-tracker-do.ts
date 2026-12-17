@@ -1503,11 +1503,20 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     trackerState.accumulatedMatchIds = [];
 
     for (const matchId of trackerState.selectedMatchIds) {
+      const summary = trackerState.discoveredMatches[matchId];
+      const belongsToStoppedFollow =
+        trackerState.completedSeries?.some(
+          (series) =>
+            series.endReason === "stopped" &&
+            series.followedSource?.terminalSnapshot == null &&
+            series.followedSource?.matchIds.includes(matchId) === true,
+        ) === true;
       if (
-        trackerState.activeSeries?.followedSource?.matchIds.includes(matchId) === true &&
-        trackerState.discoveredMatches[matchId]?.outcome === "Unknown" &&
-        trackerState.discoveredMatches[matchId].kills == null &&
-        trackerState.discoveredMatches[matchId].teamOutcomes != null
+        (trackerState.activeSeries?.followedSource?.matchIds.includes(matchId) === true ||
+          (belongsToStoppedFollow && summary?.teamOutcomes != null && summary.teamOutcomes.length > 0)) &&
+        summary?.outcome === "Unknown" &&
+        summary.kills == null &&
+        summary.teamOutcomes != null
       ) {
         trackerState.accumulatedMatchIds.push(matchId);
         continue;
