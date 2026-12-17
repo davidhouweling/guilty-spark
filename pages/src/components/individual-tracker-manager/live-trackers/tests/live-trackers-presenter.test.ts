@@ -613,7 +613,9 @@ describe("LiveTrackersPresenter", () => {
     const action = presenter.getActions(item).find((candidate) => candidate.label === "Set as live");
     expect(action).toBeDefined();
     action?.onClick();
-    await vi.waitFor(() => { expect(selectActive).toHaveBeenCalledWith("t1"); });
+    await vi.waitFor(() => {
+      expect(selectActive).toHaveBeenCalledWith("t1");
+    });
     presenter.dispose();
   });
 
