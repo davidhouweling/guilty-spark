@@ -186,6 +186,18 @@ describe("IndividualTrackerDO", () => {
   });
 
   describe("handleStart()", () => {
+    it("rejects source-only startup even when supplied player identity", async () => {
+      const response = await individualTrackerDO.fetch(
+        new Request("http://do/start", {
+          method: "POST",
+          body: JSON.stringify({ ...createMockStartRequest(), type: "neatqueue" }),
+        }),
+      );
+      expect(response.status).toBe(400);
+      expect(storagePutSpy).not.toHaveBeenCalled();
+      expect(storageSetAlarmSpy).not.toHaveBeenCalled();
+    });
+
     it("registers start lifetime before persisting and skips import when selection is omitted", async () => {
       const waitUntilSpy = vi.spyOn(mockState, "waitUntil");
       const response = await individualTrackerDO.fetch(

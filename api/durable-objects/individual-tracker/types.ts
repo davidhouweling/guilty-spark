@@ -8,21 +8,10 @@ import type { LiveTrackerMap } from "@guilty-spark/shared/contracts/durable-obje
 import type { LiveTrackerTerminalObserverSnapshot } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-snapshot";
 import type { SeriesQueueIdentity } from "@guilty-spark/shared/contracts/durable-objects/individual-tracker/nudge";
 import type { TrackerImportResult } from "@guilty-spark/shared/contracts/individual-tracker/tracker";
+import type { IndividualTrackerDoState } from "@guilty-spark/shared/contracts/durable-objects/individual-tracker/lifecycle";
 import type { IndividualTrackerStatus } from "../../services/database/types/individual_trackers";
 
-export interface IndividualTrackerState {
-  type: "user";
-  userId: string;
-  trackerId: string;
-  xuid: string;
-  gamertag: string;
-  status: IndividualTrackerStatus;
-  startTime: string;
-  lastUpdateTime: string;
-  searchStartTime?: string;
-  idleTimeoutHours: number;
-  hasActiveSeries?: boolean;
-}
+export type IndividualTrackerState = IndividualTrackerDoState;
 
 export interface IndividualTrackerMatchSummary {
   matchId: string;

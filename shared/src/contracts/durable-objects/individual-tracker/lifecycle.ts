@@ -31,6 +31,8 @@ export const individualTrackerSeriesSeedSchema = z.object({
 export type IndividualTrackerSeriesSeed = z.infer<typeof individualTrackerSeriesSeedSchema>;
 
 export const individualTrackerStartRequestSchema = z.object({
+  // Source-only startup is not supported until its complete lifecycle is integrated.
+  type: z.literal("user").optional(),
   userId: z.string(),
   trackerId: z.string(),
   xuid: z.string(),
