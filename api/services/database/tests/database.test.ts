@@ -1486,7 +1486,7 @@ describe("Database Service", () => {
       [LeaderboardMetric.AvgShotsFiredPerSeries, "ShotsFired"],
       [LeaderboardMetric.AvgDamageDealtPerSeries, "DamageDealt"],
       [LeaderboardMetric.AvgDamageTakenPerSeries, "DamageTaken"],
-    ] as const)("aggregates %s by series before averaging", async (metric, column) => {
+    ] as const)("computes %s from the grouped game facts", async (metric, column) => {
       const queries: string[] = [];
       vi.spyOn(env.DB, "prepare").mockImplementation((query) => {
         queries.push(query);
@@ -1510,9 +1510,8 @@ describe("Database Service", () => {
       });
 
       const rankingQuery = queries.find((query) => query.includes("ORDER BY agg.MetricValue"));
-      expect(rankingQuery).toContain(`SUM(gpSeries.${column}) AS MetricValue`);
-      expect(rankingQuery).toContain("GROUP BY gpSeries.QueueNumber");
-      expect(rankingQuery).toContain("AVG(perSeries.MetricValue)");
+      expect(rankingQuery).toContain(`CAST(SUM(gp.${column}) AS REAL) / COUNT(DISTINCT gp.QueueNumber) AS MetricValue`);
+      expect(rankingQuery).not.toContain("gpSeries");
     });
 
     it("aligns game-win window filtering with series completion window", async () => {
@@ -1849,6 +1848,28 @@ describe("Database Service", () => {
     });
 
     describe("getLeaderboardPlayerMetricRanks()", () => {
+      it("reads one population batch for multiple players and keeps unranked players", async () => {
+        const statement = aFakePreparedStatement();
+        const prepare = vi.spyOn(env.DB, "prepare").mockReturnValue(statement);
+        vi.spyOn(statement, "all").mockResolvedValue({
+          ...fakeD1Response,
+          results: [
+            { XboxXuid: "a", [`Rank_${LeaderboardMetric.Kills}`]: 4, [`Total_${LeaderboardMetric.Kills}`]: 20 },
+          ],
+        });
+        const ranks = await databaseService.getLeaderboardPlayersMetricRanks({
+          guildId: "g",
+          queueChannelId: null,
+          startEpochSeconds: 0,
+          minGamesPlayed: 5,
+          metrics: [LeaderboardMetric.Kills],
+          xboxXuids: ["a", "b"],
+        });
+        expect(prepare).toHaveBeenCalledTimes(1);
+        expect(ranks.get("a")?.get(LeaderboardMetric.Kills)).toEqual({ rank: 4, total: 20 });
+        expect(ranks.get("b")?.get(LeaderboardMetric.Kills)).toBeNull();
+      });
+
       it.each(Object.values(LeaderboardMetricAggregation))(
         "builds rank queries for every player-stats metric of an aggregation without throwing (%s)",
         async (aggregation) => {

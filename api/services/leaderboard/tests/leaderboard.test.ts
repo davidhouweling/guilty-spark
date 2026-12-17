@@ -1495,29 +1495,7 @@ describe("LeaderboardService", () => {
     vi.spyOn(databaseService, "getLeaderboardQueueChannelIds").mockImplementation(async (guildId) =>
       Promise.resolve([`${guildId}-queue`]),
     );
-    const getPlayerStatsForGamertagSpy = vi
-      .spyOn(service, "getLeaderboardPlayerStatsForGamertag")
-      .mockImplementation(async (gamertag, requestedGuildId, _queueChannelId, window, minGamesPlayed) =>
-        Promise.resolve({
-          player: { xboxXuid: gamertag === "Alpha" ? "xuid-1" : "xuid-2", gamertag },
-          servers: [],
-          selectedGuildId: requestedGuildId ?? "guild-b",
-          selectedGuildName: "Guild guild-b",
-          queueOptions: [{ channelId: "guild-b-queue", label: "Queue guild-b-queue" }],
-          window: window ?? LeaderboardWindow.ThreeMonths,
-          resetAt: null,
-          stats: aFakeLeaderboardPlayerStatsRow({
-            XboxXuid: gamertag === "Alpha" ? "xuid-1" : "xuid-2",
-            Gamertag: gamertag,
-          }),
-          ranks: {},
-          relationships: {},
-          headToHeadSummaries: [],
-          minGamesPlayed: minGamesPlayed ?? 5,
-          totalPlayers: 10,
-        }),
-      );
-    vi.spyOn(service, "getLeaderboardPlayerStats").mockResolvedValue({
+    const lookup = vi.spyOn(service, "getLeaderboardPlayerStats").mockResolvedValue({
       stats: aFakeLeaderboardPlayerStatsRow({ XboxXuid: "xuid-1", Gamertag: "Alpha" }),
       window: LeaderboardWindow.ThreeMonths,
       resetAt: null,
@@ -1525,6 +1503,11 @@ describe("LeaderboardService", () => {
       minGamesPlayed: 5,
       defaultAggregation: LeaderboardMetricAggregation.Total,
     });
+    vi.spyOn(databaseService, "getLeaderboardPlayerStats").mockResolvedValue(
+      aFakeLeaderboardPlayerStatsRow({ XboxXuid: "xuid-2", Gamertag: "Bravo" }),
+    );
+    const ranks = vi.spyOn(databaseService, "getLeaderboardPlayersMetricRanks");
+    const summaries = vi.spyOn(databaseService, "getLeaderboardPlayerHeadToHeadSummaries");
     const getPairRelationshipSpy = vi.spyOn(service, "getLeaderboardPlayerPairRelationship").mockResolvedValue({
       SeriesPlayedWith: 1,
       Player1SeriesWinsWith: 1,
@@ -1558,14 +1541,10 @@ describe("LeaderboardService", () => {
       ["guild-a", 13],
     ]);
     expect(result?.players.map((player) => player.player.gamertag)).toEqual(["Alpha", "Bravo"]);
-    expect(getPlayerStatsForGamertagSpy).toHaveBeenCalledWith("Alpha", "guild-b", undefined, undefined, undefined);
-    expect(getPlayerStatsForGamertagSpy).toHaveBeenCalledWith(
-      "Bravo",
-      "guild-b",
-      undefined,
-      LeaderboardWindow.ThreeMonths,
-      undefined,
-    );
+    expect(lookup).toHaveBeenCalledTimes(1);
+    expect(ranks).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ xboxXuids: ["xuid-1", "xuid-2"] }));
+    expect(summaries).not.toHaveBeenCalled();
+    expect(getPairRelationshipSpy).toHaveBeenCalledTimes(1);
     expect(getPairRelationshipSpy).toHaveBeenCalledWith({
       guildId: "guild-b",
       xboxXuid1: "xuid-1",
@@ -1598,20 +1577,20 @@ describe("LeaderboardService", () => {
         playerXboxXuid: "xuid-2",
         opponentXboxXuid: "xuid-1",
         seriesPlayedWith: 1,
-        playerSeriesWinsWith: 1,
+        playerSeriesWinsWith: 0,
         seriesPlayedAgainst: 2,
         playerSeriesWinsAgainst: 1,
         opponentSeriesWinsAgainst: 1,
         gamesPlayedWith: 3,
-        playerGameWinsWith: 2,
+        playerGameWinsWith: 1,
         gamesPlayedAgainst: 4,
-        playerGameWinsAgainst: 3,
-        opponentGameWinsAgainst: 1,
+        playerGameWinsAgainst: 1,
+        opponentGameWinsAgainst: 3,
         headToHeadGamesPlayed: 4,
-        playerKills: 20,
-        playerPerfects: 2,
-        opponentKills: 15,
-        opponentPerfects: 1,
+        playerKills: 15,
+        playerPerfects: 1,
+        opponentKills: 20,
+        opponentPerfects: 2,
       },
     ]);
   });

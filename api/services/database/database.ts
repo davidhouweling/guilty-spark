@@ -60,20 +60,8 @@ function normalizeGuildConfig(config: StoredGuildConfigRow): GuildConfigRow {
   };
 }
 
-function getPerSeriesAverageSql(column: string, outerAlias: string): string {
-  return `(SELECT AVG(perSeries.MetricValue) FROM (
-    SELECT SUM(gpSeries.${column}) AS MetricValue
-    FROM LeaderboardGamePlayers gpSeries
-    INNER JOIN LeaderboardGames gSeries
-      ON gSeries.GuildId = gpSeries.GuildId
-      AND gSeries.QueueNumber = gpSeries.QueueNumber
-      AND gSeries.MatchId = gpSeries.MatchId
-    WHERE gpSeries.GuildId = ${outerAlias}.GuildId
-      AND gpSeries.XboxXuid = ${outerAlias}.XboxXuid
-      AND gSeries.EndedAt >= ?
-      AND (? IS NULL OR gpSeries.QueueChannelId = ?)
-    GROUP BY gpSeries.QueueNumber
-  ) perSeries)`;
+function getPerSeriesAverageSql(column: string, alias: string): string {
+  return `CAST(SUM(${alias}.${column}) AS REAL) / COUNT(DISTINCT ${alias}.QueueNumber)`;
 }
 
 function getObjectiveCategoryGamesSql(category: GameVariantCategory): string {
@@ -809,6 +797,19 @@ interface LeaderboardRankingsQuery {
   limit: number;
   offset: number;
 }
+
+interface PlayerMetricRanksQuery {
+  guildId: string;
+  queueChannelId: string | null;
+  queueChannelIds?: string[] | undefined;
+  startEpochSeconds: number;
+  minGamesPlayed: number;
+  metrics: readonly LeaderboardMetric[];
+  xboxXuids: readonly string[];
+}
+
+type PlayerMetricRanks = Map<LeaderboardMetric, LeaderboardPlayerMetricRank | null>;
+type PlayerMetricRankRow = Record<string, number | string | null>;
 
 export type MatchKillMatrixReplaceRow = Omit<MatchKillMatrixRow, "MatchId">;
 
@@ -2001,7 +2002,6 @@ export class DatabaseService {
     rows: LeaderboardRankingRow[];
   }> {
     let metricSql: string;
-    let metricBindings: readonly (string | number | null)[] = [];
     let metricGamesPlayedSql = "COUNT(*)";
     let metricMinGamesPlayed = minGamesPlayed;
     let objectiveGamesPlayedSql = "COUNT(gp.ObjectiveTimeSeconds)";
@@ -2085,7 +2085,6 @@ export class DatabaseService {
         }
         case LeaderboardMetric.AvgMedalPointsPerSeries: {
           metricSql = getPerSeriesAverageSql("MedalPoints", "gp");
-          metricBindings = [startEpochSeconds, queueChannelId, queueChannelId];
           break;
         }
         case LeaderboardMetric.AvgMedalPointsPerGame: {
@@ -2098,7 +2097,6 @@ export class DatabaseService {
         }
         case LeaderboardMetric.AvgMythicMedalsPerSeries: {
           metricSql = getPerSeriesAverageSql("MythicMedalCount", "gp");
-          metricBindings = [startEpochSeconds, queueChannelId, queueChannelId];
           break;
         }
         case LeaderboardMetric.AvgMythicMedalsPerGame: {
@@ -2126,7 +2124,6 @@ export class DatabaseService {
         }
         case LeaderboardMetric.AvgPersonalScorePerSeries: {
           metricSql = getPerSeriesAverageSql("PersonalScore", "gp");
-          metricBindings = [startEpochSeconds, queueChannelId, queueChannelId];
           break;
         }
         case LeaderboardMetric.AvgPersonalScorePerGame: {
@@ -2135,7 +2132,6 @@ export class DatabaseService {
         }
         case LeaderboardMetric.AvgKillsPerSeries: {
           metricSql = getPerSeriesAverageSql("Kills", "gp");
-          metricBindings = [startEpochSeconds, queueChannelId, queueChannelId];
           break;
         }
         case LeaderboardMetric.AvgKillsPerGame: {
@@ -2144,7 +2140,6 @@ export class DatabaseService {
         }
         case LeaderboardMetric.AvgDeathsPerSeries: {
           metricSql = getPerSeriesAverageSql("Deaths", "gp");
-          metricBindings = [startEpochSeconds, queueChannelId, queueChannelId];
           break;
         }
         case LeaderboardMetric.AvgDeathsPerGame: {
@@ -2153,7 +2148,6 @@ export class DatabaseService {
         }
         case LeaderboardMetric.AvgAssistsPerSeries: {
           metricSql = getPerSeriesAverageSql("Assists", "gp");
-          metricBindings = [startEpochSeconds, queueChannelId, queueChannelId];
           break;
         }
         case LeaderboardMetric.AvgAssistsPerGame: {
@@ -2162,7 +2156,6 @@ export class DatabaseService {
         }
         case LeaderboardMetric.AvgHeadshotKillsPerSeries: {
           metricSql = getPerSeriesAverageSql("HeadshotKills", "gp");
-          metricBindings = [startEpochSeconds, queueChannelId, queueChannelId];
           break;
         }
         case LeaderboardMetric.AvgHeadshotKillsPerGame: {
@@ -2171,7 +2164,6 @@ export class DatabaseService {
         }
         case LeaderboardMetric.AvgShotsHitPerSeries: {
           metricSql = getPerSeriesAverageSql("ShotsHit", "gp");
-          metricBindings = [startEpochSeconds, queueChannelId, queueChannelId];
           break;
         }
         case LeaderboardMetric.AvgShotsHitPerGame: {
@@ -2180,7 +2172,6 @@ export class DatabaseService {
         }
         case LeaderboardMetric.AvgShotsFiredPerSeries: {
           metricSql = getPerSeriesAverageSql("ShotsFired", "gp");
-          metricBindings = [startEpochSeconds, queueChannelId, queueChannelId];
           break;
         }
         case LeaderboardMetric.AvgShotsFiredPerGame: {
@@ -2189,7 +2180,6 @@ export class DatabaseService {
         }
         case LeaderboardMetric.AvgDamageDealtPerSeries: {
           metricSql = getPerSeriesAverageSql("DamageDealt", "gp");
-          metricBindings = [startEpochSeconds, queueChannelId, queueChannelId];
           break;
         }
         case LeaderboardMetric.AvgDamageDealtPerGame: {
@@ -2198,7 +2188,6 @@ export class DatabaseService {
         }
         case LeaderboardMetric.AvgDamageTakenPerSeries: {
           metricSql = getPerSeriesAverageSql("DamageTaken", "gp");
-          metricBindings = [startEpochSeconds, queueChannelId, queueChannelId];
           break;
         }
         case LeaderboardMetric.AvgDamageTakenPerGame: {
@@ -2267,7 +2256,6 @@ export class DatabaseService {
     `;
 
     const bindings = [
-      ...metricBindings,
       guildId,
       startEpochSeconds,
       queueChannelId,
@@ -2449,35 +2437,50 @@ export class DatabaseService {
     metrics: readonly LeaderboardMetric[];
     xboxXuid: string;
   }): Promise<Map<LeaderboardMetric, LeaderboardPlayerMetricRank | null>> {
-    if (queueChannelIds?.length === 0) {
-      return new Map(metrics.map((metric) => [metric, null]));
+    const ranksByPlayer = await this.getLeaderboardPlayersMetricRanks({
+      guildId,
+      queueChannelId,
+      queueChannelIds,
+      startEpochSeconds,
+      minGamesPlayed,
+      metrics,
+      xboxXuids: [xboxXuid],
+    });
+    return Preconditions.checkExists(ranksByPlayer.get(xboxXuid));
+  }
+
+  async getLeaderboardPlayersMetricRanks(options: PlayerMetricRanksQuery): Promise<Map<string, PlayerMetricRanks>> {
+    const ranksByPlayer = new Map<string, PlayerMetricRanks>(
+      options.xboxXuids.map((xuid) => [xuid, new Map(options.metrics.map((metric) => [metric, null]))]),
+    );
+    if (ranksByPlayer.size === 0 || options.queueChannelIds?.length === 0) {
+      return ranksByPlayer;
     }
 
-    const statMetrics = metrics.filter((metric) => !isOutcomeLeaderboardMetric(metric));
-    const outcomeMetrics = metrics.filter((metric) => isOutcomeLeaderboardMetric(metric));
-
-    const [statResults, outcomeResults] = await Promise.all([
+    const batches = await Promise.all([
       this.queryStatMetricRanks({
-        guildId,
-        queueChannelId,
-        ...(queueChannelIds == null ? {} : { queueChannelIds }),
-        startEpochSeconds,
-        minGamesPlayed,
-        metrics: statMetrics,
-        xboxXuid,
+        ...options,
+        metrics: options.metrics.filter((metric) => !isOutcomeLeaderboardMetric(metric)),
       }),
       this.queryOutcomeMetricRanks({
-        guildId,
-        queueChannelId,
-        ...(queueChannelIds == null ? {} : { queueChannelIds }),
-        startEpochSeconds,
-        minGamesPlayed,
-        metrics: outcomeMetrics,
-        xboxXuid,
+        ...options,
+        metrics: options.metrics.filter((metric) => isOutcomeLeaderboardMetric(metric)),
       }),
     ]);
-
-    return new Map(metrics.map((metric) => [metric, statResults.get(metric) ?? outcomeResults.get(metric) ?? null]));
+    for (const row of batches.flat()) {
+      const ranks = typeof row["XboxXuid"] === "string" ? ranksByPlayer.get(row["XboxXuid"]) : undefined;
+      if (ranks == null) {
+        continue;
+      }
+      for (const metric of options.metrics) {
+        const rank = row[`Rank_${metric}`];
+        const total = row[`Total_${metric}`];
+        if (typeof rank === "number" && typeof total === "number") {
+          ranks.set(metric, { rank, total });
+        }
+      }
+    }
+    return ranksByPlayer;
   }
 
   async getLeaderboardPlayerRelationships({
@@ -2656,7 +2659,9 @@ export class DatabaseService {
         SUM(CASE WHEN related.TeamId != player.TeamId THEN 1 ELSE 0 END) AS GamesAgainst,
         SUM(CASE WHEN related.TeamId != player.TeamId THEN player.GameWon ELSE 0 END) AS GameWinsAgainst,
         SUM(CASE WHEN related.TeamId != player.TeamId THEN related.GameWon ELSE 0 END) AS OpponentGameWins,
-        COUNT(DISTINCT CASE WHEN related.TeamId != player.TeamId AND matrix.MatchId IS NOT NULL THEN game.MatchId END) AS HeadToHeadGames,
+        COUNT(DISTINCT CASE WHEN related.TeamId != player.TeamId AND EXISTS (
+          SELECT 1 FROM MatchKillMatrix matrix WHERE matrix.MatchId = game.MatchId
+        ) THEN game.MatchId END) AS HeadToHeadGames,
         COALESCE(SUM(CASE WHEN related.TeamId != player.TeamId THEN pKills.Count ELSE 0 END), 0) AS Kills,
         COALESCE(SUM(CASE WHEN related.TeamId != player.TeamId THEN pKills.Perfects ELSE 0 END), 0) AS KillsPerfects,
         COALESCE(SUM(CASE WHEN related.TeamId != player.TeamId THEN rKills.Count ELSE 0 END), 0) AS Deaths,
@@ -2679,8 +2684,6 @@ export class DatabaseService {
         relatedAlias: "related",
         queueChannelIds,
       })}
-      LEFT JOIN MatchKillMatrix matrix
-        ON matrix.MatchId = game.MatchId
       LEFT JOIN MatchKillMatrix pKills
         ON pKills.MatchId = game.MatchId
         AND pKills.KillerXuid = player.XboxXuid
@@ -2809,54 +2812,17 @@ export class DatabaseService {
    * depth. The identity CTE keeps the leaderboard's Gamertag tie-break without repeating a
    * correlated lookup for each aggregated player.
    */
-  private async queryStatMetricRanks({
-    guildId,
-    queueChannelId,
-    queueChannelIds,
-    startEpochSeconds,
-    minGamesPlayed,
-    metrics,
-    xboxXuid,
-  }: {
-    guildId: string;
-    queueChannelId: string | null;
-    queueChannelIds?: string[];
-    startEpochSeconds: number;
-    minGamesPlayed: number;
-    metrics: readonly LeaderboardMetric[];
-    xboxXuid: string;
-  }): Promise<Map<LeaderboardMetric, LeaderboardPlayerMetricRank | null>> {
-    if (metrics.length === 0) {
-      return new Map();
+  private async queryStatMetricRanks(options: PlayerMetricRanksQuery): Promise<PlayerMetricRankRow[]> {
+    const batches: Promise<PlayerMetricRankRow[]>[] = [];
+    for (let start = 0; start < options.metrics.length; start += MAX_RANK_METRICS_PER_QUERY) {
+      batches.push(
+        this.queryStatMetricRanksBatch({
+          ...options,
+          metrics: options.metrics.slice(start, start + MAX_RANK_METRICS_PER_QUERY),
+        }),
+      );
     }
-
-    const batches: LeaderboardMetric[][] = [];
-    for (let start = 0; start < metrics.length; start += MAX_RANK_METRICS_PER_QUERY) {
-      batches.push(metrics.slice(start, start + MAX_RANK_METRICS_PER_QUERY));
-    }
-
-    const batchResults = await Promise.all(
-      batches.map(async (batch) => {
-        const batchRanks = await this.queryStatMetricRanksBatch({
-          guildId,
-          queueChannelId,
-          ...(queueChannelIds == null ? {} : { queueChannelIds }),
-          startEpochSeconds,
-          minGamesPlayed,
-          metrics: batch,
-          xboxXuid,
-        });
-        return batchRanks;
-      }),
-    );
-    const ranks = new Map<LeaderboardMetric, LeaderboardPlayerMetricRank | null>();
-    for (const batchRanks of batchResults) {
-      for (const [metric, rank] of batchRanks) {
-        ranks.set(metric, rank);
-      }
-    }
-
-    return ranks;
+    return (await Promise.all(batches)).flat();
   }
 
   private async queryStatMetricRanksBatch({
@@ -2866,16 +2832,8 @@ export class DatabaseService {
     startEpochSeconds,
     minGamesPlayed,
     metrics,
-    xboxXuid,
-  }: {
-    guildId: string;
-    queueChannelId: string | null;
-    queueChannelIds?: string[];
-    startEpochSeconds: number;
-    minGamesPlayed: number;
-    metrics: readonly LeaderboardMetric[];
-    xboxXuid: string;
-  }): Promise<Map<LeaderboardMetric, LeaderboardPlayerMetricRank | null>> {
+    xboxXuids,
+  }: PlayerMetricRanksQuery): Promise<PlayerMetricRankRow[]> {
     const parts = metrics.map((metric) => getStatMetricRankSqlParts(metric, minGamesPlayed));
     const queueFilterSql = getQueueFilterSql("gp", queueChannelIds);
     const queueFilterBindings = getQueueFilterBindings(queueChannelId, queueChannelIds);
@@ -2918,7 +2876,6 @@ export class DatabaseService {
         LEFT JOIN identity
           ON identity.XboxXuid = agg.XboxXuid
       )
-      SELECT * FROM ranked WHERE XboxXuid = ?
     `;
 
     // Each metric's eligibility CASE expression is repeated three times in rankColumns (the outer
@@ -2932,19 +2889,8 @@ export class DatabaseService {
       startEpochSeconds,
       ...queueFilterBindings,
       ...rankBindings,
-      xboxXuid,
     ];
-    const row = await this.DB.prepare(query)
-      .bind(...bindings)
-      .first<Record<string, number | string | null>>();
-
-    return new Map(
-      parts.map((part) => {
-        const rank = row?.[`Rank_${part.metric}`] ?? null;
-        const total = row?.[`Total_${part.metric}`] ?? null;
-        return [part.metric, typeof rank !== "number" || typeof total !== "number" ? null : { rank, total }];
-      }),
-    );
+    return this.selectPlayerMetricRankRows(query, bindings, xboxXuids);
   }
 
   /**
@@ -2959,18 +2905,10 @@ export class DatabaseService {
     startEpochSeconds,
     minGamesPlayed,
     metrics,
-    xboxXuid,
-  }: {
-    guildId: string;
-    queueChannelId: string | null;
-    queueChannelIds?: string[];
-    startEpochSeconds: number;
-    minGamesPlayed: number;
-    metrics: readonly LeaderboardMetric[];
-    xboxXuid: string;
-  }): Promise<Map<LeaderboardMetric, LeaderboardPlayerMetricRank | null>> {
+    xboxXuids,
+  }: PlayerMetricRanksQuery): Promise<PlayerMetricRankRow[]> {
     if (metrics.length === 0) {
-      return new Map();
+      return [];
     }
 
     const valueSqlByMetric = metrics.map((metric) => {
@@ -3033,7 +2971,6 @@ export class DatabaseService {
         LEFT JOIN identity
           ON identity.XboxXuid = agg.XboxXuid
       )
-      SELECT * FROM ranked WHERE XboxXuid = ?
     `;
 
     const rankBindings = valueSqlByMetric.flatMap(() => [minGamesPlayed, minGamesPlayed, minGamesPlayed]);
@@ -3048,19 +2985,25 @@ export class DatabaseService {
       startEpochSeconds,
       ...seriesQueueFilterBindings,
       ...rankBindings,
-      xboxXuid,
     ];
-    const row = await this.DB.prepare(query)
-      .bind(...bindings)
-      .first<Record<string, number | string | null>>();
+    return this.selectPlayerMetricRankRows(query, bindings, xboxXuids);
+  }
 
-    return new Map(
-      valueSqlByMetric.map((part) => {
-        const rank = row?.[`Rank_${part.metric}`] ?? null;
-        const total = row?.[`Total_${part.metric}`] ?? null;
-        return [part.metric, typeof rank !== "number" || typeof total !== "number" ? null : { rank, total }];
-      }),
-    );
+  private async selectPlayerMetricRankRows(
+    rankedCte: string,
+    bindings: readonly (string | number | null)[],
+    xboxXuids: readonly string[],
+  ): Promise<PlayerMetricRankRow[]> {
+    // Filter after the window functions so comparisons still rank against the full population.
+    const isSingle = xboxXuids.length === 1;
+    const filter = isSingle ? "= ?" : "IN (SELECT value FROM json_each(?))";
+    const stmt = this.DB.prepare(`${rankedCte} SELECT * FROM ranked WHERE XboxXuid ${filter}`);
+    if (!isSingle) {
+      return (await stmt.bind(...bindings, JSON.stringify(xboxXuids)).all<PlayerMetricRankRow>()).results;
+    }
+    const xuid = Preconditions.checkExists(xboxXuids[0]);
+    const row = await stmt.bind(...bindings, xuid).first<PlayerMetricRankRow>();
+    return row == null ? [] : [{ ...row, XboxXuid: xuid }];
   }
 
   async getLeaderboardOutcomeMetricRankings({

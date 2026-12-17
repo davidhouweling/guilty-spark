@@ -6076,16 +6076,17 @@ describe("StatsCommand", () => {
           defaultAggregation: LeaderboardMetricAggregation.Total,
         }),
       );
-      const getRanksSpy = vi
-        .spyOn(services.leaderboardService, "getLeaderboardPlayerMetricRanks")
-        .mockImplementation(async ({ xboxXuid }) =>
-          Promise.resolve(new Map([[LeaderboardMetric.Kills, { rank: xboxXuid === "xuid-1" ? 1 : 4, total: 20 }]])),
-        );
+      const getRanksSpy = vi.spyOn(services.leaderboardService, "getLeaderboardPlayersMetricRanks").mockResolvedValue(
+        new Map([
+          ["xuid-1", new Map([[LeaderboardMetric.Kills, { rank: 1, total: 20 }]])],
+          ["xuid-2", new Map([[LeaderboardMetric.Kills, { rank: 4, total: 20 }]])],
+        ]),
+      );
 
       const { jobToComplete } = statsCommand.execute(applicationCommandInteractionStatsNeatQueue);
       await jobToComplete?.();
 
-      expect(getRanksSpy).toHaveBeenCalledTimes(2);
+      expect(getRanksSpy).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ xboxXuids: ["xuid-1", "xuid-2"] }));
       const response = updateDeferredReplySpy.mock.calls[0]?.[1];
       const [embed] = response?.embeds ?? [];
       const [statField, player1Field, player2Field] = embed?.fields ?? [];
