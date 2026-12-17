@@ -482,11 +482,10 @@ function buildSeriesGroupings(
     const matchIds = seriesContext.matchIds.filter(
       (matchId) => visibleMatchIds.has(matchId) && !claimedMatchIds.has(matchId),
     );
-    if (
-      seriesContext !== state.activeSeries &&
-      matchIds.length === 0 &&
-      !(seriesContext.endReason != null && seriesContext.matchIds.length === 0)
-    ) {
+    const keepEmptyGroup =
+      (seriesContext.endReason != null && seriesContext.matchIds.length === 0) ||
+      (seriesContext.endReason === "stopped" && seriesContext.followedSource != null);
+    if (seriesContext !== state.activeSeries && matchIds.length === 0 && !keepEmptyGroup) {
       continue;
     }
     for (const matchId of matchIds) {
@@ -804,8 +803,8 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     const snapshot = await this.lookupFollowedSnapshot(state, series, queue);
     const before = JSON.stringify([series, state.selectedMatchIds]);
     followed.matchIds = [...snapshot.matchIds];
-    const hydration = await this.hydrateFollowedMatches(state, snapshot.matchIds);
     this.updateFollowedSeriesContext(series, snapshot);
+    const hydration = await this.hydrateFollowedMatches(state, snapshot.matchIds);
     const { summaryChanged, newlyDiscovered } = this.mergeFollowedSummaries(
       state,
       series,
@@ -3592,15 +3591,15 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       const subtitle = seriesContext?.subtitle ?? seriesGroupOverride?.subtitleOverride ?? defaultSubtitle;
       const guildIconUrl = seriesContext?.guildIconUrl ?? null;
       const followedSource = seriesContext?.followedSource;
+      const stoppedWithoutTerminal = seriesContext?.endReason === "stopped" && followedSource?.terminalSnapshot == null;
       const knownResultsIncomplete =
         followedSource?.terminalSnapshot?.knownResultsIncomplete === true ||
         (followedSource?.matchIds.some((id) => {
           const summary = state.discoveredMatches[id];
           return (
             summary == null ||
-            (seriesContext?.endReason === "stopped" &&
-              followedSource.terminalSnapshot == null &&
-              (summary.score === "" || summary.teamOutcomes == null))
+            (stoppedWithoutTerminal &&
+              (!seriesContext.matchIds.includes(id) || summary.score === "" || summary.teamOutcomes == null))
           );
         }) ??
           false);

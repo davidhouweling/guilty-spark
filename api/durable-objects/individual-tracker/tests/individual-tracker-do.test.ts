@@ -1410,6 +1410,57 @@ describe("IndividualTrackerDO", () => {
       expect(activeBody.state?.displayName).toBe("Active Source");
     });
 
+    it("shows deselected stopped sources with session identities, but hides completed sources", async () => {
+      const sourceSeries = (
+        matchId: string,
+        title: string,
+        endReason: "completed" | "stopped",
+        queueNumber: number,
+        startedAt: string,
+      ): ActiveSeries => ({
+        queue: { guildId: "guild", queueNumber },
+        followedSource: aFakeFollowedSourceWith({ matchIds: [matchId] }),
+        title,
+        subtitle: null,
+        guildIconUrl: null,
+        teams: [],
+        matchIds: [matchId],
+        startedAt,
+        isActive: false,
+        endReason,
+      });
+      const state = aFakeIndividualTrackerInternalStateWith({
+        type: "neatqueue",
+        xuid: null,
+        gamertag: null,
+        matchIds: ["stopped-1", "stopped-2", "completed"],
+        selectedMatchIds: [],
+        discoveredMatches: {
+          "stopped-1": aFakeIndividualTrackerMatchSummaryWith({ matchId: "stopped-1" }),
+          "stopped-2": aFakeIndividualTrackerMatchSummaryWith({ matchId: "stopped-2" }),
+          completed: aFakeIndividualTrackerMatchSummaryWith({ matchId: "completed" }),
+        },
+        completedSeries: [
+          sourceSeries("stopped-1", "Stopped one", "stopped", 42, "2024-11-26T11:00:00.000Z"),
+          sourceSeries("stopped-2", "Stopped two", "stopped", 43, "2024-11-26T12:00:00.000Z"),
+          sourceSeries("completed", "Completed", "completed", 44, "2024-11-26T13:00:00.000Z"),
+        ],
+      });
+      storageGetSpy.mockResolvedValue(state);
+
+      const response = await individualTrackerDO.fetch(new Request("http://do/view-state", { method: "GET" }));
+      const body: IndividualTrackerViewStateResponse = await response.json();
+      const { series } = Preconditions.checkExists(body.state);
+
+      expect(series).toHaveLength(2);
+      expect(series.map(({ matchIds }) => matchIds)).toEqual([[], []]);
+      expect(series.map(({ sourceOutcome }) => sourceOutcome)).toEqual(["stopped", "stopped"]);
+      expect(new Set(series.map(({ id }) => id))).toEqual(
+        new Set(["series:source:guild:42:2024-11-26T11:00:00.000Z", "series:source:guild:43:2024-11-26T12:00:00.000Z"]),
+      );
+      expect(state.selectedMatchIds).toEqual([]);
+    });
+
     it("exposes a followed series outcome and known missing results", async () => {
       storageGetSpy.mockResolvedValue(
         aFakeIndividualTrackerInternalStateWith({
@@ -5616,6 +5667,16 @@ describe("IndividualTrackerDO", () => {
         expect(state.activeSeries?.followedSource?.consecutiveLookupFailures).toBe(0);
         expect(state.activeSeries?.matchIds).toEqual([]);
         expect(state.selectedMatchIds).toEqual([]);
+        expect(state.activeSeries?.followedSource?.sourceTeamNames).toEqual([{ id: 0, name: "Eagle" }]);
+        expect(state.activeSeries?.teams).toMatchObject([
+          { id: 0, name: "Eagle", players: [{ xboxId: "123", discordId: null, discordName: null }] },
+        ]);
+        expect(state.activeSeries?.plannedMaps).toEqual(source.plannedMaps);
+        const persistedAfterHydrationFailure = lastPersistedState(storagePutSpy);
+        expect(persistedAfterHydrationFailure.activeSeries?.teams).toMatchObject([
+          { id: 0, name: "Eagle", players: [{ xboxId: "123", discordId: null, discordName: null }] },
+        ]);
+        expect(persistedAfterHydrationFailure.activeSeries?.plannedMaps).toEqual(source.plannedMaps);
         expect(getMatchDetails).toHaveBeenCalledOnce();
 
         snapshot.mockResolvedValue(null);
@@ -5627,6 +5688,10 @@ describe("IndividualTrackerDO", () => {
           await individualTrackerDO.fetch(new Request("http://do/view-state"))
         ).json();
         expect(state.completedSeries?.[0]?.followedSource?.matchIds).toEqual(["unhydrated-match"]);
+        expect(state.completedSeries?.[0]?.teams).toMatchObject([
+          { id: 0, name: "Eagle", players: [{ xboxId: "123", discordId: null, discordName: null }] },
+        ]);
+        expect(state.completedSeries?.[0]?.plannedMaps).toEqual(source.plannedMaps);
         expect(response.state?.series[0]).toMatchObject({
           sourceOutcome: "stopped",
           knownResultsIncomplete: true,
@@ -5671,6 +5736,47 @@ describe("IndividualTrackerDO", () => {
       expect(state.activeSeries?.followedSource?.matchIds).toEqual(["not-ready"]);
       expect(state.activeSeries?.matchIds).toEqual([]);
       expect(adapter.broadcasts).toHaveLength(1);
+    });
+
+    it("keeps a stopped source incomplete when personal polling later finds an unattached result", async () => {
+      const state = aFakeIndividualTrackerInternalStateWith({
+        searchStartTime: "2024-11-26T10:00:00.000Z",
+        completedSeries: [
+          {
+            queue,
+            followedSource: aFakeFollowedSourceWith({ matchIds: ["source-match"] }),
+            title: "Series",
+            subtitle: "Guild",
+            guildIconUrl: null,
+            teams: [],
+            matchIds: [],
+            startedAt: source.startedAt,
+            isActive: false,
+            endReason: "stopped",
+          },
+        ],
+      });
+      storageGetSpy.mockResolvedValue(state);
+      ownerClient.getPlayerMatches
+        .mockResolvedValueOnce([aFakePlayerMatch("source-match", "2024-11-26T11:30:00.000Z")])
+        .mockResolvedValueOnce([]);
+      const lookup = vi.spyOn(services.liveTrackerService, "getObserverSnapshot");
+
+      const response = await individualTrackerDO.fetch(new Request("http://do/refresh", { method: "POST" }));
+      const view: IndividualTrackerViewStateResponse = await (
+        await individualTrackerDO.fetch(new Request("http://do/view-state"))
+      ).json();
+
+      expect(response.status).toBe(200);
+      expect(state.matchIds).toEqual(["source-match"]);
+      expect(state.selectedMatchIds).toEqual(["source-match"]);
+      expect(state.completedSeries?.[0]?.matchIds).toEqual([]);
+      expect(view.state?.series[0]).toMatchObject({
+        sourceOutcome: "stopped",
+        matchIds: [],
+        knownResultsIncomplete: true,
+      });
+      expect(lookup).not.toHaveBeenCalled();
     });
 
     it.each(["neatqueue", "user"] as const)(
