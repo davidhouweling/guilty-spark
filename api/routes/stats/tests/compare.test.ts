@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { playerCompareContract } from "@guilty-spark/shared/contracts/stats/player";
+import { PlayerCompareCategory, playerCompareContract } from "@guilty-spark/shared/contracts/stats/player";
 import type { PlayerCompareResponse } from "@guilty-spark/shared/contracts/stats/player";
 import { LeaderboardWindow } from "@guilty-spark/shared/halo/leaderboard";
 import { createApiRouter } from "../../../base/router";
@@ -57,7 +57,9 @@ describe("/api/stats/compare", () => {
     statsRoutesRegisterHandler(router, localInstallServices);
 
     const response = await router.fetch(
-      new Request("http://localhost/api/stats/compare?gamertag=Alpha&gamertag=Bravo&window=1M&minGamesPlayed=3"),
+      new Request(
+        "http://localhost/api/stats/compare?gamertag=Alpha&gamertag=Bravo&window=1M&minGamesPlayed=3&category=combat",
+      ),
       env,
     );
 
@@ -69,6 +71,7 @@ describe("/api/stats/compare", () => {
       queueChannelId: undefined,
       window: LeaderboardWindow.OneMonth,
       minGamesPlayed: 3,
+      category: PlayerCompareCategory.Combat,
     });
   });
 
@@ -90,7 +93,23 @@ describe("/api/stats/compare", () => {
       queueChannelId: undefined,
       window: undefined,
       minGamesPlayed: undefined,
+      category: undefined,
     });
+  });
+
+  it("rejects an unknown compare category", async () => {
+    const services = installFakeServicesWith({ env });
+    const compareSpy = vi.spyOn(services.leaderboardService, "getLeaderboardPlayerCompareForGamertags");
+    const localInstallServices = vi.fn<typeof installFakeServicesWith>(() => services);
+    statsRoutesRegisterHandler(router, localInstallServices);
+
+    const response = await router.fetch(
+      new Request("http://localhost/api/stats/compare?gamertag=Alpha&category=medals"),
+      env,
+    );
+
+    expect(response.status).toBe(400);
+    expect(compareSpy).not.toHaveBeenCalled();
   });
 
   it("returns 404 when the players do not share comparable leaderboard data", async () => {

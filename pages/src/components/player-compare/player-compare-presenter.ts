@@ -11,6 +11,7 @@ import {
   getPlayerMetricValue,
   getPlayerStatMetricLabel,
 } from "@guilty-spark/shared/halo/leaderboard-formatting";
+import { PLAYER_COMPARE_CATEGORY_METRICS } from "@guilty-spark/shared/contracts/stats/player";
 import type { PlayerCompareResponse } from "@guilty-spark/shared/contracts/stats/player";
 import type { PlayerCompareService } from "../../services/player-compare/player-compare-types";
 import type { PlayerCompareSnapshot, PlayerCompareStore } from "./player-compare-store";
@@ -26,24 +27,7 @@ import type {
 } from "./types";
 import { PlayerCompareHeadToHeadMetric as HeadToHeadMetric } from "./types";
 
-const COMPARE_METRICS: readonly LeaderboardMetric[] = [
-  LeaderboardMetric.SeriesWinRate,
-  LeaderboardMetric.GamesWinRate,
-  LeaderboardMetric.SeriesPlayed,
-  LeaderboardMetric.SeriesWins,
-  LeaderboardMetric.GamesPlayed,
-  LeaderboardMetric.GameWins,
-  LeaderboardMetric.Kills,
-  LeaderboardMetric.Deaths,
-  LeaderboardMetric.Assists,
-  LeaderboardMetric.Kda,
-  LeaderboardMetric.Accuracy,
-  LeaderboardMetric.DamageDealt,
-  LeaderboardMetric.DamageTaken,
-  LeaderboardMetric.DamageRatio,
-  LeaderboardMetric.AvgLifeSeconds,
-  LeaderboardMetric.AvgDamagePerLife,
-];
+const COMPARE_METRICS = Object.values(PLAYER_COMPARE_CATEGORY_METRICS).flat();
 
 const MIN_GAMES_PLAYED_OPTIONS = Array.from({ length: 10 }, (_, index) => index + 1);
 

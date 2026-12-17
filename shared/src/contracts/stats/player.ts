@@ -1,6 +1,41 @@
 import { z } from "zod";
 import { defineContract } from "../base";
-import { LeaderboardWindow } from "../../halo/leaderboard";
+import { LeaderboardMetric, LeaderboardWindow } from "../../halo/leaderboard";
+
+export enum PlayerCompareCategory {
+  Results = "results",
+  Combat = "combat",
+  Damage = "damage",
+}
+
+/**
+ * Compare ranks are only calculated for one category per request, because ranking every metric for a
+ * busy guild can exceed D1's per-database resource window.
+ */
+export const PLAYER_COMPARE_CATEGORY_METRICS: Readonly<Record<PlayerCompareCategory, readonly LeaderboardMetric[]>> = {
+  [PlayerCompareCategory.Results]: [
+    LeaderboardMetric.SeriesWinRate,
+    LeaderboardMetric.GamesWinRate,
+    LeaderboardMetric.SeriesPlayed,
+    LeaderboardMetric.SeriesWins,
+    LeaderboardMetric.GamesPlayed,
+    LeaderboardMetric.GameWins,
+  ],
+  [PlayerCompareCategory.Combat]: [
+    LeaderboardMetric.Kills,
+    LeaderboardMetric.Deaths,
+    LeaderboardMetric.Assists,
+    LeaderboardMetric.Kda,
+  ],
+  [PlayerCompareCategory.Damage]: [
+    LeaderboardMetric.Accuracy,
+    LeaderboardMetric.DamageDealt,
+    LeaderboardMetric.DamageTaken,
+    LeaderboardMetric.DamageRatio,
+    LeaderboardMetric.AvgLifeSeconds,
+    LeaderboardMetric.AvgDamagePerLife,
+  ],
+};
 
 const playerQueueOptionSchema = z.object({
   channelId: z.string(),
@@ -159,6 +194,7 @@ const playerComparePlayerSchema = z.object({
     gamertag: z.string(),
   }),
   stats: playerStatsSchema.nullable(),
+  /** Only the requested category's metrics; empty when no category is requested. */
   ranks: z.record(z.string(), playerMetricRankSchema.nullable()).default({}),
 });
 
@@ -189,6 +225,7 @@ export const playerCompareQuerySchema = z.object({
   queueChannelId: z.string().min(1).optional(),
   window: z.enum(LeaderboardWindow).optional(),
   minGamesPlayed: z.coerce.number().int().min(1).max(10).optional(),
+  category: z.enum(PlayerCompareCategory).optional(),
 });
 
 export const playerStatsContract = defineContract(
@@ -222,6 +259,7 @@ export const playerCompareContract = defineContract(
     window: z.enum(LeaderboardWindow),
     resetAt: z.number().int().nonnegative().nullable(),
     minGamesPlayed: z.number().int().min(1).max(10),
+    /** Null unless the requested category ranks games played. */
     totalPlayers: z.number().int().nonnegative().nullable().default(null),
     pairSummaries: z.array(playerComparePairSummarySchema).default([]),
   }),

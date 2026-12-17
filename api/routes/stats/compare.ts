@@ -13,6 +13,7 @@ export const statsCompareRoute: RoutesRegisterHandler = (router, installServices
       queueChannelId: url.searchParams.get("queueChannelId") ?? undefined,
       window: url.searchParams.get("window") ?? undefined,
       minGamesPlayed: url.searchParams.get("minGamesPlayed") ?? undefined,
+      category: url.searchParams.get("category") ?? undefined,
     });
 
     if (!parsedQuery.success) {
@@ -29,6 +30,7 @@ export const statsCompareRoute: RoutesRegisterHandler = (router, installServices
         queueChannelId: parsedQuery.data.queueChannelId,
         window: parsedQuery.data.window,
         minGamesPlayed: parsedQuery.data.minGamesPlayed,
+        category: parsedQuery.data.category,
       });
       if (playerCompare == null) {
         return errorContract.toResponse({ error: "Player comparison data not found" }, { status: 404, noStore: true });

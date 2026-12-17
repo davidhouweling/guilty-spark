@@ -17,7 +17,12 @@ import {
   isMedalLeaderboardMetric,
 } from "@guilty-spark/shared/halo/leaderboard";
 import type { LeaderboardMetricAggregation } from "@guilty-spark/shared/halo/leaderboard";
-import type { PlayerCompareResponse, PlayerStatsResponse } from "@guilty-spark/shared/contracts/stats/player";
+import { PLAYER_COMPARE_CATEGORY_METRICS } from "@guilty-spark/shared/contracts/stats/player";
+import type {
+  PlayerCompareCategory,
+  PlayerCompareResponse,
+  PlayerStatsResponse,
+} from "@guilty-spark/shared/contracts/stats/player";
 import type { LeaderboardPlayerRelationshipMetric } from "@guilty-spark/shared/halo/leaderboard-formatting";
 import type { DatabaseService } from "../database/database";
 import type { DiscordService } from "../discord/discord";
@@ -145,6 +150,7 @@ export interface GetLeaderboardPlayerCompareOpts {
   queueChannelId: string | undefined;
   window: LeaderboardWindow | undefined;
   minGamesPlayed?: number | undefined;
+  category?: PlayerCompareCategory | undefined;
 }
 
 export class LeaderboardService {
@@ -323,6 +329,7 @@ export class LeaderboardService {
     queueChannelId,
     window,
     minGamesPlayed,
+    category,
   }: GetLeaderboardPlayerCompareOpts): Promise<PlayerCompareResponse | null> {
     const discoveries = await this.getCompareDiscoveries(gamertags);
     if (discoveries == null) {
@@ -364,12 +371,15 @@ export class LeaderboardService {
         }
       }
     }
-    const ranksByXuid = await this.getLeaderboardPlayersMetricRanks({
-      ...query,
-      xboxXuids: [...statsByXuid.keys()],
-      minGamesPlayed: resolvedMinGamesPlayed,
-      metrics: Object.values(LeaderboardMetric).filter((metric) => !isMedalLeaderboardMetric(metric)),
-    });
+    const ranksByXuid =
+      category == null
+        ? new Map<string, Map<LeaderboardMetric, LeaderboardPlayerMetricRank | null>>()
+        : await this.getLeaderboardPlayersMetricRanks({
+            ...query,
+            xboxXuids: [...statsByXuid.keys()],
+            minGamesPlayed: resolvedMinGamesPlayed,
+            metrics: PLAYER_COMPARE_CATEGORY_METRICS[category],
+          });
     const pairSummaries = await this.getComparePairSummaries(xboxXuids, query);
 
     return {
