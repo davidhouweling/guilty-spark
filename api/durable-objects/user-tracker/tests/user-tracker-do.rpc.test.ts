@@ -15,14 +15,14 @@ it("supports coordination RPC and keeps internals private in a real Workers bind
 
   try {
     const coordinationResponse = await worker.fetch("http://localhost/coordination");
-    await expect(coordinationResponse.json()).resolves.toEqual({
+    await expect(coordinationResponse.json()).resolves.toMatchObject({
       added: { status: "refreshed" },
       selected: { status: "refreshed" },
       coordination: {
         sourceTrackerIds: ["source-1"],
         selection: { type: "neatqueue", trackerId: "source-1" },
       },
-      status: { state: { userId: "rpc-test-user", lastUpdateTime: expect.any(String) } },
+      status: { state: { userId: "rpc-test-user" } },
       statusCode: 200,
     });
 

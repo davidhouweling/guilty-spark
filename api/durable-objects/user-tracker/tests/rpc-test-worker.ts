@@ -8,7 +8,7 @@ const TEST_WEBSOCKET_CLOSE_RAN_KEY = "rpcTestWebSocketCloseRan";
 const TEST_USER_ID = "rpc-test-user";
 
 export class TestSourceTrackerDO {
-  async fetch(): Promise<Response> {
+  fetch(): Response {
     return Response.json({
       state: {
         trackerId: "source-1",
