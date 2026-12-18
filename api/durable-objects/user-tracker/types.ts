@@ -17,6 +17,10 @@ export interface UserTrackerSourceCoordination {
 export type UserTrackerSelection =
   { type: "user"; trackerId: string } | { type: "neatqueue"; trackerId: string } | null;
 
+// All results mean coordination was saved; validation and persistence errors still throw.
+export type SourceCoordinationUpdateResult =
+  { status: "refreshed" } | { status: "refresh-failed" | "sync-failed"; error: string };
+
 export const emptyTrackerDirectory: TrackerDirectory = {
   trackers: [],
   liveTrackerId: null,

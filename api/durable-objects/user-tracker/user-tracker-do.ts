@@ -36,7 +36,12 @@ import type { LiveTrackerService } from "../../services/live-tracker/live-tracke
 import type { LogService } from "../../services/log/types";
 import type { NeatQueueService } from "../../services/neatqueue/neatqueue";
 import { emptyTrackerDirectory } from "./types";
-import type { UserTrackerInternalState, UserTrackerSelection, UserTrackerSourceCoordination } from "./types";
+import type {
+  SourceCoordinationUpdateResult,
+  UserTrackerInternalState,
+  UserTrackerSelection,
+  UserTrackerSourceCoordination,
+} from "./types";
 
 const USER_TRACKER_STATE_KEY = "userTrackerState";
 const USER_TRACKER_MARKERS_KEY = "userTrackerMarkers";
@@ -45,6 +50,8 @@ const USER_TRACKER_SOURCES_KEY = "userTrackerSources";
 // Fallback poll only; primary updates arrive via tracker websocket messages and nudges.
 const FOLLOW_WS_POLL_INTERVAL_MS = 60000;
 const TRACKER_MARKER_LIMIT = 500;
+
+class SourceDirectoryLookupError extends Error {}
 
 function isNonStopped(row: IndividualTrackersRow): boolean {
   return row.Status !== "stopped";
@@ -253,8 +260,8 @@ export class UserTrackerDO extends DurableObject<Env> {
   };
 
   // Callers must start an owned source-only tracker through its existing lifecycle before registering its ID.
-  public async addSourceReference(userId: string, trackerId: string): Promise<void> {
-    await this.#updateSourceCoordination(userId, (coordination) => {
+  public async addSourceReference(userId: string, trackerId: string): Promise<SourceCoordinationUpdateResult> {
+    return await this.#updateSourceCoordination(userId, (coordination) => {
       if (trackerId.trim() === "") {
         throw new Error("Source tracker ID is required");
       }
@@ -264,8 +271,11 @@ export class UserTrackerDO extends DurableObject<Env> {
     });
   }
 
-  public async selectSourceReference(userId: string, trackerId: string | null): Promise<void> {
-    await this.#updateSourceCoordination(userId, (coordination) => {
+  public async selectSourceReference(
+    userId: string,
+    trackerId: string | null,
+  ): Promise<SourceCoordinationUpdateResult> {
+    return await this.#updateSourceCoordination(userId, (coordination) => {
       if (trackerId != null && !coordination.sourceTrackerIds.includes(trackerId)) {
         throw new Error("Source tracker is not registered");
       }
@@ -273,8 +283,8 @@ export class UserTrackerDO extends DurableObject<Env> {
     });
   }
 
-  public async removeSourceReference(userId: string, trackerId: string): Promise<void> {
-    await this.#updateSourceCoordination(userId, (coordination) => {
+  public async removeSourceReference(userId: string, trackerId: string): Promise<SourceCoordinationUpdateResult> {
+    return await this.#updateSourceCoordination(userId, (coordination) => {
       coordination.sourceTrackerIds = coordination.sourceTrackerIds.filter((id) => id !== trackerId);
       if (coordination.selectedSourceTrackerId === trackerId) {
         coordination.selectedSourceTrackerId = null;
@@ -300,15 +310,37 @@ export class UserTrackerDO extends DurableObject<Env> {
     };
   }
 
+  // Coordination is persisted before projection; a refresh failure does not roll it back.
   async #updateSourceCoordination(
     userId: string,
     update: (coordination: UserTrackerSourceCoordination) => void,
-  ): Promise<void> {
+  ): Promise<SourceCoordinationUpdateResult> {
     await this.#withSourceCoordinationLock(async () => {
       const coordination = await this.#loadSourceCoordination(userId);
       update(coordination);
       await this.ctx.storage.put(USER_TRACKER_SOURCES_KEY, coordination);
+      this.pendingPush = true;
     });
+    try {
+      await this.#queueDirectoryPushAndSyncAlarmAsync(userId);
+    } catch (error) {
+      this.logService.error(error, new Map([["context", "Source coordination sync error"]]));
+      if (this.lastDirectoryRefreshError == null) {
+        return {
+          status: "sync-failed",
+          error: error instanceof Error ? error.message : "Source coordination sync failed",
+        };
+      }
+    }
+    if (this.lastDirectoryRefreshError != null) {
+      const error = this.lastDirectoryRefreshError;
+      const { cause } = error;
+      return {
+        status: "refresh-failed",
+        error: cause instanceof Error ? `${error.message}: ${cause.message}` : error.message,
+      };
+    }
+    return { status: "refreshed" };
   }
 
   async #loadSourceCoordination(userId: string): Promise<UserTrackerSourceCoordination> {
@@ -376,7 +408,7 @@ export class UserTrackerDO extends DurableObject<Env> {
         Sentry.captureException(error);
       }
 
-      if (!didRefresh) {
+      if (!didRefresh || this.lastDirectoryRefreshError != null) {
         await this.#scheduleNextAlarm(FOLLOW_WS_POLL_INTERVAL_MS);
         return;
       }
@@ -521,6 +553,9 @@ export class UserTrackerDO extends DurableObject<Env> {
     }
 
     await this.queueDirectoryPush(userId);
+    if (this.lastDirectoryRefreshError instanceof SourceDirectoryLookupError) {
+      throw this.lastDirectoryRefreshError;
+    }
     const refreshedStored = await this.#loadState();
     if (refreshedStored.state?.userId === userId) {
       return refreshedStored;
@@ -616,6 +651,59 @@ export class UserTrackerDO extends DurableObject<Env> {
     };
   }
 
+  async #includeSourceTrackers(userId: string, directory: TrackerDirectory): Promise<TrackerDirectory> {
+    const stored = await this.#loadState();
+    if (stored.state?.userId !== userId) {
+      return directory;
+    }
+    const coordination = await this.#withSourceCoordinationLock(async () => this.#loadSourceCoordination(userId));
+    const sources = await Promise.all(
+      coordination.sourceTrackerIds.map(async (trackerId): Promise<TrackerDirectoryEntry> => {
+        try {
+          const view = await fetchTrackerDoViewState(this.env, userId, trackerId);
+          if (view?.trackerId !== trackerId || view.gamertag != null) {
+            throw new Error("Source tracker view is missing or invalid");
+          }
+          return {
+            ...view,
+            type: "neatqueue",
+            isLive: coordination.selectedSourceTrackerId === trackerId,
+            series: view.series.map((series) => ({
+              ...series,
+              ...(series.teams == null ? {} : { teams: this.#redactSourceTeams(series.teams) }),
+            })),
+            ...(view.activeSeriesContext == null
+              ? {}
+              : {
+                  activeSeriesContext: {
+                    ...view.activeSeriesContext,
+                    teams: this.#redactSourceTeams(view.activeSeriesContext.teams),
+                  },
+                }),
+          };
+        } catch (error) {
+          throw new SourceDirectoryLookupError("Source tracker directory lookup failed", { cause: error });
+        }
+      }),
+    );
+    const selected = coordination.selectedSourceTrackerId;
+    return {
+      ...directory,
+      trackers: [
+        ...directory.trackers.map((tracker) => ({ ...tracker, isLive: selected == null && tracker.isLive })),
+        ...sources,
+      ],
+      liveTrackerId: selected ?? directory.liveTrackerId,
+    };
+  }
+
+  #redactSourceTeams(teams: NonNullable<TrackerDirectoryEntry["activeSeriesContext"]>["teams"]): typeof teams {
+    return teams.map((team) => ({
+      ...team,
+      players: team.players.map((player) => ({ ...player, discordId: null, discordName: null })),
+    }));
+  }
+
   async #storeDirectoryState(userId: string, directory: TrackerDirectory): Promise<UserTrackerInternalState> {
     const lastUpdateTime = new Date().toISOString();
     const nextState: UserTrackerInternalState = {
@@ -678,6 +766,11 @@ export class UserTrackerDO extends DurableObject<Env> {
     await this.queueDirectoryPush(fallbackUserId);
 
     if (this.ctx.getWebSockets().length === 0) {
+      return;
+    }
+
+    if (this.lastDirectoryRefreshError != null) {
+      await this.#scheduleNextAlarm(FOLLOW_WS_POLL_INTERVAL_MS);
       return;
     }
 
@@ -882,17 +975,24 @@ export class UserTrackerDO extends DurableObject<Env> {
           dirtyTrackerIds,
         );
       }
+      nextDirectory = await this.#includeSourceTrackers(userId, nextDirectory);
     } catch (error) {
       this.#restoreDirtyTrackerIds(dirtyTrackerIds);
       throw error;
     }
 
-    const nextPayload = this.#serializeDirectory(nextDirectory);
-    await this.#storeDirectoryState(userId, nextDirectory);
-
-    if (previousPayload == null || nextPayload !== previousPayload) {
-      this.webSocketAdapter.broadcast(this.ctx, nextPayload);
-    }
+    await this.#withSourceCoordinationLock(async () => {
+      // Do not publish a projection superseded while its source views were loading.
+      if (this.pendingPush) {
+        this.#restoreDirtyTrackerIds(dirtyTrackerIds);
+        return;
+      }
+      const nextPayload = this.#serializeDirectory(nextDirectory);
+      await this.#storeDirectoryState(userId, nextDirectory);
+      if (previousPayload == null || nextPayload !== previousPayload) {
+        this.webSocketAdapter.broadcast(this.ctx, nextPayload);
+      }
+    });
   }
 
   async #scheduleNextAlarm(intervalMs: number): Promise<void> {
@@ -969,7 +1069,11 @@ export class UserTrackerDO extends DurableObject<Env> {
 
     const nonStoppedRows = allTrackers.filter(isNonStopped);
     const rowsByTrackerId = new Map(nonStoppedRows.map((row) => [row.TrackerId, row]));
-    const nextTrackersById = new Map(previousDirectory.trackers.map((tracker) => [tracker.trackerId, tracker]));
+    const nextTrackersById = new Map(
+      previousDirectory.trackers
+        .filter((tracker) => tracker.type !== "neatqueue")
+        .map((tracker) => [tracker.trackerId, tracker]),
+    );
 
     for (const trackerId of nextTrackersById.keys()) {
       if (!rowsByTrackerId.has(trackerId)) {
@@ -1018,7 +1122,10 @@ export class UserTrackerDO extends DurableObject<Env> {
       nextTrackersById.set(update.trackerId, update.tracker);
     }
 
-    const entries = Array.from(nextTrackersById.values());
+    const entries = Array.from(nextTrackersById.values(), (tracker) => ({
+      ...tracker,
+      isLive: rowsByTrackerId.get(tracker.trackerId)?.IsLive === 1 && tracker.status !== "stopped",
+    }));
     const liveTracker = entries.find((entry) => entry.isLive);
     const firstActiveTracker = entries.find((entry) => entry.status === "active");
     const liveTrackerId = liveTracker?.trackerId ?? firstActiveTracker?.trackerId ?? null;
