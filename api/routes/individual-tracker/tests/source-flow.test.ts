@@ -31,6 +31,18 @@ import { matchDetailsRoute } from "../../stats/match-details";
 import { userTrackerFollowRoutesRegisterHandler } from "../../user-tracker/follow";
 import { individualTrackerRoutesRegisterHandler } from "../individual-tracker";
 
+vi.mock("cloudflare:workers", () => ({
+  DurableObject: class {
+    protected readonly ctx: DurableObjectState;
+    protected readonly env: Env;
+
+    constructor(ctx: DurableObjectState, env: Env) {
+      this.ctx = ctx;
+      this.env = env;
+    }
+  },
+}));
+
 function persistentState(id: string): DurableObjectState {
   const values = new Map<string, unknown>();
   const storage = aFakeDurableObjectStorageWith({
