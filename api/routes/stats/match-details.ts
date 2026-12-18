@@ -22,6 +22,7 @@ export const matchDetailsRoute: RoutesRegisterHandler = (router, installServices
         return query.response;
       }
       const haloService = await resolveTrackerHaloService(
+        env,
         services,
         normalizeTrackerId(url.searchParams.get("trackerId")),
         "Failed to resolve user credentials for match details tracker",
@@ -48,6 +49,7 @@ export const matchDetailsRoute: RoutesRegisterHandler = (router, installServices
       }
 
       const haloService = await resolveTrackerHaloService(
+        env,
         services,
         normalizeTrackerId(url.searchParams.get("trackerId")),
         "Failed to resolve user credentials for match details tracker",

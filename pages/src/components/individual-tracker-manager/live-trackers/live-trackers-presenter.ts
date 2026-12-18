@@ -71,6 +71,7 @@ export class LiveTrackersPresenter {
   private refreshRequested = false;
   private refreshExecution: Promise<void> | null = null;
   private activeLiveView: TrackerLiveView | null = null;
+  private explicitlyLiveTrackerId: string | null = null;
 
   public constructor(config: Config) {
     this.config = config;
@@ -113,6 +114,7 @@ export class LiveTrackersPresenter {
   }
 
   public resetForUnauthenticated(): void {
+    this.explicitlyLiveTrackerId = null;
     this.updateSnapshot((s) => ({
       ...s,
       userId: null,
@@ -235,7 +237,7 @@ export class LiveTrackersPresenter {
     }
 
     // Secondary actions
-    if (trackerItems.length > 1 && !isLive) {
+    if (trackerId !== this.explicitlyLiveTrackerId && (trackerItems.length > 1 || isLive)) {
       actions.push({
         label: "Set as live",
         disabled: snapshot.busy || trackerId == null,
@@ -360,18 +362,9 @@ export class LiveTrackersPresenter {
 
       this.refreshInFlight = true;
       try {
-        const initialResponse = await this.config.individualTrackerService.listTrackers();
-        const desiredLive = findFallbackLiveTracker(initialResponse.trackers);
-        const currentLive = initialResponse.trackers.find((tracker) => tracker.isLive) ?? null;
-
-        let { trackers } = initialResponse;
-        if (desiredLive != null && desiredLive.trackerId !== currentLive?.trackerId) {
-          await this.config.individualTrackerService.selectActive(desiredLive.trackerId);
-          const refreshedResponse = await this.config.individualTrackerService.listTrackers();
-          ({ trackers } = refreshedResponse);
-        }
-
+        const { trackers } = await this.config.individualTrackerService.listTrackers();
         const liveTracker = findFallbackLiveTracker(trackers);
+        this.explicitlyLiveTrackerId = trackers.find((tracker) => tracker.isLive)?.trackerId ?? null;
 
         this.updateSnapshot((current) => ({
           ...current,
@@ -564,10 +557,6 @@ export class LiveTrackersPresenter {
     try {
       await this.config.individualTrackerService.startTracker({ gamertag, xuid });
       await this.refresh();
-      const afterRefresh = this.getSnapshot();
-      if (afterRefresh.runningTrackers.length === 1 && afterRefresh.activeTracker == null) {
-        await this.selectLiveTracker(afterRefresh.runningTrackers[0].trackerId);
-      }
     } catch (error) {
       this.updateSnapshot((s) => ({
         ...s,

@@ -128,10 +128,14 @@ export class IndividualTrackerService {
   }
 
   async setLiveTracker(userId: string, trackerId: string): Promise<IndividualTrackersRow> {
-    await this.getOwnedTracker(userId, trackerId);
-    await this.databaseService.setLiveIndividualTracker(userId, trackerId);
-    const refreshed = await this.databaseService.getIndividualTracker(trackerId);
-    return Preconditions.checkExists(refreshed, "Tracker disappeared after setting live");
+    const tracker = await this.getOwnedTracker(userId, trackerId);
+    const stub = this.env.USER_TRACKER_DO.get(this.env.USER_TRACKER_DO.idFromName(userId));
+    await stub.initializeOwner(userId);
+    const result = await stub.selectPlayerTracker(userId, trackerId);
+    if (result.status !== "refreshed") {
+      throw new Error(`Selection saved but directory ${result.status}: ${result.error}`);
+    }
+    return tracker;
   }
 
   async getSettings(userId: string): Promise<StreamerViewSettings> {

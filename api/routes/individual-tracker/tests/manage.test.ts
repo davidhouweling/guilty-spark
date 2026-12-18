@@ -31,7 +31,7 @@ import { aFakeLiveTrackerStateWith } from "../../../durable-objects/live-tracker
 import { aFakeIndividualTrackersRow } from "../../../services/database/fakes/database.fake";
 import { MapsFormatType, MapsPlaylistType } from "../../../services/database/types/guild_config";
 import { installFakeServicesWith } from "../../../services/fakes/services";
-import type { IndividualTrackerService } from "../../../services/individual-tracker/individual-tracker";
+import { IndividualTrackerService } from "../../../services/individual-tracker/individual-tracker";
 import { TrackerLimitReachedError, TrackerNotFoundError } from "../../../services/individual-tracker/errors";
 import { individualTrackerRoutesRegisterHandler } from "../individual-tracker";
 import { aFakeAuthSessionWith } from "../../../services/auth/fakes/data";
@@ -42,6 +42,16 @@ function postRequest(path: string, body: unknown): Request {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
+}
+
+function selectedUserDO(trackerId: string): FakeUserTrackerDO {
+  const stub = aFakeUserTrackerDOWith();
+  vi.spyOn(stub, "getExplicitSelection").mockResolvedValue({
+    type: "user",
+    run: { userId: "user-123", trackerId, runId: "run" },
+    [Symbol.dispose]: vi.fn(),
+  });
+  return stub;
 }
 
 describe("/api/individual-tracker manage routes", () => {
@@ -217,6 +227,7 @@ describe("/api/individual-tracker manage routes", () => {
       Gamertag: "ResolvedTag",
       Xuid: "xuid-1",
       Status: "active",
+      IsLive: 1,
     });
     const localInstallServices = vi.fn<typeof installFakeServicesWith>(() => {
       const services = installFakeServicesWith({ env: localEnv });
@@ -236,6 +247,7 @@ describe("/api/individual-tracker manage routes", () => {
     expect(body.tracker.trackerId).toBe("new-tracker");
     expect(body.tracker).toMatchObject({ type: "user", gamertag: "ResolvedTag" });
     expect(body.tracker.status).toBe("active");
+    expect(body.tracker.isLive).toBe(false);
     expect(startSpy).toHaveBeenCalledWith("http://do/start", expect.objectContaining({ method: "POST" }));
     expect(Object.keys(body)).toEqual(["tracker"]);
     const rawStartBody = startSpy.mock.calls[0]?.[1]?.body;
@@ -576,18 +588,32 @@ describe("/api/individual-tracker manage routes", () => {
     expect(res.status).toBe(400);
   });
 
-  it("selects the active tracker: calls setLiveIndividualTracker via the service and returns the now-live tracker", async () => {
+  it("selects an owned player through the user DO and returns the selected tracker", async () => {
     const doStub = aFakeIndividualTrackerDOWith({
       statusResponse: { state: aFakeIndividualTrackerStateWith({ trackerId: "t1", status: "active" }) },
     });
-    const localEnv = aFakeEnvWith({ INDIVIDUAL_TRACKER_DO: aFakeDurableObjectNamespaceWith(doStub) });
+    const userDO = aFakeUserTrackerDOWith();
+    vi.spyOn(userDO, "selectPlayerTracker").mockResolvedValue({ status: "refreshed", [Symbol.dispose]: vi.fn() });
+    vi.spyOn(userDO, "getExplicitSelection").mockResolvedValue({
+      type: "user",
+      run: { userId: "user-123", trackerId: "t1", runId: "run" },
+      [Symbol.dispose]: vi.fn(),
+    });
+    const localEnv = aFakeEnvWith({
+      INDIVIDUAL_TRACKER_DO: aFakeDurableObjectNamespaceWith(doStub),
+      USER_TRACKER_DO: aFakeDurableObjectNamespaceWith(userDO),
+    });
 
-    const liveRow = aFakeIndividualTrackersRow({ TrackerId: "t1", UserId: "user-123", Status: "active", IsLive: 1 });
-    let setLiveSpy: MockInstance<IndividualTrackerService["setLiveTracker"]> | null = null;
+    const liveRow = aFakeIndividualTrackersRow({ TrackerId: "t1", UserId: "user-123", Status: "active", IsLive: 0 });
     const localInstallServices = vi.fn<typeof installFakeServicesWith>(() => {
       const services = installFakeServicesWith({ env: localEnv });
       vi.spyOn(services.authService, "validateSession").mockResolvedValue(aFakeAuthSessionWith({ userId: "user-123" }));
-      setLiveSpy = vi.spyOn(services.individualTrackerService, "setLiveTracker").mockResolvedValue(liveRow);
+      vi.spyOn(services.databaseService, "getIndividualTracker").mockResolvedValue(liveRow);
+      services.individualTrackerService = new IndividualTrackerService({
+        env: localEnv,
+        databaseService: services.databaseService,
+        logService: services.logService,
+      });
       return services;
     });
     individualTrackerRoutesRegisterHandler(router, localInstallServices);
@@ -601,14 +627,17 @@ describe("/api/individual-tracker manage routes", () => {
     const body = await res.json<TrackerResponse>();
     expect(body.tracker.trackerId).toBe("t1");
     expect(body.tracker.isLive).toBe(true);
-    expect(Preconditions.checkExists(setLiveSpy, "setLive spy")).toHaveBeenCalledWith("user-123", "t1");
+    expect(userDO.selectPlayerTracker).toHaveBeenCalledWith("user-123", "t1");
   });
 
   it("lists the user's trackers hydrated with DO status", async () => {
     const doStub = aFakeIndividualTrackerDOWith({
       statusResponse: { state: aFakeIndividualTrackerStateWith({ trackerId: "t1", status: "active" }) },
     });
-    const localEnv = aFakeEnvWith({ INDIVIDUAL_TRACKER_DO: aFakeDurableObjectNamespaceWith(doStub) });
+    const localEnv = aFakeEnvWith({
+      INDIVIDUAL_TRACKER_DO: aFakeDurableObjectNamespaceWith(doStub),
+      USER_TRACKER_DO: aFakeDurableObjectNamespaceWith(selectedUserDO("t1")),
+    });
 
     const rows = [
       aFakeIndividualTrackersRow({ TrackerId: "t1", UserId: "user-123", Status: "active" }),
@@ -633,6 +662,7 @@ describe("/api/individual-tracker manage routes", () => {
     expect(body.trackers).toHaveLength(2);
     expect(body.trackers[0]?.trackerId).toBe("t1");
     expect(body.trackers[0]?.state).not.toBeNull();
+    expect(body.trackers[0]?.isLive).toBe(true);
   });
 
   it("reports a stopped DO state when the registry row still says active", async () => {
@@ -686,7 +716,10 @@ describe("/api/individual-tracker manage routes", () => {
         state: aFakeIndividualTrackerStateWith({ trackerId: "t1", gamertag: "MyTag", status: "active" }),
       },
     });
-    const localEnv = aFakeEnvWith({ INDIVIDUAL_TRACKER_DO: aFakeDurableObjectNamespaceWith(doStub) });
+    const localEnv = aFakeEnvWith({
+      INDIVIDUAL_TRACKER_DO: aFakeDurableObjectNamespaceWith(doStub),
+      USER_TRACKER_DO: aFakeDurableObjectNamespaceWith(selectedUserDO("t1")),
+    });
 
     const row = aFakeIndividualTrackersRow({
       TrackerId: "t1",
@@ -708,6 +741,7 @@ describe("/api/individual-tracker manage routes", () => {
     expect(res.status).toBe(200);
     const body = await res.json<TrackerResponse>();
     expect(body.tracker.trackerId).toBe("t1");
+    expect(body.tracker.isLive).toBe(true);
     expect(body.tracker).toMatchObject({ type: "user", state: { gamertag: "MyTag" } });
   });
 

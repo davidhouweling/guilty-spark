@@ -509,7 +509,7 @@ describe("LiveTrackersPresenter", () => {
     presenter.dispose();
   });
 
-  it("auto-selects as live when only one tracker exists after start", async () => {
+  it("shows a single started tracker without explicitly selecting it", async () => {
     const { service, presenter } = aHarness({ trackers: [] });
 
     presenter.start();
@@ -530,7 +530,7 @@ describe("LiveTrackersPresenter", () => {
       expect(presenter.getSnapshot().activeTracker).not.toBeNull();
     });
 
-    expect(selectActiveSpy).toHaveBeenCalledTimes(1);
+    expect(selectActiveSpy).not.toHaveBeenCalled();
 
     presenter.dispose();
   });
@@ -570,7 +570,7 @@ describe("LiveTrackersPresenter", () => {
     presenter.dispose();
   });
 
-  it("promotes another active tracker when current live tracker is stopped", async () => {
+  it("shows another active tracker without selecting it when current live tracker is stopped", async () => {
     const stoppedLiveTracker = aFakeTrackerWith({
       trackerId: "t1",
       gamertag: "Chief",
@@ -592,9 +592,30 @@ describe("LiveTrackersPresenter", () => {
     presenter.setSessionContext("u1", null, null);
     await presenter.refresh();
 
-    expect(selectActiveSpy).toHaveBeenCalledWith("t2");
+    expect(selectActiveSpy).not.toHaveBeenCalled();
     expect(presenter.getSnapshot().activeTracker?.trackerId).toBe("t2");
 
+    presenter.dispose();
+  });
+
+  it("does not overwrite an omitted source selection on refresh and permits an explicit player choice", async () => {
+    const player = aFakeTrackerWith({ trackerId: "t1", isLive: false });
+    const { presenter, service } = aHarness({ trackers: [player] });
+    const selectActive = vi.spyOn(service, "selectActive");
+    presenter.start();
+    presenter.setSessionContext("u1", null, null);
+    await presenter.refresh();
+    await presenter.refresh();
+
+    expect(selectActive).not.toHaveBeenCalled();
+    const [item] = presenter.getTrackerItems();
+    expect(item).toMatchObject({ trackerId: "t1", isLive: true });
+    const action = presenter.getActions(item).find((candidate) => candidate.label === "Set as live");
+    expect(action).toBeDefined();
+    action?.onClick();
+    await vi.waitFor(() => {
+      expect(selectActive).toHaveBeenCalledWith("t1");
+    });
     presenter.dispose();
   });
 
