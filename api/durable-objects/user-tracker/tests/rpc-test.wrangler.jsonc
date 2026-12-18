@@ -4,9 +4,12 @@
   "compatibility_date": "2026-02-28",
   "compatibility_flags": ["nodejs_compat"],
   "durable_objects": {
-    "bindings": [{ "name": "USER_TRACKER_DO", "class_name": "TestUserTrackerDO" }],
+    "bindings": [
+      { "name": "USER_TRACKER_DO", "class_name": "TestUserTrackerDO" },
+      { "name": "INDIVIDUAL_TRACKER_DO", "class_name": "TestSourceTrackerDO" },
+    ],
   },
-  "migrations": [{ "tag": "v1", "new_classes": ["TestUserTrackerDO"] }],
+  "migrations": [{ "tag": "v1", "new_classes": ["TestUserTrackerDO", "TestSourceTrackerDO"] }],
   "kv_namespaces": [{ "binding": "APP_DATA", "id": "00000000000000000000000000000001" }],
   "d1_databases": [
     {

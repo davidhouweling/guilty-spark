@@ -7,6 +7,25 @@ const TEST_WEBSOCKET_MESSAGE_RAN_KEY = "rpcTestWebSocketMessageRan";
 const TEST_WEBSOCKET_CLOSE_RAN_KEY = "rpcTestWebSocketCloseRan";
 const TEST_USER_ID = "rpc-test-user";
 
+export class TestSourceTrackerDO {
+  fetch(): Response {
+    return Response.json({
+      state: {
+        trackerId: "source-1",
+        displayName: "Source",
+        gamertag: null,
+        status: "stopped",
+        matches: [],
+        series: [],
+        lastUpdateTime: "2026-01-01T00:00:00.000Z",
+        lastMatchDiscoveredAt: null,
+        hasActiveSeries: false,
+        hasRecentCompletedSeries: false,
+      },
+    });
+  }
+}
+
 export class TestUserTrackerDO extends UserTrackerDO {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -90,10 +109,14 @@ export default {
 
     switch (pathname) {
       case "/coordination": {
-        await stub.addSourceReference(TEST_USER_ID, "source-1");
-        await stub.selectSourceReference(TEST_USER_ID, "source-1");
+        await env.DB.exec("CREATE TABLE IF NOT EXISTS IndividualTrackers (UserId TEXT, CreatedAt TEXT)");
+        await env.DB.exec("CREATE TABLE IF NOT EXISTS IndividualTrackerProfiles (UserId TEXT, CreatedAt TEXT)");
+        const added = await stub.addSourceReference(TEST_USER_ID, "source-1");
+        const selected = await stub.selectSourceReference(TEST_USER_ID, "source-1");
         const status = await stub.fetch(new Request("http://do/status"));
         return Response.json({
+          added,
+          selected,
           coordination: await stub.getSourceCoordination(TEST_USER_ID),
           status: await status.json(),
           statusCode: status.status,
@@ -102,6 +125,7 @@ export default {
       case "/private-method": {
         return Response.json({
           internalMethodDenial: await getRpcMethodDenial(stub, "loadState"),
+          projectionMethodDenial: await getRpcMethodDenial(stub, "includeSourceTrackers"),
           webSocketMessageDenial: await getRpcMethodDenial(stub, "webSocketMessage", [null, "test"]),
           webSocketCloseDenial: await getRpcMethodDenial(stub, "webSocketClose", [null, 1000, "test", true]),
           webSocketErrorDenial: await getRpcMethodDenial(stub, "webSocketError", [null, "test"]),
