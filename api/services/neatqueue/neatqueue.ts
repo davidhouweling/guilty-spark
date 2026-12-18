@@ -926,6 +926,22 @@ export class NeatQueueService {
     return candidates;
   }
 
+  async findActiveSeriesForObserver(guildId: string, queueNumber: number): Promise<ActiveSeriesForObserver | null> {
+    const parsed = await this.getActiveSeriesStateFromKey(this.getQueueStateKey(guildId, queueNumber));
+    if (parsed == null) {
+      return null;
+    }
+
+    const snapshot = await this.liveTrackerService.getObserverSnapshot(guildId, queueNumber);
+    if (snapshot == null) {
+      return null;
+    }
+    if (snapshot.guildId !== guildId || snapshot.queueNumber !== queueNumber) {
+      throw new Error("Live tracker snapshot does not match the discovered queue");
+    }
+    return { ...parsed.candidate, snapshot };
+  }
+
   private async listQueueStateKeys(): Promise<string[]> {
     const names: string[] = [];
     let cursor: string | undefined;
