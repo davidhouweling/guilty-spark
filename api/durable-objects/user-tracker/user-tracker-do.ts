@@ -982,6 +982,9 @@ export class UserTrackerDO extends DurableObject<Env> {
         this.lastDirectoryRefreshError =
           error instanceof Error ? error : new Error("UserTracker directory refresh failed");
         const stored = await this.#loadStateForErrorContext("UserTracker directory refresh error context load failed");
+        if (this.#hasPendingPush()) {
+          this.pendingPushFallbackUserId ??= fallbackUserId;
+        }
         const refreshMode = stored.viewState == null || dirtyTrackerCountAtRefreshStart === 0 ? "full" : "incremental";
         this.logService.error(
           error,
@@ -1040,9 +1043,6 @@ export class UserTrackerDO extends DurableObject<Env> {
         current = await this.ctx.storage.get<UserTrackerInternalState>(USER_TRACKER_STATE_KEY);
       } catch (error) {
         this.#restoreDirtyTrackerIds(dirtyTrackerIds);
-        if (this.pendingPush) {
-          this.pendingPushFallbackUserId ??= fallbackUserId ?? null;
-        }
         throw error;
       }
       // Do not publish a projection superseded while its source views were loading.

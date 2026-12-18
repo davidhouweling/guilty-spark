@@ -210,7 +210,7 @@ describe("UserTrackerDO", () => {
     ).toMatchObject({ directory: { trackers: [] } });
   });
 
-  it("retains the first-build owner when its owner lookup fails after a nudge", async () => {
+  it.each(["lookup", "error context", "new owner"])("handles a queued retry during %s", async (phase) => {
     const harness = aPersistentStateHarness();
     const services = installFakeServicesWith({ env });
     const logError = vi.spyOn(services.logService, "error");
@@ -219,11 +219,21 @@ describe("UserTrackerDO", () => {
     const releaseLookup = Promise.withResolvers<undefined>();
     const get = harness.state.storage.get.bind(harness.state.storage);
     let remainingReads = 0;
+    let errorContextPending = false;
     vi.spyOn(harness.state.storage, "get").mockImplementation((async (key: string) => {
       if (key === USER_TRACKER_STATE_KEY && remainingReads > 0 && --remainingReads === 0) {
+        if (phase !== "lookup") {
+          errorContextPending = true;
+          throw lookupError;
+        }
         lookupStarted.resolve(undefined);
         await releaseLookup.promise;
         throw lookupError;
+      }
+      if (key === USER_TRACKER_STATE_KEY && errorContextPending) {
+        errorContextPending = false;
+        lookupStarted.resolve(undefined);
+        await releaseLookup.promise;
       }
       return await get(key);
     }) as DurableObjectStorage["get"]);
@@ -237,17 +247,28 @@ describe("UserTrackerDO", () => {
     const tracker = new UserTrackerDO(harness.state, env, () => services, webSocketAdapter);
     const initial = tracker.fetch(new Request("http://do/view-state?userId=user-1"));
     await lookupStarted.promise;
-    const nudge = await tracker.fetch(
-      new Request("http://do/nudge", {
-        method: "POST",
-        body: JSON.stringify({ userId: "user-1", trackerId: "player", lastUpdateTime: "2026-12-17T00:00:00Z" }),
-      }),
-    );
-    expect(nudge.status).toBe(200);
+    const newer = phase === "new owner" ? tracker.fetch(new Request("http://do/view-state?userId=user-2")) : undefined;
+    if (newer == null) {
+      const nudge = await tracker.fetch(
+        new Request("http://do/nudge", {
+          method: "POST",
+          body: JSON.stringify({ userId: "user-1", trackerId: "player", lastUpdateTime: "2026-12-17T00:00:00Z" }),
+        }),
+      );
+      expect(nudge.status).toBe(200);
+    } else {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
     releaseLookup.resolve(undefined);
-    expect((await userTrackerViewStateContract.fromResponse(await initial)).state?.userId).toBe("user-1");
-    expect(findTrackers.mock.calls.map(([userId]) => userId)).toEqual(["user-1", "user-1"]);
-    expect(harness.persistedStorage.get(USER_TRACKER_STATE_KEY)).toMatchObject({ state: { userId: "user-1" } });
+    const owner = newer == null ? "user-1" : "user-2";
+    expect((await userTrackerViewStateContract.fromResponse(await initial)).state?.userId ?? null).toBe(
+      newer == null ? owner : null,
+    );
+    if (newer != null) {
+      expect((await userTrackerViewStateContract.fromResponse(await newer)).state?.userId).toBe(owner);
+    }
+    expect(findTrackers.mock.calls.map(([userId]) => userId)).toEqual(["user-1", owner]);
+    expect(harness.persistedStorage.get(USER_TRACKER_STATE_KEY)).toMatchObject({ state: { userId: owner } });
     expect(webSocketAdapter.broadcasts).toHaveLength(1);
     expect(logError.mock.calls.some(([error]) => error === lookupError)).toBe(true);
   });
