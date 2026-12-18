@@ -750,10 +750,6 @@ export class UserTrackerDO extends DurableObject<Env> {
   }
 
   async #storeDirectoryState(userId: string, directory: TrackerDirectory): Promise<UserTrackerInternalState> {
-    const stored = await this.#loadState();
-    if (stored.state?.userId != null && stored.state.userId !== userId) {
-      throw new Error("User tracker owner mismatch");
-    }
     const lastUpdateTime = new Date().toISOString();
     const nextState: UserTrackerInternalState = {
       state: {
@@ -1039,11 +1035,24 @@ export class UserTrackerDO extends DurableObject<Env> {
     }
 
     await this.#withSourceCoordinationLock(async () => {
+      let current: UserTrackerInternalState | undefined;
+      try {
+        current = await this.ctx.storage.get<UserTrackerInternalState>(USER_TRACKER_STATE_KEY);
+      } catch (error) {
+        this.#restoreDirtyTrackerIds(dirtyTrackerIds);
+        if (this.pendingPush) {
+          this.pendingPushFallbackUserId ??= fallbackUserId ?? null;
+        }
+        throw error;
+      }
       // Do not publish a projection superseded while its source views were loading.
       if (this.pendingPush) {
         this.pendingPushFallbackUserId ??= fallbackUserId ?? null;
         this.#restoreDirtyTrackerIds(dirtyTrackerIds);
         return;
+      }
+      if (current?.state?.userId != null && current.state.userId !== userId) {
+        throw new Error("User tracker owner mismatch");
       }
       const nextPayload = this.#serializeDirectory(nextDirectory);
       await this.#storeDirectoryState(userId, nextDirectory);
