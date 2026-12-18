@@ -1,0 +1,24 @@
+{
+  "name": "individual-tracker-rpc-test",
+  "main": "./individual-tracker-rpc.worker.ts",
+  "compatibility_date": "2026-02-28",
+  "compatibility_flags": ["nodejs_compat"],
+  "durable_objects": {
+    "bindings": [
+      { "name": "INDIVIDUAL_TRACKER_DO", "class_name": "IndividualTrackerDO" },
+      { "name": "LIFECYCLE_TRACKER_DO", "class_name": "TestLifecycleTrackerDO" },
+      { "name": "USER_TRACKER_DO", "class_name": "TestUserTrackerDO" },
+    ],
+  },
+  "migrations": [
+    { "tag": "v1", "new_classes": ["IndividualTrackerDO", "TestLifecycleTrackerDO", "TestUserTrackerDO"] },
+  ],
+  "vars": {
+    "MODE": "development",
+    "MICROSOFT_CLIENT_ID": "rpc-test",
+    "MICROSOFT_CLIENT_SECRET": "rpc-test",
+    "MICROSOFT_REDIRECT_URI": "http://localhost:8787/auth/microsoft/callback",
+    "SESSION_SECRET": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "TOKEN_ENCRYPTION_SECRET": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  },
+}

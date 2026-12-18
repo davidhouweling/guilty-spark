@@ -55,6 +55,18 @@ import {
 } from "../fakes/individual-tracker-do.fake";
 import { aFakeIndividualTrackersRow } from "../../../services/database/fakes/database.fake";
 
+vi.mock("cloudflare:workers", () => ({
+  DurableObject: class {
+    protected readonly ctx: DurableObjectState;
+    protected readonly env: Env;
+
+    constructor(ctx: DurableObjectState, env: Env) {
+      this.ctx = ctx;
+      this.env = env;
+    }
+  },
+}));
+
 const aFakeWinMatchStats = (): ReturnType<typeof aFakeMatchStatsWith> =>
   aFakeMatchStatsWith({
     MatchInfo: { ...aFakeMatchStatsWith().MatchInfo, GameVariantCategory: GameVariantCategory.MultiplayerSlayer },
@@ -189,6 +201,155 @@ describe("IndividualTrackerDO", () => {
       expect(response.status).toBe(500);
       const text = await response.text();
       expect(text).toBe("Internal Server Error");
+    });
+  });
+
+  describe("player runs", () => {
+    let persisted: IndividualTrackerInternalState | null;
+    const userId = "test-user-id";
+    const trackerId = "test-tracker-id";
+    const start = async (): Promise<Response> =>
+      await individualTrackerDO.fetch(
+        new Request("http://do/start", { method: "POST", body: JSON.stringify(createMockStartRequest()) }),
+      );
+
+    beforeEach(() => {
+      persisted = null;
+      storageGetSpy.mockImplementation(async () => Promise.resolve(structuredClone(persisted)));
+      storagePutSpy.mockImplementation(async (_key, value) => {
+        persisted = structuredClone(value);
+        return Promise.resolve();
+      });
+    });
+
+    it("retains a run through import retry and object recreation without exposing it in public state", async () => {
+      const response = await start();
+      expect(response.status).toBe(200);
+      expect(await response.json()).not.toHaveProperty("state.playerRunId");
+      const run = Preconditions.checkExists(await individualTrackerDO.getPlayerRun(userId, trackerId));
+      const update = await individualTrackerDO.fetch(
+        new Request("http://do/select-matches", { method: "PUT", body: JSON.stringify({ matchIds: [] }) }),
+      );
+      expect(update.status).toBe(200);
+      individualTrackerDO = new IndividualTrackerDO(mockState, env, () => services);
+      expect(await individualTrackerDO.getPlayerRun(userId, trackerId)).toEqual(run);
+      expect(await individualTrackerDO.validatePlayerRun(run)).toBe(true);
+    });
+
+    it("invalidates replacement and stopped runs even when every start has the same timestamp", async () => {
+      await start();
+      const first = Preconditions.checkExists(await individualTrackerDO.getPlayerRun(userId, trackerId));
+      await start();
+      const replacement = Preconditions.checkExists(await individualTrackerDO.getPlayerRun(userId, trackerId));
+      expect(replacement.runId).not.toBe(first.runId);
+      expect(await individualTrackerDO.validatePlayerRun(first)).toBe(false);
+      storageDeleteSpy.mockImplementation(async () => {
+        persisted = null;
+        return Promise.resolve(1);
+      });
+      expect((await individualTrackerDO.fetch(new Request("http://do/stop", { method: "POST" }))).status).toBe(200);
+      expect(await individualTrackerDO.validatePlayerRun(replacement)).toBe(false);
+      await start();
+      const restarted = Preconditions.checkExists(await individualTrackerDO.getPlayerRun(userId, trackerId));
+      expect(restarted.runId).not.toBe(first.runId);
+      expect(restarted.runId).not.toBe(replacement.runId);
+      expect(await individualTrackerDO.validatePlayerRun(replacement)).toBe(false);
+    });
+
+    it("rejects foreign owners, tracker IDs, legacy state and source-only state", async () => {
+      await start();
+      const run = Preconditions.checkExists(await individualTrackerDO.getPlayerRun(userId, trackerId));
+      expect(await individualTrackerDO.validatePlayerRun({ ...run, userId: "other-user" })).toBe(false);
+      expect(await individualTrackerDO.validatePlayerRun({ ...run, trackerId: "other-tracker" })).toBe(false);
+      persisted = aFakeIndividualTrackerInternalStateWith({ userId, trackerId });
+      expect(await individualTrackerDO.getPlayerRun(userId, trackerId)).toBeNull();
+      persisted = aFakeIndividualTrackerInternalStateWith({
+        userId,
+        trackerId,
+        type: "neatqueue",
+        playerRunId: run.runId,
+      });
+      expect(await individualTrackerDO.validatePlayerRun(run)).toBe(false);
+    });
+
+    it("invalidates an idle-stopped run even when registry cleanup fails", async () => {
+      await start();
+      const run = Preconditions.checkExists(await individualTrackerDO.getPlayerRun(userId, trackerId));
+      vi.spyOn(services.databaseService, "getIndividualTracker").mockRejectedValue(new Error("D1 unavailable"));
+      vi.setSystemTime(new Date("2024-11-29T12:00:00.000Z"));
+      await individualTrackerDO.alarm();
+      individualTrackerDO = new IndividualTrackerDO(mockState, env, () => services);
+      expect(await individualTrackerDO.getPlayerRun(userId, trackerId)).toBeNull();
+      expect(await individualTrackerDO.validatePlayerRun(run)).toBe(false);
+    });
+
+    it("retains the persisted run after alarm setup fails and propagates unavailable validation", async () => {
+      storageSetAlarmSpy.mockRejectedValueOnce(new Error("Alarm unavailable"));
+      expect((await start()).status).toBe(500);
+      const run = Preconditions.checkExists(await individualTrackerDO.getPlayerRun(userId, trackerId));
+      individualTrackerDO = new IndividualTrackerDO(mockState, env, () => services);
+      await individualTrackerDO.alarm();
+      expect(await individualTrackerDO.getPlayerRun(userId, trackerId)).toEqual(run);
+      storageGetSpy.mockRejectedValueOnce(new Error("Storage unavailable"));
+      await expect(individualTrackerDO.validatePlayerRun(run)).rejects.toThrow("Storage unavailable");
+    });
+
+    it("does not publish an unpersisted run when startup storage fails", async () => {
+      storagePutSpy.mockRejectedValueOnce(new Error("Storage unavailable"));
+      expect((await start()).status).toBe(500);
+      expect(await individualTrackerDO.getPlayerRun(userId, trackerId)).toBeNull();
+      expect((await start()).status).toBe(200);
+      expect(await individualTrackerDO.getPlayerRun(userId, trackerId)).not.toBeNull();
+    });
+
+    it("preserves the previous run when replacement persistence fails", async () => {
+      await start();
+      const run = Preconditions.checkExists(await individualTrackerDO.getPlayerRun(userId, trackerId));
+      storagePutSpy.mockRejectedValueOnce(new Error("Storage unavailable"));
+      expect((await start()).status).toBe(500);
+      expect(await individualTrackerDO.validatePlayerRun(run)).toBe(true);
+    });
+
+    it("orders validation between an in-flight stop and a queued restart", async () => {
+      await start();
+      const run = Preconditions.checkExists(await individualTrackerDO.getPlayerRun(userId, trackerId));
+      const entered = Promise.withResolvers<boolean>();
+      const release = Promise.withResolvers<boolean>();
+      storageDeleteSpy.mockImplementation(async () => {
+        entered.resolve(true);
+        await release.promise;
+        persisted = null;
+        return 1;
+      });
+      const stop = individualTrackerDO.fetch(new Request("http://do/stop", { method: "POST" }));
+      await entered.promise;
+      const validation = individualTrackerDO.validatePlayerRun(run);
+      const restart = start();
+      release.resolve(true);
+      expect((await stop).status).toBe(200);
+      expect(await validation).toBe(false);
+      expect((await restart).status).toBe(200);
+      expect(await individualTrackerDO.validatePlayerRun(run)).toBe(false);
+      const current = Preconditions.checkExists(await individualTrackerDO.getPlayerRun(userId, trackerId));
+      expect(await individualTrackerDO.validatePlayerRun(current)).toBe(true);
+    });
+
+    it("orders a queued validation after an in-flight replacement rather than validating old state", async () => {
+      await start();
+      const run = Preconditions.checkExists(await individualTrackerDO.getPlayerRun(userId, trackerId));
+      const entered = Promise.withResolvers<boolean>();
+      const release = Promise.withResolvers<boolean>();
+      storagePutSpy.mockImplementationOnce(async (_key, value) => {
+        entered.resolve(true);
+        await release.promise;
+        persisted = structuredClone(value);
+      });
+      const replacement = start();
+      await entered.promise;
+      const validation = individualTrackerDO.validatePlayerRun(run);
+      release.resolve(true);
+      expect((await replacement).status).toBe(200);
+      expect(await validation).toBe(false);
     });
   });
 
