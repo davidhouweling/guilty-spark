@@ -10,6 +10,7 @@ import { individualTrackerViewStateContract } from "@guilty-spark/shared/contrac
 import { Preconditions } from "@guilty-spark/shared/base/preconditions";
 import { withStreamerViewSettingsDefaults } from "@guilty-spark/shared/individual-tracker/streamer-view-settings";
 import { UserTrackerDO } from "../user-tracker-do";
+import type { IndividualTrackerDO } from "../../individual-tracker/individual-tracker-do";
 import {
   aFakeDurableObjectNamespaceWith,
   aFakeDurableObjectId,
@@ -2528,7 +2529,7 @@ describe("UserTrackerDO", () => {
         viewStateResponse: { state: aFakeIndividualTrackerViewStateWith({ trackerId: "source-2", gamertag: null }) },
       });
       const player = aFakeIndividualTrackerDOWith({ viewStateResponse: { state: null } });
-      const namespace = aFakeDurableObjectNamespaceWith(player);
+      const namespace = aFakeDurableObjectNamespaceWith<IndividualTrackerDO>(player);
       vi.spyOn(namespace, "idFromName").mockImplementation((name) => aFakeDurableObjectId(name));
       vi.spyOn(namespace, "get").mockImplementation((id) => {
         if (id.toString().endsWith(":source-1")) {
@@ -2540,8 +2541,6 @@ describe("UserTrackerDO", () => {
         return player;
       });
       const localEnv = aFakeEnvWith({
-        // The fake namespace supplies the Durable Object stubs for these tests.
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-class-instance-assignment
         INDIVIDUAL_TRACKER_DO: namespace,
       });
       const services = installFakeServicesWith({ env: localEnv });
@@ -2616,7 +2615,7 @@ describe("UserTrackerDO", () => {
               }),
             ),
         );
-        const namespace = aFakeDurableObjectNamespaceWith(player);
+        const namespace = aFakeDurableObjectNamespaceWith<IndividualTrackerDO>(player);
         const idFromName = vi.spyOn(namespace, "idFromName").mockImplementation((name) => aFakeDurableObjectId(name));
         vi.spyOn(namespace, "get").mockImplementation((id) => {
           if (id.toString() === "user-1:source") {
@@ -2624,8 +2623,6 @@ describe("UserTrackerDO", () => {
           }
           return id.toString() === "user-1:source-2" ? secondSource : player;
         });
-        // The fake namespace supplies the Durable Object stubs for these tests.
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-class-instance-assignment
         const localEnv = aFakeEnvWith({ INDIVIDUAL_TRACKER_DO: namespace });
         const services = installFakeServicesWith({ env: localEnv });
         vi.spyOn(services.databaseService, "findIndividualTrackersByUserId").mockResolvedValue(
