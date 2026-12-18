@@ -8,10 +8,22 @@
       { "name": "INDIVIDUAL_TRACKER_DO", "class_name": "IndividualTrackerDO" },
       { "name": "LIFECYCLE_TRACKER_DO", "class_name": "TestLifecycleTrackerDO" },
       { "name": "USER_TRACKER_DO", "class_name": "TestUserTrackerDO" },
+      { "name": "SELECTION_USER_TRACKER_DO", "class_name": "SelectionUserTrackerDO" },
     ],
   },
   "migrations": [
-    { "tag": "v1", "new_classes": ["IndividualTrackerDO", "TestLifecycleTrackerDO", "TestUserTrackerDO"] },
+    {
+      "tag": "v1",
+      "new_classes": ["IndividualTrackerDO", "TestLifecycleTrackerDO", "TestUserTrackerDO", "SelectionUserTrackerDO"],
+    },
+  ],
+  "kv_namespaces": [{ "binding": "APP_DATA", "id": "00000000000000000000000000000001" }],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "individual-tracker-rpc-test",
+      "database_id": "00000000-0000-0000-0000-000000000001",
+    },
   ],
   "vars": {
     "MODE": "development",
