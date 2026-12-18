@@ -173,6 +173,74 @@ describe("UserTrackerDO", () => {
     expect(parsed.state?.directory.trackers[0]?.type).toBe("user");
   });
 
+  it("rebuilds the first directory for its owner when settings change during projection", async () => {
+    const harness = aPersistentStateHarness();
+    const services = installFakeServicesWith({ env });
+    let releaseInitial: (() => void) | undefined;
+    const blocked = new Promise<void>((resolve) => {
+      releaseInitial = resolve;
+    });
+    const findTrackers = vi
+      .spyOn(services.databaseService, "findIndividualTrackersByUserId")
+      .mockImplementationOnce(async () => {
+        await blocked;
+        return [aFakeIndividualTrackersRow({ TrackerId: "stale", UserId: "user-1", Status: "active" })];
+      })
+      .mockResolvedValue([]);
+    const tracker = new UserTrackerDO(harness.state, env, () => services, webSocketAdapter);
+
+    const initial = tracker.fetch(new Request("http://do/view-state?userId=user-1"));
+    await vi.waitFor(() => {
+      expect(findTrackers).toHaveBeenCalledOnce();
+    });
+    expect((await tracker.fetch(new Request("http://do/settings-changed", { method: "POST" }))).status).toBe(204);
+    Preconditions.checkExists(releaseInitial)();
+
+    const response = await initial;
+    expect((await userTrackerViewStateContract.fromResponse(response)).state).toMatchObject({
+      userId: "user-1",
+      directory: { trackers: [] },
+    });
+    expect(findTrackers.mock.calls.map(([userId]) => userId)).toEqual(["user-1", "user-1"]);
+    expect(harness.persistedStorage.get(USER_TRACKER_STATE_KEY)).toMatchObject({ state: { userId: "user-1" } });
+    expect(webSocketAdapter.broadcasts).toHaveLength(1);
+    expect(
+      userTrackerDirectoryMessageContract.parse(Preconditions.checkExists(webSocketAdapter.broadcasts[0])),
+    ).toMatchObject({ directory: { trackers: [] } });
+  });
+
+  it("keeps a newer queued owner when the first projection is superseded", async () => {
+    const harness = aPersistentStateHarness();
+    const services = installFakeServicesWith({ env });
+    let releaseInitial: (() => void) | undefined;
+    const blocked = new Promise<void>((resolve) => {
+      releaseInitial = resolve;
+    });
+    const findTrackers = vi
+      .spyOn(services.databaseService, "findIndividualTrackersByUserId")
+      .mockImplementationOnce(async () => {
+        await blocked;
+        return [];
+      })
+      .mockResolvedValue([]);
+    const tracker = new UserTrackerDO(harness.state, env, () => services, webSocketAdapter);
+
+    const first = tracker.fetch(new Request("http://do/view-state?userId=user-1"));
+    await vi.waitFor(() => {
+      expect(findTrackers).toHaveBeenCalledOnce();
+    });
+    const second = tracker.fetch(new Request("http://do/view-state?userId=user-2"));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    Preconditions.checkExists(releaseInitial)();
+
+    const [firstResponse, response] = await Promise.all([first, second]);
+    expect((await userTrackerViewStateContract.fromResponse(firstResponse)).state).toBeNull();
+    expect((await userTrackerViewStateContract.fromResponse(response)).state?.userId).toBe("user-2");
+    expect(findTrackers.mock.calls.map(([userId]) => userId)).toEqual(["user-1", "user-2"]);
+    expect(harness.persistedStorage.get(USER_TRACKER_STATE_KEY)).toMatchObject({ state: { userId: "user-2" } });
+    expect(webSocketAdapter.broadcasts).toHaveLength(1);
+  });
+
   it("returns an error when the initial directory build fails", async () => {
     const localEnv = aFakeEnvWith();
     const services = installFakeServicesWith({ env: localEnv });
@@ -2579,6 +2647,7 @@ describe("UserTrackerDO", () => {
     describe("source directory projection", () => {
       async function setupProjection(withPlayer = true): Promise<{
         tracker: UserTrackerDO;
+        create: () => UserTrackerDO;
         harness: PersistentStateHarness;
         sourceFetch: MockInstance<ReturnType<typeof aFakeIndividualTrackerDOWith>["fetch"]>;
         localEnv: Env;
@@ -2641,10 +2710,12 @@ describe("UserTrackerDO", () => {
               ]
             : [],
         );
-        const tracker = new UserTrackerDO(harness.state, localEnv, () => services, webSocketAdapter);
+        const create = (): UserTrackerDO =>
+          new UserTrackerDO(harness.state, localEnv, () => services, webSocketAdapter);
+        const tracker = create();
         expect((await tracker.fetch(new Request("http://do/view-state?userId=user-1"))).status).toBe(200);
         await tracker.addSourceReference("user-1", "source");
-        return { tracker, harness, sourceFetch, localEnv, idFromName };
+        return { tracker, create, harness, sourceFetch, localEnv, idFromName };
       }
       it("projects mixed entries and selected source without exposing Discord identities", async () => {
         const { tracker, idFromName } = await setupProjection();
@@ -2867,6 +2938,9 @@ describe("UserTrackerDO", () => {
       it("retains retry alarms for repeated source lookup failures with an empty cached directory", async () => {
         const { tracker, harness, sourceFetch } = await setupProjection(false);
         await tracker.removeSourceReference("user-1", "source");
+        const connect = async (): Promise<Response> =>
+          await tracker.fetch(new Request("http://do/websocket?userId=user-1", { headers: { Upgrade: "websocket" } }));
+        expect((await connect()).status).toBe(200);
         vi.spyOn(harness.state, "getWebSockets").mockReturnValue([aFakeWebSocket()]);
         harness.setAlarmMock.mockClear();
         harness.deleteAlarmMock.mockClear();
@@ -2885,9 +2959,12 @@ describe("UserTrackerDO", () => {
         expect(harness.persistedStorage.get(USER_TRACKER_STATE_KEY)).toMatchObject({
           viewState: { directory: { trackers: [] } },
         });
+        expect(await harness.state.storage.getAlarm()).not.toBeNull();
+        expect((await connect()).status).toBe(200);
+        expect(await harness.state.storage.getAlarm()).not.toBeNull();
         await tracker.alarm();
         await tracker.alarm();
-        expect(harness.setAlarmMock).toHaveBeenCalledTimes(3);
+        expect(harness.setAlarmMock).toHaveBeenCalledTimes(4);
         expect(harness.deleteAlarmMock).not.toHaveBeenCalled();
         await tracker.alarm();
         expect(
@@ -2901,6 +2978,41 @@ describe("UserTrackerDO", () => {
         });
         expect(harness.persistedStorage.get("userTrackerSources")).toMatchObject({ selectedSourceTrackerId: "source" });
         await expect(tracker.selectSourceReference("user-1", "source")).resolves.toEqual({ status: "refreshed" });
+      });
+      it("preserves an existing source retry across reconstruction but pauses for an empty unreferenced directory", async () => {
+        const { tracker, create, harness, sourceFetch } = await setupProjection(false);
+        await tracker.removeSourceReference("user-1", "source");
+        const connect = async (target: UserTrackerDO): Promise<Response> =>
+          await target.fetch(new Request("http://do/websocket?userId=user-1", { headers: { Upgrade: "websocket" } }));
+        expect((await connect(tracker)).status).toBe(200);
+        vi.spyOn(harness.state, "getWebSockets").mockReturnValue([aFakeWebSocket()]);
+        sourceFetch.mockRejectedValueOnce(new Error("unavailable"));
+        await expect(tracker.addSourceReference("user-1", "source")).resolves.toMatchObject({
+          status: "refresh-failed",
+        });
+        const retryAt = await harness.state.storage.getAlarm();
+        expect(retryAt).not.toBeNull();
+
+        const reloaded = create();
+        vi.spyOn(harness.state.storage, "getAlarm").mockRejectedValueOnce(new Error("storage unavailable"));
+        expect((await connect(reloaded)).status).toBe(500);
+        expect(await harness.state.storage.getAlarm()).toBe(retryAt);
+        await harness.state.storage.deleteAlarm();
+        expect((await connect(reloaded)).status).toBe(200);
+        expect(await harness.state.storage.getAlarm()).toBeNull();
+        await harness.state.storage.setAlarm(Preconditions.checkExists(retryAt));
+        expect((await connect(reloaded)).status).toBe(200);
+        expect(await harness.state.storage.getAlarm()).toBe(retryAt);
+        await reloaded.alarm();
+        expect(
+          userTrackerDirectoryMessageContract.parse(Preconditions.checkExists(webSocketAdapter.broadcasts.at(-1)))
+            .directory.trackers[0]?.trackerId,
+        ).toBe("source");
+
+        await reloaded.removeSourceReference("user-1", "source");
+        await harness.state.storage.setAlarm(Date.now() + 10_000);
+        expect((await connect(create())).status).toBe(200);
+        expect(await harness.state.storage.getAlarm()).toBeNull();
       });
     });
 

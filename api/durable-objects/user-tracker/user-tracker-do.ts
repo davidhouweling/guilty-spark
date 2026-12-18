@@ -566,7 +566,7 @@ export class UserTrackerDO extends DurableObject<Env> {
     if (this.lastDirectoryRefreshError != null) {
       throw this.lastDirectoryRefreshError;
     }
-    return refreshedStored;
+    return null;
   }
 
   #getRequestedUserId(request: Request): string | null {
@@ -743,12 +743,20 @@ export class UserTrackerDO extends DurableObject<Env> {
     return (directory?.trackers.length ?? 0) > 0;
   }
 
-  // Only pauses the alarm on a confirmed empty directory; an unknown directory keeps polling.
+  // Keep an existing retry when an empty cached directory may have missed persisted sources.
   async #scheduleFollowAlarmIfNeeded(stored: UserTrackerInternalState): Promise<void> {
     const directory = stored.viewState?.directory;
-    if (directory == null || this.#hasFollowableTrackers(directory)) {
+    if (this.lastDirectoryRefreshError != null || directory == null || this.#hasFollowableTrackers(directory)) {
       await this.#scheduleNextAlarm(FOLLOW_WS_POLL_INTERVAL_MS);
       return;
+    }
+
+    const userId = stored.state?.userId;
+    if (userId != null && (await this.ctx.storage.getAlarm()) != null) {
+      const coordination = await this.#withSourceCoordinationLock(async () => this.#loadSourceCoordination(userId));
+      if (coordination.sourceTrackerIds.length > 0) {
+        return;
+      }
     }
 
     this.logService.debug(
@@ -984,6 +992,7 @@ export class UserTrackerDO extends DurableObject<Env> {
     await this.#withSourceCoordinationLock(async () => {
       // Do not publish a projection superseded while its source views were loading.
       if (this.pendingPush) {
+        this.pendingPushFallbackUserId ??= fallbackUserId ?? null;
         this.#restoreDirtyTrackerIds(dirtyTrackerIds);
         return;
       }
