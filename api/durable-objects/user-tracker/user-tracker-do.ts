@@ -288,8 +288,8 @@ export class UserTrackerDO extends DurableObject<Env> {
   }
 
   public async hasSourceReference(userId: string, trackerId: string): Promise<boolean> {
-    return await this.withSourceCoordinationLock(async () => {
-      const coordination = await this.loadSourceCoordination(userId);
+    return await this.#withSourceCoordinationLock(async () => {
+      const coordination = await this.#loadSourceCoordination(userId);
       return coordination.sourceTrackerIds.includes(trackerId);
     });
   }
