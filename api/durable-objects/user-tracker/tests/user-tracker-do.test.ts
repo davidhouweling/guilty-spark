@@ -3035,6 +3035,9 @@ describe("UserTrackerDO", () => {
       const second = await setup("user-2");
       await first.tracker.addSourceReference("user-1", "source-1");
       await second.tracker.addSourceReference("user-2", "source-2");
+      await expect(first.tracker.hasSourceReference("user-1", "source-1")).resolves.toBe(true);
+      await expect(first.tracker.hasSourceReference("user-1", "source-2")).resolves.toBe(false);
+      await expect(first.tracker.hasSourceReference("user-2", "source-1")).rejects.toThrow("owner mismatch");
       await expect(first.tracker.selectSourceReference("user-2", "source-1")).rejects.toThrow("owner mismatch");
       await expect(first.tracker.removeSourceReference("user-2", "source-1")).rejects.toThrow("owner mismatch");
       await expect(first.tracker.getSourceCoordination("user-2")).rejects.toThrow("owner mismatch");
@@ -3048,6 +3051,28 @@ describe("UserTrackerDO", () => {
       await expect(second.create().getSourceCoordination("user-2")).resolves.toMatchObject({
         sourceTrackerIds: ["source-2"],
       });
+    });
+
+    it("restores display fallback after an explicitly selected player stops and restarts", async () => {
+      const { tracker, create, player, findTrackers } = await setup();
+      const run = { userId: "user-1", trackerId: "player", runId: "old-run" };
+      vi.spyOn(player, "getPlayerRun").mockResolvedValue({ ...run, [Symbol.dispose]: vi.fn() });
+      const validate = vi.spyOn(player, "validatePlayerRun").mockResolvedValue(true);
+      findTrackers.mockResolvedValue([
+        aFakeIndividualTrackersRow({ UserId: "user-1", TrackerId: "player", Status: "active", IsLive: 0 }),
+      ]);
+      await tracker.selectPlayerTracker("user-1", "player");
+      validate.mockResolvedValue(false);
+      findTrackers.mockResolvedValue([]);
+      await expect(create().getSourceCoordination("user-1")).resolves.toMatchObject({ selection: null });
+      findTrackers.mockResolvedValue([
+        aFakeIndividualTrackersRow({ UserId: "user-1", TrackerId: "player", Status: "active", IsLive: 0 }),
+      ]);
+      const restarted = create();
+      await expect(restarted.getSourceCoordination("user-1")).resolves.toMatchObject({
+        selection: { type: "user", trackerId: "player" },
+      });
+      await expect(restarted.getExplicitSelection("user-1")).resolves.toBeNull();
     });
 
     it("binds a previously uninitialized owner before accepting player selection", async () => {

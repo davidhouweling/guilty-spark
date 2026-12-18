@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockInstance } from "vitest";
-import { followNeatQueueContract } from "@guilty-spark/shared/contracts/individual-tracker/follow";
+import {
+  followNeatQueueContract,
+  selectNeatQueueSourceContract,
+} from "@guilty-spark/shared/contracts/individual-tracker/follow";
 import { individualTrackerStartRequestSchema } from "@guilty-spark/shared/contracts/durable-objects/individual-tracker/lifecycle";
 import { createApiRouter } from "../../../base/router";
 import { aFakeDurableObjectNamespaceWith } from "../../../base/fakes/do.fake";
@@ -43,6 +46,86 @@ function post(body: object): Request {
     body: JSON.stringify(body),
   });
 }
+
+describe("POST /api/individual-tracker/manage/select-neatqueue", () => {
+  let userDo: ReturnType<typeof aFakeUserTrackerDOWith>;
+  let env: Env;
+  let services: ReturnType<typeof installFakeServicesWith>;
+  let router: ReturnType<typeof createApiRouter>;
+
+  function select(body: string): Request {
+    return new Request("http://localhost/api/individual-tracker/manage/select-neatqueue", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+    });
+  }
+
+  beforeEach(() => {
+    userDo = aFakeUserTrackerDOWith();
+    vi.spyOn(userDo, "hasSourceReference").mockResolvedValue(true);
+    vi.spyOn(userDo, "selectSourceReference").mockResolvedValue({ status: "refreshed", [Symbol.dispose]: vi.fn() });
+    env = aFakeEnvWith({ USER_TRACKER_DO: aFakeDurableObjectNamespaceWith(userDo) });
+    services = installFakeServicesWith({ env });
+    vi.spyOn(services.authService, "validateSession").mockResolvedValue(aFakeAuthSessionWith({ userId: "owner" }));
+    router = createApiRouter();
+    individualTrackerRoutesRegisterHandler(router, () => services);
+  });
+
+  it("selects an owned registered source using the session identity", async () => {
+    const ownerId = vi.spyOn(env.USER_TRACKER_DO, "idFromName");
+    const response = await router.fetch(select(JSON.stringify({ trackerId: "source", userId: "other" })), env);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(await selectNeatQueueSourceContract.fromResponse(response)).toEqual({ success: true });
+    expect(ownerId).toHaveBeenCalledWith("owner");
+    expect(userDo.initializeOwner).toHaveBeenCalledWith("owner");
+    expect(userDo.hasSourceReference).toHaveBeenCalledWith("owner", "source");
+    expect(userDo.selectSourceReference).toHaveBeenCalledExactlyOnceWith("owner", "source");
+    expect(userDo.addSourceReference).not.toHaveBeenCalled();
+    expect(userDo.selectPlayerTracker).not.toHaveBeenCalled();
+  });
+
+  it("rejects requests without a session", async () => {
+    vi.spyOn(services.authService, "validateSession").mockResolvedValue(null);
+    const response = await router.fetch(select(JSON.stringify({ trackerId: "source" })), env);
+    expect(response.status).toBe(401);
+    expect(userDo.initializeOwner).not.toHaveBeenCalled();
+  });
+
+  it.each(["{", "{}", JSON.stringify({ trackerId: "  " })])("rejects malformed or invalid input", async (body) => {
+    expect((await router.fetch(select(body), env)).status).toBe(400);
+    expect(userDo.initializeOwner).not.toHaveBeenCalled();
+  });
+
+  it("rejects a source not registered to the authenticated owner", async () => {
+    vi.spyOn(userDo, "hasSourceReference").mockResolvedValue(false);
+    const response = await router.fetch(select(JSON.stringify({ trackerId: "other-source" })), env);
+    expect(response.status).toBe(404);
+    expect(userDo.selectSourceReference).not.toHaveBeenCalled();
+  });
+
+  it.each(["refresh-failed", "sync-failed"] as const)("reports a saved selection if %s", async (status) => {
+    vi.spyOn(userDo, "selectSourceReference").mockResolvedValue({
+      status,
+      error: "unavailable",
+      [Symbol.dispose]: vi.fn(),
+    });
+    const response = await router.fetch(select(JSON.stringify({ trackerId: "source" })), env);
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({
+      error: "Source selection saved, but the directory update failed. Check your trackers.",
+    });
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+  });
+
+  it("reports selection failures without claiming the selection was saved", async () => {
+    vi.spyOn(userDo, "selectSourceReference").mockRejectedValue(new Error("storage unavailable"));
+    const response = await router.fetch(select(JSON.stringify({ trackerId: "source" })), env);
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: "Failed to select source tracker" });
+  });
+});
 
 describe("POST /api/individual-tracker/manage/follow-neatqueue", () => {
   let userDo: ReturnType<typeof aFakeUserTrackerDOWith>;
