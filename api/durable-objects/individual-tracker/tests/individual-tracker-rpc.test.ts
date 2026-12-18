@@ -8,6 +8,13 @@ const configPath = fileURLToPath(new URL("./individual-tracker-rpc.wrangler.json
 const runSchema = z.object({ userId: z.string(), trackerId: z.string(), runId: z.string().min(1) });
 const runsSchema = z.looseObject({ first: runSchema, second: runSchema });
 const boundarySchema = z.object({ status: z.number(), denials: z.record(z.string(), z.string()) });
+const selectionSchema = z.looseObject({
+  first: runSchema,
+  other: runSchema,
+  second: runSchema,
+  foreignOwnerError: z.string(),
+  missingTrackerError: z.string(),
+});
 
 it("supports player run RPC and preserves the Workers lifecycle boundary", async () => {
   vi.useRealTimers();
@@ -52,6 +59,34 @@ it("supports player run RPC and preserves the Workers lifecycle boundary", async
       messageRan: true,
       closeRan: true,
     });
+  } finally {
+    await worker.stop();
+  }
+}, 30_000);
+
+it("binds a user selection to the actual owned player run across restarts", async () => {
+  vi.useRealTimers();
+  const worker = await unstable_dev(scriptPath, { config: configPath, logLevel: "error", persist: false });
+  try {
+    const result = selectionSchema.parse(await (await worker.fetch("http://localhost/selection")).json());
+    expect(result).toMatchObject({
+      startStatus: 200,
+      otherStartStatus: 200,
+      first: { userId: "rpc-owner", trackerId: "rpc-tracker" },
+      other: { userId: "other", trackerId: "rpc-tracker" },
+      selected: { status: "refreshed" },
+      firstSelection: { type: "user", run: result.first },
+      afterRejected: { type: "user", run: result.first },
+      restartStatus: 200,
+      afterRestart: null,
+      reselected: { status: "refreshed" },
+      secondSelection: { type: "user", run: result.second },
+    });
+    expect(result.foreignOwnerError).toContain("owner mismatch");
+    expect(result.missingTrackerError).toContain("run is unavailable");
+    expect(result.first.runId).not.toBe(result.other.runId);
+    expect(result.first.runId).not.toBe(result.second.runId);
+    expect(result.second).toMatchObject({ userId: "rpc-owner", trackerId: "rpc-tracker" });
   } finally {
     await worker.stop();
   }

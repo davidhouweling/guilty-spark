@@ -1,10 +1,27 @@
 import { IndividualTrackerDO } from "../individual-tracker-do";
+import { UserTrackerDO } from "../../user-tracker/user-tracker-do";
+import type { UserTrackerInternalState } from "../../user-tracker/types";
 
 export { IndividualTrackerDO };
+
+const userId = "rpc-owner";
+const trackerId = "rpc-tracker";
 
 export class TestUserTrackerDO {
   fetch(): Response {
     return new Response();
+  }
+}
+
+export class SelectionUserTrackerDO extends UserTrackerDO {
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    void ctx.blockConcurrencyWhile(async () =>
+      ctx.storage.put("userTrackerState", {
+        state: { userId, lastUpdateTime: "2026-01-01T00:00:00.000Z" },
+        viewState: null,
+      } satisfies UserTrackerInternalState),
+    );
   }
 }
 
@@ -35,21 +52,67 @@ export class TestLifecycleTrackerDO extends IndividualTrackerDO {
 
 interface TestEnv extends Env {
   LIFECYCLE_TRACKER_DO: DurableObjectNamespace<TestLifecycleTrackerDO>;
+  SELECTION_USER_TRACKER_DO: DurableObjectNamespace<SelectionUserTrackerDO>;
 }
 
-const userId = "rpc-owner";
-const trackerId = "rpc-tracker";
-
-async function start(stub: DurableObjectStub<IndividualTrackerDO>): Promise<Response> {
+async function start(stub: DurableObjectStub<IndividualTrackerDO>, owner = userId): Promise<Response> {
   return await stub.fetch("http://do/start", {
     method: "POST",
     body: JSON.stringify({
-      userId,
+      userId: owner,
       trackerId,
       xuid: "123",
       gamertag: "Player",
       searchStartTime: new Date().toISOString(),
     }),
+  });
+}
+
+async function selection(env: TestEnv): Promise<Response> {
+  await env.DB.exec("CREATE TABLE IF NOT EXISTS IndividualTrackers (UserId TEXT, CreatedAt TEXT)");
+  await env.DB.exec("CREATE TABLE IF NOT EXISTS IndividualTrackerProfiles (UserId TEXT, CreatedAt TEXT)");
+  const player = env.INDIVIDUAL_TRACKER_DO.getByName(`${userId}:${trackerId}`);
+  const otherPlayer = env.INDIVIDUAL_TRACKER_DO.getByName(`other:${trackerId}`);
+  const user = env.SELECTION_USER_TRACKER_DO.getByName(userId);
+  const startStatus = (await start(player)).status;
+  const otherStartStatus = (await start(otherPlayer, "other")).status;
+  const first = await player.getPlayerRun(userId, trackerId);
+  const other = await otherPlayer.getPlayerRun("other", trackerId);
+  const selected = await user.selectPlayerTracker(userId, trackerId);
+  const firstSelection = await user.getExplicitSelection(userId);
+  let foreignOwnerError = "";
+  let missingTrackerError = "";
+  try {
+    await user.selectPlayerTracker("other", trackerId);
+  } catch (error) {
+    foreignOwnerError = String(error);
+  }
+  try {
+    await user.selectPlayerTracker(userId, "missing");
+  } catch (error) {
+    missingTrackerError = String(error);
+  }
+  const afterRejected = await user.getExplicitSelection(userId);
+  const restartStatus = (await start(player)).status;
+  const second = await player.getPlayerRun(userId, trackerId);
+  const afterRestart = await user.getExplicitSelection(userId);
+  const reselected = await user.selectPlayerTracker(userId, trackerId);
+  const secondSelection = await user.getExplicitSelection(userId);
+  return Response.json({
+    startStatus,
+    otherStartStatus,
+    first,
+    other,
+    selected,
+    firstSelection,
+    foreignOwnerError,
+    missingTrackerError,
+    afterRejected,
+    restartStatus,
+    second,
+    afterRestart,
+    reselected,
+    secondSelection,
   });
 }
 
@@ -178,6 +241,9 @@ export default {
     switch (new URL(request.url).pathname) {
       case "/runs": {
         return await runIdentity(stub);
+      }
+      case "/selection": {
+        return await selection(env);
       }
       case "/boundary": {
         return await boundary(env);

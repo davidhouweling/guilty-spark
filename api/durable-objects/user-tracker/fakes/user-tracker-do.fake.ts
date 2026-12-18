@@ -102,6 +102,12 @@ export function aFakeUserTrackerDOWith(opts: FakeUserTrackerDOOpts = {}): FakeUs
     getSourceCoordination: vi.fn<FakeUserTrackerDO["getSourceCoordination"]>(() => {
       throw new Error("Source coordination not supported in fake");
     }),
+    selectPlayerTracker: vi.fn<FakeUserTrackerDO["selectPlayerTracker"]>(() => {
+      throw new Error("Player selection not supported in fake");
+    }),
+    getExplicitSelection: vi.fn<FakeUserTrackerDO["getExplicitSelection"]>(() => {
+      throw new Error("Selection not supported in fake");
+    }),
     connect: (): Socket => {
       throw new Error("Socket connections not supported in fake");
     },

@@ -210,6 +210,97 @@ describe("UserTrackerDO", () => {
     ).toMatchObject({ directory: { trackers: [] } });
   });
 
+  it.each(["lookup", "error context", "new owner"])("handles a queued retry during %s", async (phase) => {
+    const harness = aPersistentStateHarness();
+    const services = installFakeServicesWith({ env });
+    const logError = vi.spyOn(services.logService, "error");
+    const lookupError = new Error("owner lookup unavailable");
+    const lookupStarted = Promise.withResolvers<undefined>();
+    const releaseLookup = Promise.withResolvers<undefined>();
+    const get = harness.state.storage.get.bind(harness.state.storage);
+    let remainingReads = 0;
+    let errorContextPending = false;
+    vi.spyOn(harness.state.storage, "get").mockImplementation((async (key: string) => {
+      if (key === USER_TRACKER_STATE_KEY && remainingReads > 0 && --remainingReads === 0) {
+        if (phase !== "lookup") {
+          errorContextPending = true;
+          throw lookupError;
+        }
+        lookupStarted.resolve(undefined);
+        await releaseLookup.promise;
+        throw lookupError;
+      }
+      if (key === USER_TRACKER_STATE_KEY && errorContextPending) {
+        errorContextPending = false;
+        lookupStarted.resolve(undefined);
+        await releaseLookup.promise;
+      }
+      return await get(key);
+    }) as DurableObjectStorage["get"]);
+    const findTrackers = vi
+      .spyOn(services.databaseService, "findIndividualTrackersByUserId")
+      .mockImplementationOnce(async () => {
+        remainingReads = 2;
+        return await Promise.resolve([]);
+      })
+      .mockResolvedValue([]);
+    const tracker = new UserTrackerDO(harness.state, env, () => services, webSocketAdapter);
+    const initial = tracker.fetch(new Request("http://do/view-state?userId=user-1"));
+    await lookupStarted.promise;
+    const newer = phase === "new owner" ? tracker.fetch(new Request("http://do/view-state?userId=user-2")) : undefined;
+    if (newer == null) {
+      const nudge = await tracker.fetch(
+        new Request("http://do/nudge", {
+          method: "POST",
+          body: JSON.stringify({ userId: "user-1", trackerId: "player", lastUpdateTime: "2026-12-17T00:00:00Z" }),
+        }),
+      );
+      expect(nudge.status).toBe(200);
+    } else {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    releaseLookup.resolve(undefined);
+    const owner = newer == null ? "user-1" : "user-2";
+    expect((await userTrackerViewStateContract.fromResponse(await initial)).state?.userId ?? null).toBe(
+      newer == null ? owner : null,
+    );
+    if (newer != null) {
+      expect((await userTrackerViewStateContract.fromResponse(await newer)).state?.userId).toBe(owner);
+    }
+    expect(findTrackers.mock.calls.map(([userId]) => userId)).toEqual(["user-1", owner]);
+    expect(harness.persistedStorage.get(USER_TRACKER_STATE_KEY)).toMatchObject({ state: { userId: owner } });
+    expect(webSocketAdapter.broadcasts).toHaveLength(1);
+    expect(logError.mock.calls.some(([error]) => error === lookupError)).toBe(true);
+  });
+
+  it("reports an owner lookup failure when no refresh is queued", async () => {
+    const harness = aPersistentStateHarness();
+    const services = installFakeServicesWith({ env });
+    const logError = vi.spyOn(services.logService, "error");
+    const lookupError = new Error("owner lookup unavailable");
+    const get = harness.state.storage.get.bind(harness.state.storage);
+    let remainingReads = 0;
+    vi.spyOn(harness.state.storage, "get").mockImplementation((async (key: string) => {
+      if (key === USER_TRACKER_STATE_KEY && remainingReads > 0 && --remainingReads === 0) {
+        throw lookupError;
+      }
+      return await get(key);
+    }) as DurableObjectStorage["get"]);
+    vi.spyOn(services.databaseService, "findIndividualTrackersByUserId")
+      .mockImplementationOnce(async () => {
+        remainingReads = 2;
+        return await Promise.resolve([]);
+      })
+      .mockResolvedValue([]);
+    const tracker = new UserTrackerDO(harness.state, env, () => services, webSocketAdapter);
+    expect((await tracker.fetch(new Request("http://do/view-state?userId=user-1"))).status).toBe(500);
+    expect(harness.persistedStorage.has(USER_TRACKER_STATE_KEY)).toBe(false);
+    expect(logError.mock.calls.some(([error]) => error === lookupError)).toBe(true);
+    expect(webSocketAdapter.broadcasts).toHaveLength(0);
+    const retry = await tracker.fetch(new Request("http://do/view-state?userId=user-2"));
+    expect((await userTrackerViewStateContract.fromResponse(retry)).state?.userId).toBe("user-2");
+  });
+
   it("keeps a newer queued owner when the first projection is superseded", async () => {
     const harness = aPersistentStateHarness();
     const services = installFakeServicesWith({ env });
@@ -2588,6 +2679,7 @@ describe("UserTrackerDO", () => {
       create: () => UserTrackerDO;
       harness: PersistentStateHarness;
       findTrackers: MockInstance<DatabaseService["findIndividualTrackersByUserId"]>;
+      player: ReturnType<typeof aFakeIndividualTrackerDOWith>;
     }> {
       const harness = aPersistentStateHarness();
       const sourceOne = aFakeIndividualTrackerDOWith({
@@ -2617,8 +2709,92 @@ describe("UserTrackerDO", () => {
       const tracker = create();
       const response = await tracker.fetch(new Request(`http://do/view-state?userId=${userId}`));
       expect(response.status).toBe(200);
-      return { tracker, create, harness, findTrackers };
+      return { tracker, create, harness, findTrackers, player };
     }
+
+    it("does not grant explicit authority to legacy live or first-active display choices", async () => {
+      const { tracker, findTrackers } = await setup();
+      findTrackers.mockResolvedValue([
+        aFakeIndividualTrackersRow({ UserId: "user-1", TrackerId: "player", Status: "active", IsLive: 1 }),
+      ]);
+      await expect(tracker.getSourceCoordination("user-1")).resolves.toMatchObject({
+        selection: { type: "user", trackerId: "player" },
+      });
+      await expect(tracker.getExplicitSelection("user-1")).resolves.toBeNull();
+      findTrackers.mockResolvedValue([
+        aFakeIndividualTrackersRow({ UserId: "user-1", TrackerId: "player", Status: "active", IsLive: 0 }),
+      ]);
+      await expect(tracker.getSourceCoordination("user-1")).resolves.toMatchObject({
+        selection: { type: "user", trackerId: "player" },
+      });
+      await expect(tracker.getExplicitSelection("user-1")).resolves.toBeNull();
+    });
+
+    it("keeps the previous source choice when player capture fails", async () => {
+      const { tracker, player } = await setup();
+      await tracker.addSourceReference("user-1", "source-1");
+      await tracker.selectSourceReference("user-1", "source-1");
+      vi.spyOn(player, "getPlayerRun").mockRejectedValueOnce(new Error("capture unavailable"));
+      await expect(tracker.selectPlayerTracker("user-1", "player")).rejects.toThrow("capture unavailable");
+      await expect(tracker.getExplicitSelection("user-1")).resolves.toEqual({
+        type: "neatqueue",
+        trackerId: "source-1",
+      });
+    });
+
+    it("persists an explicit player run and switches between player and source choices", async () => {
+      const { tracker, create, player } = await setup();
+      const run = { userId: "user-1", trackerId: "player", runId: "run-1" };
+      vi.spyOn(player, "getPlayerRun").mockResolvedValue({ ...run, [Symbol.dispose]: vi.fn() });
+      const validate = vi.spyOn(player, "validatePlayerRun").mockResolvedValue(true);
+      await tracker.addSourceReference("user-1", "source-1");
+      await tracker.selectSourceReference("user-1", "source-1");
+      await expect(create().getExplicitSelection("user-1")).resolves.toEqual({
+        type: "neatqueue",
+        trackerId: "source-1",
+      });
+      await tracker.selectPlayerTracker("user-1", "player");
+      await expect(create().getExplicitSelection("user-1")).resolves.toEqual({ type: "user", run });
+      expect(validate).toHaveBeenCalledWith(run);
+      await tracker.selectSourceReference("user-1", "source-1");
+      await expect(create().getExplicitSelection("user-1")).resolves.toEqual({
+        type: "neatqueue",
+        trackerId: "source-1",
+      });
+      await tracker.removeSourceReference("user-1", "source-1");
+      await expect(create().getExplicitSelection("user-1")).resolves.toBeNull();
+    });
+
+    it("fails closed for stopped, replaced or unavailable selected runs without rebinding", async () => {
+      const { tracker, create, player } = await setup();
+      const run = { userId: "user-1", trackerId: "player", runId: "old-run" };
+      const capture = vi.spyOn(player, "getPlayerRun").mockResolvedValue({ ...run, [Symbol.dispose]: vi.fn() });
+      const validate = vi.spyOn(player, "validatePlayerRun").mockResolvedValue(false);
+      await tracker.selectPlayerTracker("user-1", "player");
+      await expect(create().getExplicitSelection("user-1")).resolves.toBeNull();
+      expect(capture).toHaveBeenCalledTimes(1);
+      validate.mockRejectedValueOnce(new Error("run unavailable"));
+      await expect(tracker.getExplicitSelection("user-1")).rejects.toThrow("run unavailable");
+      capture.mockResolvedValueOnce(null);
+      await expect(tracker.selectPlayerTracker("user-1", "player")).rejects.toThrow("run is unavailable");
+      await expect(tracker.getExplicitSelection("user-1")).resolves.toBeNull();
+    });
+
+    it("rejects wrong owners and serializes simultaneous player and source choices", async () => {
+      const { tracker, player } = await setup();
+      const run = { userId: "user-1", trackerId: "player", runId: "run-1" };
+      vi.spyOn(player, "getPlayerRun").mockResolvedValue({ ...run, [Symbol.dispose]: vi.fn() });
+      await tracker.addSourceReference("user-1", "source-1");
+      await expect(tracker.selectPlayerTracker("user-2", "player")).rejects.toThrow("owner mismatch");
+      await expect(tracker.getExplicitSelection("user-2")).rejects.toThrow("owner mismatch");
+      const playerChoice = tracker.selectPlayerTracker("user-1", "player");
+      const sourceChoice = tracker.selectSourceReference("user-1", "source-1");
+      await Promise.all([playerChoice, sourceChoice]);
+      await expect(tracker.getExplicitSelection("user-1")).resolves.toEqual({
+        type: "neatqueue",
+        trackerId: "source-1",
+      });
+    });
 
     it("persists references and selection across reloads and directory refreshes", async () => {
       const { tracker, create } = await setup();
@@ -2649,6 +2825,8 @@ describe("UserTrackerDO", () => {
         create: () => UserTrackerDO;
         harness: PersistentStateHarness;
         sourceFetch: MockInstance<ReturnType<typeof aFakeIndividualTrackerDOWith>["fetch"]>;
+        playerFetch: MockInstance<ReturnType<typeof aFakeIndividualTrackerDOWith>["fetch"]>;
+        logError: MockInstance<ReturnType<typeof aFakeLogServiceWith>["error"]>;
         localEnv: Env;
         idFromName: MockInstance<Env["INDIVIDUAL_TRACKER_DO"]["idFromName"]>;
       }> {
@@ -2656,6 +2834,7 @@ describe("UserTrackerDO", () => {
         const player = aFakeIndividualTrackerDOWith({
           viewStateResponse: { state: aFakeIndividualTrackerViewStateWith({ trackerId: "player" }) },
         });
+        const playerFetch = vi.spyOn(player, "fetch");
         const source = aFakeIndividualTrackerDOWith();
         const secondSource = aFakeIndividualTrackerDOWith({
           viewStateResponse: { state: aFakeIndividualTrackerViewStateWith({ trackerId: "source-2", gamertag: null }) },
@@ -2694,6 +2873,7 @@ describe("UserTrackerDO", () => {
         });
         const localEnv = aFakeEnvWith({ INDIVIDUAL_TRACKER_DO: namespace });
         const services = installFakeServicesWith({ env: localEnv });
+        const logError = vi.spyOn(services.logService, "error");
         vi.spyOn(services.databaseService, "findIndividualTrackersByUserId").mockResolvedValue(
           withPlayer
             ? [
@@ -2712,7 +2892,7 @@ describe("UserTrackerDO", () => {
         const tracker = create();
         expect((await tracker.fetch(new Request("http://do/view-state?userId=user-1"))).status).toBe(200);
         await tracker.addSourceReference("user-1", "source");
-        return { tracker, create, harness, sourceFetch, localEnv, idFromName };
+        return { tracker, create, harness, sourceFetch, playerFetch, logError, localEnv, idFromName };
       }
       it("projects mixed entries and selected source without exposing Discord identities", async () => {
         const { tracker, idFromName } = await setupProjection();
@@ -2858,6 +3038,111 @@ describe("UserTrackerDO", () => {
             viewState: { directory: { liveTrackerId: "player", trackers: [{ trackerId: "player", isLive: true }] } },
           });
         });
+      });
+      it.each(["resolves", "rejects", "later"] as const)("preserves nudges: %s", async (outcome) => {
+        const { tracker, harness, sourceFetch, playerFetch, logError } = await setupProjection();
+        const lookupError = new Error("owner lookup unavailable");
+        vi.spyOn(harness.state, "getWebSockets").mockReturnValue([aFakeWebSocket()]);
+        const write = vi.spyOn(harness.state.storage, "put");
+        const get = harness.state.storage.get.bind(harness.state.storage);
+        const lookupStarted = Promise.withResolvers<undefined>();
+        const releaseLookup = Promise.withResolvers<undefined>();
+        let delayNextStateRead = false;
+        vi.spyOn(harness.state.storage, "get").mockImplementation((async (key: string) => {
+          if (key === USER_TRACKER_STATE_KEY && delayNextStateRead) {
+            delayNextStateRead = false;
+            lookupStarted.resolve(undefined);
+            await releaseLookup.promise;
+            if (outcome !== "resolves") {
+              throw lookupError;
+            }
+          }
+          return await get(key);
+        }) as DurableObjectStorage["get"]);
+        playerFetch.mockClear();
+        playerFetch.mockImplementation(
+          async () =>
+            await Promise.resolve(
+              individualTrackerViewStateContract.toResponse({
+                state: aFakeIndividualTrackerViewStateWith({
+                  trackerId: "player",
+                  lastUpdateTime: "2026-12-17T01:00:00.000Z",
+                }),
+              }),
+            ),
+        );
+        sourceFetch.mockImplementationOnce(async () => {
+          delayNextStateRead = true;
+          return await Promise.resolve(
+            individualTrackerViewStateContract.toResponse({
+              state: aFakeIndividualTrackerViewStateWith({
+                trackerId: "source",
+                gamertag: null,
+                displayName: "Stale source",
+              }),
+            }),
+          );
+        });
+        const nudge = async (trackerId: string): Promise<Response> =>
+          await tracker.fetch(
+            new Request("http://do/nudge", {
+              method: "POST",
+              body: JSON.stringify({ userId: "user-1", trackerId, lastUpdateTime: "2026-12-17T00:00:00Z" }),
+            }),
+          );
+        expect((await nudge("player")).status).toBe(200);
+        await lookupStarted.promise;
+        if (outcome !== "later") {
+          expect((await nudge("source")).status).toBe(200);
+        }
+        releaseLookup.resolve(undefined);
+        if (outcome === "later") {
+          await vi.waitFor(() => {
+            expect(logError.mock.calls.some(([error]) => error === lookupError)).toBe(true);
+          });
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          expect((await nudge("source")).status).toBe(200);
+        }
+        await vi.waitFor(() => {
+          expect(harness.persistedStorage.get(USER_TRACKER_STATE_KEY)).toMatchObject({
+            viewState: {
+              directory: {
+                liveTrackerId: "player",
+                trackers: [{ lastUpdateTime: "2026-12-17T01:00:00.000Z" }, { displayName: "Finals" }],
+              },
+            },
+          });
+        });
+        expect(JSON.stringify(write.mock.calls)).not.toContain("Stale source");
+        expect(JSON.stringify(webSocketAdapter.broadcasts)).not.toContain("Stale source");
+        expect(
+          playerFetch.mock.calls.filter(([input]) => typeof input === "string" && input.includes("/view-state")),
+        ).toHaveLength(2);
+        if (outcome !== "resolves") {
+          expect(logError.mock.calls.some(([error]) => error === lookupError)).toBe(true);
+        }
+      });
+      it("does not overwrite a different owner discovered before publication", async () => {
+        const { create, harness, sourceFetch } = await setupProjection();
+        const tracker = create();
+        const write = vi.spyOn(harness.state.storage, "put");
+        const broadcastCount = webSocketAdapter.broadcasts.length;
+        sourceFetch.mockImplementationOnce(async () => {
+          harness.persistedStorage.set(USER_TRACKER_STATE_KEY, {
+            state: { userId: "user-2", lastUpdateTime: "2026-01-01T00:00:00.000Z" },
+            viewState: null,
+          });
+          return await Promise.resolve(
+            individualTrackerViewStateContract.toResponse({
+              state: aFakeIndividualTrackerViewStateWith({ trackerId: "source", gamertag: null }),
+            }),
+          );
+        });
+        const response = await tracker.fetch(new Request("http://do/view-state?userId=user-1"));
+        expect(response.status).toBe(500);
+        expect(harness.persistedStorage.get(USER_TRACKER_STATE_KEY)).toMatchObject({ state: { userId: "user-2" } });
+        expect(write).not.toHaveBeenCalled();
+        expect(webSocketAdapter.broadcasts).toHaveLength(broadcastCount);
       });
       it("broadcasts mutations to connected clients and starts and stops the alarm", async () => {
         const { tracker, harness } = await setupProjection(false);
@@ -3023,6 +3308,8 @@ describe("UserTrackerDO", () => {
       await expect(first.tracker.getSourceCoordination("user-2")).rejects.toThrow("owner mismatch");
       const uninitialized = new UserTrackerDO(aPersistentStateHarness().state, env, installFakeServicesWith);
       await expect(uninitialized.addSourceReference("user-1", "source-3")).rejects.toThrow("not initialized");
+      await expect(uninitialized.selectPlayerTracker("user-1", "player")).rejects.toThrow("not initialized");
+      await expect(uninitialized.getExplicitSelection("user-1")).rejects.toThrow("not initialized");
       await expect(first.create().getSourceCoordination("user-1")).resolves.toMatchObject({
         sourceTrackerIds: ["source-1"],
       });
