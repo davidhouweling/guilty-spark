@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { trackerDirectoryContract, trackerDirectoryMessageContract } from "../follow";
+import {
+  followNeatQueueContract,
+  followNeatQueueRequestSchema,
+  trackerDirectoryContract,
+  trackerDirectoryMessageContract,
+} from "../follow";
 import type { TrackerDirectoryResponse } from "../follow";
 
 const validEntry = {
@@ -39,6 +44,21 @@ const validDirectory: TrackerDirectoryResponse = {
   liveTrackerId: "t1",
   streamerSettings: {},
 };
+
+describe("follow NeatQueue contracts", () => {
+  it("accepts discovery identity without accepting client ownership or source details", () => {
+    expect(
+      followNeatQueueRequestSchema.parse({
+        guildId: "123",
+        queueNumber: 5,
+        trackerStartedAt: "session",
+        userId: "another-user",
+        title: "forged",
+      }),
+    ).toEqual({ guildId: "123", queueNumber: 5, trackerStartedAt: "session" });
+    expect(followNeatQueueContract.parse({ trackerId: "source-tracker" })).toEqual({ trackerId: "source-tracker" });
+  });
+});
 
 describe("trackerDirectoryContract", () => {
   it("parses a valid directory response", () => {
