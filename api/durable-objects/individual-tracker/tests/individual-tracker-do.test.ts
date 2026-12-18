@@ -55,6 +55,18 @@ import {
 } from "../fakes/individual-tracker-do.fake";
 import { aFakeIndividualTrackersRow } from "../../../services/database/fakes/database.fake";
 
+vi.mock("cloudflare:workers", () => ({
+  DurableObject: class {
+    protected readonly ctx: DurableObjectState;
+    protected readonly env: Env;
+
+    constructor(ctx: DurableObjectState, env: Env) {
+      this.ctx = ctx;
+      this.env = env;
+    }
+  },
+}));
+
 const aFakeWinMatchStats = (): ReturnType<typeof aFakeMatchStatsWith> =>
   aFakeMatchStatsWith({
     MatchInfo: { ...aFakeMatchStatsWith().MatchInfo, GameVariantCategory: GameVariantCategory.MultiplayerSlayer },

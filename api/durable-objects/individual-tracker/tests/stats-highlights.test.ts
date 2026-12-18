@@ -20,6 +20,18 @@ import {
   aFakeIndividualTrackerMatchSummaryWith,
 } from "../fakes/individual-tracker-do.fake";
 
+vi.mock("cloudflare:workers", () => ({
+  DurableObject: class {
+    protected readonly ctx: DurableObjectState;
+    protected readonly env: Env;
+
+    constructor(ctx: DurableObjectState, env: Env) {
+      this.ctx = ctx;
+      this.env = env;
+    }
+  },
+}));
+
 const lastPersistedState = (
   spy: MockInstance<(key: string, value: IndividualTrackerInternalState) => Promise<void>>,
 ): IndividualTrackerInternalState => {

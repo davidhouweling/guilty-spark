@@ -1,4 +1,6 @@
 import * as Sentry from "@sentry/cloudflare";
+// eslint-disable-next-line import-x/no-unresolved -- Workers runtime built-in
+import { DurableObject } from "cloudflare:workers";
 import { addMilliseconds, compareAsc, differenceInHours, differenceInMinutes, differenceInSeconds } from "date-fns";
 import { z } from "zod";
 import { MatchType } from "halo-infinite-api";
@@ -543,10 +545,8 @@ interface ManualSeriesEnrichmentData {
   linkedIdentityByXuid: Map<string, string | null>;
 }
 
-export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBranded {
-  __DURABLE_OBJECT_BRAND = undefined as never;
+export class IndividualTrackerDO extends DurableObject<Env> {
   private readonly state: DurableObjectState;
-  private readonly env: Env;
   private readonly services: Services;
   private readonly logService: LogService;
   private readonly webSocketAdapter: WebSocketHibernationAdapter;
@@ -567,15 +567,15 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     installServices = installServicesImpl,
     webSocketAdapter: WebSocketHibernationAdapter = new CloudflareWebSocketHibernationAdapter(),
   ) {
+    super(state, env);
     this.state = state;
-    this.env = env;
 
     this.services = installServices({ env });
     this.logService = this.services.logService;
     this.webSocketAdapter = webSocketAdapter;
   }
 
-  async fetch(request: Request): Promise<Response> {
+  public override async fetch(request: Request): Promise<Response> {
     const operation = Sentry.withScope(async () => {
       const url = new URL(request.url);
       const action = url.pathname.split("/").pop();
@@ -592,46 +592,46 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       try {
         switch (action) {
           case "start": {
-            return await this.withStateLock(async () => this.handleStartAndImport(request));
+            return await this.#withStateLock(async () => this.#handleStartAndImport(request));
           }
           case "stop": {
-            return await this.withStateLock(async () => this.handleStop());
+            return await this.#withStateLock(async () => this.#handleStop());
           }
           case "status": {
-            return await this.handleStatus();
+            return await this.#handleStatus();
           }
           case "view-state": {
-            return await this.handleViewState(request);
+            return await this.#handleViewState(request);
           }
           case "select-matches": {
-            return await this.withStateLock(async () => this.handleSelectMatches(request));
+            return await this.#withStateLock(async () => this.#handleSelectMatches(request));
           }
           case "start-series": {
-            return await this.withStateLock(async () => this.handleStartSeries(request));
+            return await this.#withStateLock(async () => this.#handleStartSeries(request));
           }
           case "follow-series": {
-            return await this.withStateLock(async () => this.handleFollowSeries(request));
+            return await this.#withStateLock(async () => this.#handleFollowSeries(request));
           }
           case "followed-terminal": {
-            return await this.withStateLock(async () => this.handleFollowedTerminal(request));
+            return await this.#withStateLock(async () => this.#handleFollowedTerminal(request));
           }
           case "end-series": {
-            return await this.withStateLock(async () => this.handleEndSeries());
+            return await this.#withStateLock(async () => this.#handleEndSeries());
           }
           case "edit-series": {
-            return await this.withStateLock(async () => this.handleEditSeries(request));
+            return await this.#withStateLock(async () => this.#handleEditSeries(request));
           }
           case "resume-series": {
-            return await this.withStateLock(async () => this.handleResumeSeries());
+            return await this.#withStateLock(async () => this.#handleResumeSeries());
           }
           case "refresh": {
-            return await this.withStateLock(async () => this.handleRefresh());
+            return await this.#withStateLock(async () => this.#handleRefresh());
           }
           case "nudge": {
-            return await this.withStateLock(async () => this.handleNudge(request));
+            return await this.#withStateLock(async () => this.#handleNudge(request));
           }
           case "websocket": {
-            return await this.handleWebSocket(request);
+            return await this.#handleWebSocket(request);
           }
           case undefined: {
             return new Response("Bad Request", { status: 400 });
@@ -665,7 +665,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
   // silently overwrite the other's changes since state is a single JSON blob with no CAS.
   // A plain promise-chain mutex (not blockConcurrencyWhile) so only callers that opt in via this
   // method wait on each other; read-only fetch actions never touch writeQueue and run immediately.
-  private async withStateLock<T>(fn: () => Promise<T>): Promise<T> {
+  async #withStateLock<T>(fn: () => Promise<T>): Promise<T> {
     const runAfterPrevious = this.writeQueue.then(fn, fn);
     this.writeQueue = runAfterPrevious.then(
       () => undefined,
@@ -677,8 +677,8 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
   // Internal, dormant selection primitives. Results describe the run at this read,
   // not a lease across subsequent I/O; consumers must fail closed on RPC errors.
   public async getPlayerRun(userId: string, trackerId: string): Promise<PlayerTrackerRun | null> {
-    return await this.withStateLock(async () => {
-      const state = await this.getState();
+    return await this.#withStateLock(async () => {
+      const state = await this.#getState();
       if (
         state?.type !== "user" ||
         state.userId !== userId ||
@@ -701,16 +701,16 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return current.runId === run.runId;
   }
 
-  async alarm(): Promise<void> {
-    await this.withStateLock(async () => this.runAlarm());
+  public override async alarm(): Promise<void> {
+    await this.#withStateLock(async () => this.#runAlarm());
   }
 
-  private async runAlarm(): Promise<void> {
+  async #runAlarm(): Promise<void> {
     await Sentry.withScope(async () => {
       Sentry.setTag("durableObject", "IndividualTrackerDO");
       Sentry.setTag("method", "alarm");
 
-      const trackerState = await this.getState();
+      const trackerState = await this.#getState();
       if (trackerState == null) {
         return;
       }
@@ -724,7 +724,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
 
       if (trackerState.status === "stopped") {
         if (trackerState.type !== "neatqueue") {
-          await this.retryRegistryStop(trackerState);
+          await this.#retryRegistryStop(trackerState);
         }
         return;
       }
@@ -737,7 +737,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
           await this.state.storage.deleteAlarm();
           return;
         }
-        await this.pollAndPersist(trackerState, false, "IndividualTracker source-only alarm poll failed");
+        await this.#pollAndPersist(trackerState, false, "IndividualTracker source-only alarm poll failed");
         return;
       }
 
@@ -772,18 +772,18 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
         trackerState.status = "stopped";
         trackerState.lastUpdateTime = new Date().toISOString();
         await this.state.storage.deleteAlarm();
-        await this.setState(trackerState);
-        await this.broadcastViewState(trackerState);
-        this.closeWebSockets("Tracker idle timeout");
-        await this.retryRegistryStop(trackerState);
+        await this.#setState(trackerState);
+        await this.#broadcastViewState(trackerState);
+        this.#closeWebSockets("Tracker idle timeout");
+        await this.#retryRegistryStop(trackerState);
         return;
       }
 
-      await this.pollAndPersist(trackerState, false, "IndividualTracker alarm poll failed");
+      await this.#pollAndPersist(trackerState, false, "IndividualTracker alarm poll failed");
     });
   }
 
-  private async pollAndPersist(
+  async #pollAndPersist(
     trackerState: IndividualTrackerInternalState,
     broadcastWhenUnchanged: boolean,
     errorContext: string,
@@ -791,20 +791,20 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     let discoveredNewMatch = false;
     if (trackerState.type !== "neatqueue") {
       try {
-        discoveredNewMatch = await this.pollWithMarker(trackerState);
+        discoveredNewMatch = await this.#pollWithMarker(trackerState);
       } catch (error) {
         this.logService.error(error, new Map([["context", errorContext]]));
-        this.handleError(trackerState, error);
+        this.#handleError(trackerState, error);
       }
     }
     const followedSeries = trackerState.activeSeries;
     if (followedSeries?.followedSource != null) {
       const followedSyncOutcome = { contextChangedBeforeHydrationFailure: false };
       try {
-        discoveredNewMatch = (await this.syncFollowedSeries(trackerState, followedSyncOutcome)) || discoveredNewMatch;
+        discoveredNewMatch = (await this.#syncFollowedSeries(trackerState, followedSyncOutcome)) || discoveredNewMatch;
       } catch (error) {
         this.logService.error(error, new Map([["context", "IndividualTracker followed series sync failed"]]));
-        this.handleError(trackerState, error);
+        this.#handleError(trackerState, error);
         discoveredNewMatch =
           followedSyncOutcome.contextChangedBeforeHydrationFailure ||
           followedSeries.endReason === "stopped" ||
@@ -814,35 +814,35 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
 
     const shouldNotifyUserTracker = broadcastWhenUnchanged || discoveredNewMatch;
 
-    await this.setState(trackerState);
+    await this.#setState(trackerState);
     if (shouldNotifyUserTracker) {
-      this.notifyUserTracker(trackerState);
+      this.#notifyUserTracker(trackerState);
     }
     if (shouldNotifyUserTracker) {
-      await this.broadcastViewState(trackerState);
+      await this.#broadcastViewState(trackerState);
     }
     if (trackerState.type === "neatqueue" && trackerState.activeSeries?.followedSource == null) {
       await this.state.storage.deleteAlarm();
       return;
     }
-    await this.state.storage.setAlarm(addMilliseconds(new Date(), this.getNextAlarmInterval(trackerState)).getTime());
+    await this.state.storage.setAlarm(addMilliseconds(new Date(), this.#getNextAlarmInterval(trackerState)).getTime());
   }
 
-  private async syncFollowedSeries(
+  async #syncFollowedSeries(
     state: IndividualTrackerInternalState,
     syncOutcome: { contextChangedBeforeHydrationFailure: boolean },
   ): Promise<boolean> {
     const series = Preconditions.checkExists(state.activeSeries);
     const followed = Preconditions.checkExists(series.followedSource);
     const queue = Preconditions.checkExists(series.queue);
-    const snapshot = await this.lookupFollowedSnapshot(state, series, queue);
+    const snapshot = await this.#lookupFollowedSnapshot(state, series, queue);
     const before = JSON.stringify([series, state.selectedMatchIds]);
     followed.matchIds = [...snapshot.matchIds];
-    this.updateFollowedSeriesContext(series, snapshot);
+    this.#updateFollowedSeriesContext(series, snapshot);
     const contextChanged = before !== JSON.stringify([series, state.selectedMatchIds]);
     let hydration: FollowedMatchHydration;
     try {
-      hydration = await this.hydrateFollowedMatches(state, snapshot.matchIds);
+      hydration = await this.#hydrateFollowedMatches(state, snapshot.matchIds);
     } catch (error) {
       if (contextChanged) {
         state.lastUpdateTime = new Date().toISOString();
@@ -850,13 +850,13 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       }
       throw error;
     }
-    const { summaryChanged, newlyDiscovered } = this.mergeFollowedSummaries(
+    const { summaryChanged, newlyDiscovered } = this.#mergeFollowedSummaries(
       state,
       series,
       followed.matchIds,
       hydration,
     );
-    const totalsChanged = await this.recomputeFollowedTotals(state);
+    const totalsChanged = await this.#recomputeFollowedTotals(state);
     const changed = totalsChanged || summaryChanged || before !== JSON.stringify([series, state.selectedMatchIds]);
     if (changed) {
       state.lastUpdateTime = new Date().toISOString();
@@ -865,19 +865,19 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       state.lastMatchDiscoveredAt = state.lastUpdateTime;
     }
     if (state.type === "neatqueue") {
-      this.resetPollErrors(state);
+      this.#resetPollErrors(state);
     }
     return changed;
   }
 
-  private async lookupFollowedSnapshot(
+  async #lookupFollowedSnapshot(
     state: IndividualTrackerInternalState,
     series: ActiveSeries,
     queue: SeriesQueueIdentity,
   ): Promise<LiveTrackerObserverSnapshot> {
     const followed = Preconditions.checkExists(series.followedSource);
     try {
-      const snapshot = await this.getFollowedSnapshot(queue, series.startedAt);
+      const snapshot = await this.#getFollowedSnapshot(queue, series.startedAt);
       followed.consecutiveLookupFailures = 0;
       return snapshot;
     } catch (error) {
@@ -887,16 +887,13 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
         series.matchIds = [
           ...new Set([...series.matchIds, ...followed.matchIds.filter((id) => state.discoveredMatches[id] != null)]),
         ];
-        this.retireActiveSeries(state);
+        this.#retireActiveSeries(state);
       }
       throw error;
     }
   }
 
-  private async getFollowedSnapshot(
-    queue: SeriesQueueIdentity,
-    startedAt: string,
-  ): Promise<LiveTrackerObserverSnapshot> {
+  async #getFollowedSnapshot(queue: SeriesQueueIdentity, startedAt: string): Promise<LiveTrackerObserverSnapshot> {
     const snapshot = await this.services.liveTrackerService.getObserverSnapshot(queue.guildId, queue.queueNumber);
     if (snapshot == null) {
       throw new Error("Followed live tracker is unavailable");
@@ -910,7 +907,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return snapshot;
   }
 
-  private async hydrateFollowedMatches(
+  async #hydrateFollowedMatches(
     state: IndividualTrackerInternalState,
     matchIds: readonly string[],
   ): Promise<FollowedMatchHydration> {
@@ -934,11 +931,11 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       this.logService,
       new Set(incompleteIds.filter((id) => state.discoveredMatches[id]?.mapBackgroundUrl === "")),
     );
-    this.preserveFollowedMapMetadata(state, summaries);
+    this.#preserveFollowedMapMetadata(state, summaries);
     return { missingIds, incompleteIds, summaries };
   }
 
-  private preserveFollowedMapMetadata(
+  #preserveFollowedMapMetadata(
     state: IndividualTrackerInternalState,
     summaries: Map<string, IndividualTrackerMatchSummary>,
   ): void {
@@ -954,7 +951,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
   }
 
-  private updateFollowedSeriesContext(
+  #updateFollowedSeriesContext(
     series: ActiveSeries,
     snapshot: LiveTrackerObserverSnapshot | LiveTrackerTerminalObserverSnapshot,
   ): void {
@@ -968,7 +965,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     series.plannedMaps = snapshot.plannedMaps;
   }
 
-  private mergeFollowedSummaries(
+  #mergeFollowedSummaries(
     state: IndividualTrackerInternalState,
     series: ActiveSeries,
     sourceMatchIds: readonly string[],
@@ -977,7 +974,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     const summaryChanged = [...summaries].some(
       ([id, summary]) => JSON.stringify(summary) !== JSON.stringify(state.discoveredMatches[id]),
     );
-    this.mergeHydratedMatches(state, summaries);
+    this.#mergeHydratedMatches(state, summaries);
     series.matchIds = sourceMatchIds.filter((id) => state.discoveredMatches[id] != null);
     const newlyDiscovered = missingIds.filter((id) => summaries.has(id));
     state.selectedMatchIds = [...new Set([...state.selectedMatchIds, ...newlyDiscovered])].sort();
@@ -991,10 +988,10 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return { summaryChanged, newlyDiscovered };
   }
 
-  private async recomputeFollowedTotals(state: IndividualTrackerInternalState): Promise<boolean> {
+  async #recomputeFollowedTotals(state: IndividualTrackerInternalState): Promise<boolean> {
     const totalsBefore = JSON.stringify([state.accumulatedPlayerTotals, state.accumulatedMatchIds]);
     try {
-      await this.recomputeAccumulatedTotals(state);
+      await this.#recomputeAccumulatedTotals(state);
     } catch (error) {
       this.logService.error(error, new Map([["context", "IndividualTracker followed series totals failed"]]));
     }
@@ -1005,7 +1002,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return totalsChanged;
   }
 
-  private async pollWithMarker(trackerState: IndividualTrackerInternalState): Promise<boolean> {
+  async #pollWithMarker(trackerState: IndividualTrackerInternalState): Promise<boolean> {
     if (trackerState.type === "neatqueue" || trackerState.xuid == null) {
       return false;
     }
@@ -1018,15 +1015,15 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       ]),
     );
 
-    await this.getUserHaloService(trackerState.userId);
-    const { allMatches, markerFound, markerFoundAtIndex } = await this.fetchPlayerMatchesPagesWithMarker(trackerState);
+    await this.#getUserHaloService(trackerState.userId);
+    const { allMatches, markerFound, markerFoundAtIndex } = await this.#fetchPlayerMatchesPagesWithMarker(trackerState);
 
     let discoveredNewMatch = false;
     let viewChanged = false;
     const newlyDiscovered = new Set<string>();
     const searchStart = new Date(trackerState.searchStartTime);
     const strategy = markerFound ? "marker" : trackerState.lastSeenMatchId != null ? "fallback" : "initial";
-    const matchesToProcess = this.getMatchesToProcessBeforeMarker(allMatches, markerFound, markerFoundAtIndex);
+    const matchesToProcess = this.#getMatchesToProcessBeforeMarker(allMatches, markerFound, markerFoundAtIndex);
     const matchesToProcessInTimeOrder = [...matchesToProcess].reverse();
     const knownIds = new Set(trackerState.matchIds);
     const seriesToHeal = trackerState.activeSeries;
@@ -1060,10 +1057,10 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       const isMatchmakingMatch = playlist != null;
       const [matchmakingPlaylist, mapName, mapBackgroundUrl] = await Promise.all([
         playlist != null
-          ? this.resolveMatchmakingPlaylistName(playlist.AssetId, playlist.VersionId)
+          ? this.#resolveMatchmakingPlaylistName(playlist.AssetId, playlist.VersionId)
           : Promise.resolve(null),
-        this.resolveMapName(match.MatchInfo.MapVariant.AssetId, match.MatchInfo.MapVariant.VersionId),
-        this.resolveMapBackgroundUrl(match.MatchInfo.MapVariant.AssetId, match.MatchInfo.MapVariant.VersionId),
+        this.#resolveMapName(match.MatchInfo.MapVariant.AssetId, match.MatchInfo.MapVariant.VersionId),
+        this.#resolveMapBackgroundUrl(match.MatchInfo.MapVariant.AssetId, match.MatchInfo.MapVariant.VersionId),
       ]);
 
       const outcome = getMatchOutcomeLabel(match.Outcome);
@@ -1086,7 +1083,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
         teamRosterSignature: null,
         teamOutcomes: null,
       };
-      await this.enrichScore(summary, trackerState.xuid);
+      await this.#enrichScore(summary, trackerState.xuid);
       trackerState.discoveredMatches[matchId] = summary;
       trackerState.matchIds.push(matchId);
       knownIds.add(matchId);
@@ -1106,7 +1103,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
         } else if (isMatchmakingMatch) {
           if (shouldEndSeriesForUnrelatedMatchmakingMatch(trackerState.activeSeries)) {
             if (trackerState.activeSeries.matchIds.length > 0) {
-              this.retireActiveSeries(trackerState);
+              this.#retireActiveSeries(trackerState);
             } else {
               delete trackerState.activeSeries;
             }
@@ -1162,7 +1159,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       ]),
     );
 
-    this.updateLastSeenMatchIdMarker(trackerState, allMatches);
+    this.#updateLastSeenMatchIdMarker(trackerState, allMatches);
 
     for (const matchId of trackerState.matchIds) {
       if (newlyDiscovered.has(matchId)) {
@@ -1174,14 +1171,14 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       }
 
       if (shouldEnrichSummary(summary)) {
-        const enriched = await this.enrichScore(summary, trackerState.xuid);
+        const enriched = await this.#enrichScore(summary, trackerState.xuid);
         if (enriched) {
           viewChanged = true;
         }
       }
     }
 
-    if (await this.healSeriesPlayerIdentities(trackerState, seriesToHeal)) {
+    if (await this.#healSeriesPlayerIdentities(trackerState, seriesToHeal)) {
       viewChanged = true;
     }
 
@@ -1224,7 +1221,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
         continue;
       }
       if (summary.mapName === "") {
-        const mapName = await this.resolveMapName(summary.mapAssetId, summary.mapVersionId);
+        const mapName = await this.#resolveMapName(summary.mapAssetId, summary.mapVersionId);
         if (mapName !== "") {
           summary.mapName = mapName;
           viewChanged = true;
@@ -1232,7 +1229,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       }
 
       if (summary.mapBackgroundUrl === "") {
-        const mapBackgroundUrl = await this.resolveMapBackgroundUrl(summary.mapAssetId, summary.mapVersionId);
+        const mapBackgroundUrl = await this.#resolveMapBackgroundUrl(summary.mapAssetId, summary.mapVersionId);
         if (mapBackgroundUrl !== "") {
           summary.mapBackgroundUrl = mapBackgroundUrl;
           viewChanged = true;
@@ -1249,7 +1246,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
 
     const totalsBefore = JSON.stringify([trackerState.accumulatedPlayerTotals, trackerState.accumulatedMatchIds]);
-    await this.recomputeAccumulatedTotals(trackerState);
+    await this.#recomputeAccumulatedTotals(trackerState);
     if (
       trackerState.activeSeries?.followedSource != null &&
       totalsBefore !== JSON.stringify([trackerState.accumulatedPlayerTotals, trackerState.accumulatedMatchIds])
@@ -1261,7 +1258,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     trackerState.checkCount += 1;
     trackerState.lastUpdateTime = now;
     trackerState.lastSuccessfulFetch = now;
-    this.resetPollErrors(trackerState, now);
+    this.#resetPollErrors(trackerState, now);
 
     this.logService.info(
       "IndividualTracker: poll with marker complete",
@@ -1277,7 +1274,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return discoveredNewMatch;
   }
 
-  private async fetchPlayerMatchesPagesWithMarker(trackerState: IndividualTrackerInternalState): Promise<{
+  async #fetchPlayerMatchesPagesWithMarker(trackerState: IndividualTrackerInternalState): Promise<{
     allMatches: PlayerMatchHistory[];
     markerFound: boolean;
     markerFoundAtIndex: number;
@@ -1293,7 +1290,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     for (let page = 0; page < maxPages; page++) {
       const start = page * PLAYER_MATCHES_PAGE_SIZE;
       try {
-        const pageMatches = await this.haloService.getPlayerMatches(
+        const pageMatches = await this.#haloService.getPlayerMatches(
           trackerState.xuid,
           MatchType.All,
           PLAYER_MATCHES_PAGE_SIZE,
@@ -1306,7 +1303,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
 
         allMatches.push(...pageMatches);
 
-        const markerResult = this.scanPageForMarker(pageMatches, allMatches, trackerState.lastSeenMatchId);
+        const markerResult = this.#scanPageForMarker(pageMatches, allMatches, trackerState.lastSeenMatchId);
         if (markerResult !== null) {
           markerFound = true;
           markerFoundAtIndex = markerResult;
@@ -1322,8 +1319,8 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
             ["page", page],
           ]),
         );
-        if (this.isAuthError(error)) {
-          this.clearUserHaloService();
+        if (this.#isAuthError(error)) {
+          this.#clearUserHaloService();
         }
         throw error;
       }
@@ -1343,7 +1340,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return { allMatches, markerFound, markerFoundAtIndex };
   }
 
-  private scanPageForMarker(
+  #scanPageForMarker(
     pageMatches: PlayerMatchHistory[],
     allMatches: PlayerMatchHistory[],
     lastSeenMatchId: string | undefined,
@@ -1359,7 +1356,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return null;
   }
 
-  private getMatchesToProcessBeforeMarker(
+  #getMatchesToProcessBeforeMarker(
     allMatches: PlayerMatchHistory[],
     markerFound: boolean,
     markerFoundAtIndex: number,
@@ -1370,26 +1367,23 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return allMatches;
   }
 
-  private updateLastSeenMatchIdMarker(
-    trackerState: IndividualTrackerInternalState,
-    allMatches: PlayerMatchHistory[],
-  ): void {
+  #updateLastSeenMatchIdMarker(trackerState: IndividualTrackerInternalState, allMatches: PlayerMatchHistory[]): void {
     if (allMatches.length > 0) {
       const newestMatch = Preconditions.checkExists(allMatches[0]);
       trackerState.lastSeenMatchId = newestMatch.MatchId;
     }
   }
 
-  private async enrichScore(summary: IndividualTrackerMatchSummary, trackedXuid: string | null): Promise<boolean> {
+  async #enrichScore(summary: IndividualTrackerMatchSummary, trackedXuid: string | null): Promise<boolean> {
     if (trackedXuid == null) {
       return false;
     }
     let matchStats: MatchStats;
     try {
-      matchStats = Preconditions.checkExists((await this.haloService.getMatchDetails([summary.matchId]))[0]);
+      matchStats = Preconditions.checkExists((await this.#haloService.getMatchDetails([summary.matchId]))[0]);
     } catch (error) {
-      if (this.isAuthError(error)) {
-        this.clearUserHaloService();
+      if (this.#isAuthError(error)) {
+        this.#clearUserHaloService();
         throw error;
       }
       this.logService.warn(
@@ -1436,7 +1430,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return true;
   }
 
-  private async healSeriesPlayerIdentities(
+  async #healSeriesPlayerIdentities(
     state: IndividualTrackerInternalState,
     series: IndividualTrackerInternalState["activeSeries"],
   ): Promise<boolean> {
@@ -1464,10 +1458,10 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
     let users: ManualSeriesResolvedUser[];
     try {
-      users = await this.haloService.getUsersByXuids([...xuids], { propagateFailures: true });
+      users = await this.#haloService.getUsersByXuids([...xuids], { propagateFailures: true });
     } catch (error) {
-      if (this.isAuthError(error)) {
-        this.clearUserHaloService();
+      if (this.#isAuthError(error)) {
+        this.#clearUserHaloService();
         throw error;
       }
       this.logService.warn(error, new Map([["context", "IndividualTracker: series identity lookup failed"]]));
@@ -1515,15 +1509,15 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return changed;
   }
 
-  private hasPendingRecompute(trackerState: IndividualTrackerInternalState): boolean {
+  #hasPendingRecompute(trackerState: IndividualTrackerInternalState): boolean {
     return trackerState.selectedMatchIds.join(",") !== (trackerState.accumulatedMatchIds ?? []).join(",");
   }
 
-  private async recomputeAccumulatedTotals(trackerState: IndividualTrackerInternalState): Promise<void> {
+  async #recomputeAccumulatedTotals(trackerState: IndividualTrackerInternalState): Promise<void> {
     if (trackerState.type === "neatqueue" || trackerState.xuid == null) {
       return;
     }
-    if (!this.hasPendingRecompute(trackerState)) {
+    if (!this.#hasPendingRecompute(trackerState)) {
       return;
     }
 
@@ -1556,12 +1550,12 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
             await getSourceMatch(matchId, this.env, this.services.haloService, this.logService),
           );
         } else {
-          const haloService = await this.getUserHaloService(trackerState.userId);
+          const haloService = await this.#getUserHaloService(trackerState.userId);
           matchStats = Preconditions.checkExists((await haloService.getMatchDetails([matchId]))[0]);
         }
       } catch (error) {
-        if (this.isAuthError(error)) {
-          this.clearUserHaloService();
+        if (this.#isAuthError(error)) {
+          this.#clearUserHaloService();
           throw error;
         }
         this.logService.warn(
@@ -1579,12 +1573,12 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
   }
 
-  private async resolveMapName(assetId: string, versionId: string): Promise<string> {
+  async #resolveMapName(assetId: string, versionId: string): Promise<string> {
     try {
-      return await this.haloService.getMapName(assetId, versionId);
+      return await this.#haloService.getMapName(assetId, versionId);
     } catch (error) {
-      if (this.isAuthError(error)) {
-        this.clearUserHaloService();
+      if (this.#isAuthError(error)) {
+        this.#clearUserHaloService();
         throw error;
       }
       this.logService.warn(
@@ -1599,12 +1593,12 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
   }
 
-  private async resolveMapBackgroundUrl(assetId: string, versionId: string): Promise<string> {
+  async #resolveMapBackgroundUrl(assetId: string, versionId: string): Promise<string> {
     try {
-      return (await this.haloService.getMapThumbnailUrl(assetId, versionId)) ?? "data:,";
+      return (await this.#haloService.getMapThumbnailUrl(assetId, versionId)) ?? "data:,";
     } catch (error) {
-      if (this.isAuthError(error)) {
-        this.clearUserHaloService();
+      if (this.#isAuthError(error)) {
+        this.#clearUserHaloService();
         throw error;
       }
       this.logService.warn(
@@ -1619,7 +1613,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
   }
 
-  private async resolveMatchmakingPlaylistName(
+  async #resolveMatchmakingPlaylistName(
     assetId: string | undefined,
     versionId: string | undefined,
   ): Promise<string | null> {
@@ -1628,11 +1622,11 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
 
     try {
-      const playlistName = await this.haloService.getPlaylistName(assetId, versionId);
+      const playlistName = await this.#haloService.getPlaylistName(assetId, versionId);
       return playlistName === "" ? null : playlistName;
     } catch (error) {
-      if (this.isAuthError(error)) {
-        this.clearUserHaloService();
+      if (this.#isAuthError(error)) {
+        this.#clearUserHaloService();
         throw error;
       }
       this.logService.warn(
@@ -1647,17 +1641,17 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
   }
 
-  private async retryRegistryStop(trackerState: IndividualTrackerInternalState): Promise<void> {
-    if (await this.markRegistryStopped(trackerState)) {
+  async #retryRegistryStop(trackerState: IndividualTrackerInternalState): Promise<void> {
+    if (await this.#markRegistryStopped(trackerState)) {
       await this.state.storage.deleteAlarm();
       await this.state.storage.delete(STATE_STORAGE_KEY);
     } else {
       await this.state.storage.setAlarm(Date.now() + REGISTRY_STOP_RETRY_INTERVAL_MS);
     }
-    this.notifyUserTracker(trackerState);
+    this.#notifyUserTracker(trackerState);
   }
 
-  private async markRegistryStopped(trackerState: IndividualTrackerInternalState): Promise<boolean> {
+  async #markRegistryStopped(trackerState: IndividualTrackerInternalState): Promise<boolean> {
     try {
       const row = await this.services.databaseService.getIndividualTracker(trackerState.trackerId);
       if (row != null) {
@@ -1677,7 +1671,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
   }
 
-  private async getUserHaloService(userId: string): Promise<HaloService> {
+  async #getUserHaloService(userId: string): Promise<HaloService> {
     if (this.userHaloService != null) {
       return this.userHaloService;
     }
@@ -1692,7 +1686,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return this.userHaloService;
   }
 
-  private clearUserHaloService(): void {
+  #clearUserHaloService(): void {
     if (this.userHaloServiceUserId != null) {
       this.services.userTokenProvider.clearCachedClient(this.userHaloServiceUserId);
     }
@@ -1700,17 +1694,17 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     this.userHaloServiceUserId = null;
   }
 
-  private get haloService(): HaloService {
+  get #haloService(): HaloService {
     return Preconditions.checkExists(this.userHaloService);
   }
 
-  private async fetchRankedArenaCsr(xuid: string): Promise<PlaylistCsrContainer | null> {
+  async #fetchRankedArenaCsr(xuid: string): Promise<PlaylistCsrContainer | null> {
     try {
-      const result = await this.haloService.getRankedArenaCsrs([xuid]);
+      const result = await this.#haloService.getRankedArenaCsrs([xuid]);
       return result.get(xuid) ?? null;
     } catch (err: unknown) {
-      if (this.isAuthError(err)) {
-        this.clearUserHaloService();
+      if (this.#isAuthError(err)) {
+        this.#clearUserHaloService();
       }
       this.logService.warn(
         err,
@@ -1723,12 +1717,12 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
   }
 
-  private async fetchPlayerEsra(xuid: string): Promise<PlayerEsraData | null> {
+  async #fetchPlayerEsra(xuid: string): Promise<PlayerEsraData | null> {
     try {
-      return await this.haloService.getPlayerEsra(xuid);
+      return await this.#haloService.getPlayerEsra(xuid);
     } catch (err: unknown) {
-      if (this.isAuthError(err)) {
-        this.clearUserHaloService();
+      if (this.#isAuthError(err)) {
+        this.#clearUserHaloService();
       }
       this.logService.warn(
         err,
@@ -1741,11 +1735,11 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
   }
 
-  private isAuthError(error: unknown): boolean {
+  #isAuthError(error: unknown): boolean {
     return isHaloAuthError(error);
   }
 
-  private handleError(trackerState: IndividualTrackerInternalState, error: unknown): void {
+  #handleError(trackerState: IndividualTrackerInternalState, error: unknown): void {
     trackerState.errorState.consecutiveErrors += 1;
     trackerState.errorState.lastErrorMessage = error instanceof Error ? error.message : String(error);
     trackerState.errorState.backoffMinutes = Math.min(
@@ -1755,14 +1749,14 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     trackerState.lastUpdateTime = new Date().toISOString();
   }
 
-  private resetPollErrors(state: IndividualTrackerInternalState, now = new Date().toISOString()): void {
+  #resetPollErrors(state: IndividualTrackerInternalState, now = new Date().toISOString()): void {
     state.errorState.consecutiveErrors = 0;
     state.errorState.backoffMinutes = NORMAL_INTERVAL_MINUTES;
     state.errorState.lastSuccessTime = now;
     state.errorState.lastErrorMessage = undefined;
   }
 
-  private getNextAlarmInterval(trackerState: IndividualTrackerInternalState): number {
+  #getNextAlarmInterval(trackerState: IndividualTrackerInternalState): number {
     const lookupFailures = trackerState.activeSeries?.followedSource?.consecutiveLookupFailures ?? 0;
     const lookupBackoff = Math.min(
       NORMAL_INTERVAL_MINUTES + lookupFailures * CONSECUTIVE_ERROR_INTERVAL_MINUTES,
@@ -1774,23 +1768,23 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return ALARM_INTERVAL_MS;
   }
 
-  private async handleStartAndImport(request: Request): Promise<Response> {
+  async #handleStartAndImport(request: Request): Promise<Response> {
     const parsed = await parseJsonBody(request.clone(), individualTrackerStartRequestSchema, "Invalid start request");
     if (!parsed.success) {
       return parsed.response;
     }
-    const response = await this.handleStart(request);
+    const response = await this.#handleStart(request);
     if (!response.ok || parsed.data.type === "neatqueue" || parsed.data.selection == null) {
       return response;
     }
     const started = await individualTrackerStartContract.fromResponse(response);
-    const importResult = await this.importSelection(parsed.data.selection);
+    const importResult = await this.#importSelection(parsed.data.selection);
     return individualTrackerStartContract.toResponse({ ...started, importResult });
   }
 
-  private async importSelection(selection: SelectMatchesRequest): Promise<TrackerImportResult> {
+  async #importSelection(selection: SelectMatchesRequest): Promise<TrackerImportResult> {
     try {
-      const response = await this.handleSelectMatches(
+      const response = await this.#handleSelectMatches(
         new Request("http://do/select-matches", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
@@ -1814,7 +1808,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
   }
 
-  private async handleStart(request: Request): Promise<Response> {
+  async #handleStart(request: Request): Promise<Response> {
     const parsed = await parseJsonBody(request, individualTrackerStartRequestSchema, "Invalid start request");
     if (!parsed.success) {
       return parsed.response;
@@ -1824,7 +1818,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     const isSourceOnly = body.type === "neatqueue";
 
     if (isSourceOnly) {
-      const existing = await this.getState();
+      const existing = await this.#getState();
       if (existing != null) {
         const existingQueue = existing.activeSeries?.queue;
         const existingStartedAt = existing.activeSeries?.startedAt;
@@ -1840,7 +1834,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
           }
           return individualTrackerStartContract.toResponse({
             success: true,
-            state: this.sanitizeState(existing),
+            state: this.#sanitizeState(existing),
           });
         }
         return new Response("Tracker session changed", { status: 409 });
@@ -1885,19 +1879,19 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
         "register",
       );
       try {
-        await this.applySeriesSeed(trackerState, seed);
-        await this.setState(trackerState);
+        await this.#applySeriesSeed(trackerState, seed);
+        await this.#setState(trackerState);
       } catch (error) {
-        await this.unregisterFailedFollow(queue.guildId, queue.queueNumber, follower);
+        await this.#unregisterFailedFollow(queue.guildId, queue.queueNumber, follower);
         throw error;
       }
     } else {
       if (body.seriesSeed != null) {
-        await this.applySeriesSeed(trackerState, body.seriesSeed);
+        await this.#applySeriesSeed(trackerState, body.seriesSeed);
       }
-      await this.setState(trackerState);
+      await this.#setState(trackerState);
     }
-    this.notifyUserTracker(trackerState);
+    this.#notifyUserTracker(trackerState);
     const firstAlarmDelayMs = body.seriesSeed != null ? 0 : ALARM_INTERVAL_MS;
     await this.state.storage.setAlarm(addMilliseconds(new Date(), firstAlarmDelayMs).getTime());
 
@@ -1913,10 +1907,10 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       ]),
     );
 
-    return individualTrackerStartContract.toResponse({ success: true, state: this.sanitizeState(trackerState) });
+    return individualTrackerStartContract.toResponse({ success: true, state: this.#sanitizeState(trackerState) });
   }
 
-  private async applySeriesSeed(
+  async #applySeriesSeed(
     trackerState: IndividualTrackerInternalState,
     seriesSeed: IndividualTrackerSeriesSeed,
   ): Promise<void> {
@@ -1959,10 +1953,10 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
         return;
       }
       try {
-        const hydration = await this.hydrateFollowedMatches(trackerState, seriesSeed.matchIds);
+        const hydration = await this.#hydrateFollowedMatches(trackerState, seriesSeed.matchIds);
         const series = Preconditions.checkExists(trackerState.activeSeries);
-        this.mergeFollowedSummaries(trackerState, series, seriesSeed.matchIds, hydration);
-        await this.recomputeFollowedTotals(trackerState);
+        this.#mergeFollowedSummaries(trackerState, series, seriesSeed.matchIds, hydration);
+        await this.#recomputeFollowedTotals(trackerState);
       } catch (error) {
         this.logService.warn(
           "IndividualTracker: source-only seed hydration failed, matches will be discovered by source polling",
@@ -1992,7 +1986,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
 
     try {
-      const hydrationResult = await this.hydrateMatchSummaries(trackerState, seriesSeed.matchIds);
+      const hydrationResult = await this.#hydrateMatchSummaries(trackerState, seriesSeed.matchIds);
       if (!hydrationResult.success) {
         this.logService.warn(
           "IndividualTracker: series seed hydration failed, matches will be discovered by polling",
@@ -2004,7 +1998,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
         return;
       }
 
-      this.mergeHydratedMatches(trackerState, hydrationResult.summaries);
+      this.#mergeHydratedMatches(trackerState, hydrationResult.summaries);
       const seededMatchIds = new Set(seriesSeed.matchIds);
       for (const matchId of seriesSeed.matchIds) {
         if (!trackerState.selectedMatchIds.includes(matchId)) {
@@ -2024,8 +2018,8 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
   }
 
-  private async handleStop(): Promise<Response> {
-    const trackerState = await this.getState();
+  async #handleStop(): Promise<Response> {
+    const trackerState = await this.#getState();
 
     await this.state.storage.deleteAlarm();
     await this.state.storage.delete(STATE_STORAGE_KEY);
@@ -2033,8 +2027,8 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     if (trackerState != null) {
       trackerState.status = "stopped";
       trackerState.lastUpdateTime = new Date().toISOString();
-      await this.broadcastViewState(trackerState);
-      this.closeWebSockets("Tracker stopped");
+      await this.#broadcastViewState(trackerState);
+      this.#closeWebSockets("Tracker stopped");
       this.logService.info(
         "IndividualTracker: tracker stopped",
         new Map([
@@ -2047,8 +2041,8 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return individualTrackerStopContract.toResponse({ success: true });
   }
 
-  private async handleSelectMatches(request: Request): Promise<Response> {
-    const trackerState = await this.getState();
+  async #handleSelectMatches(request: Request): Promise<Response> {
+    const trackerState = await this.#getState();
     if (trackerState == null) {
       return new Response("Not Found", { status: 404 });
     }
@@ -2064,23 +2058,23 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     ].sort();
     const seriesGroups =
       body.mergeExisting === true
-        ? this.mergeSeriesGroupOverrides(trackerState.seriesGroupOverrides ?? [], body.seriesGroups)
+        ? this.#mergeSeriesGroupOverrides(trackerState.seriesGroupOverrides ?? [], body.seriesGroups)
         : body.seriesGroups;
     const selectionChanged = incoming.join(",") !== trackerState.selectedMatchIds.join(",");
-    const seriesGroupsChanged = this.detectSeriesGroupChanges(trackerState, seriesGroups);
+    const seriesGroupsChanged = this.#detectSeriesGroupChanges(trackerState, seriesGroups);
 
     const knownSummaries = new Map(Object.entries(trackerState.discoveredMatches));
     const needsHydration = [...new Set(body.matchIds)].filter((id) => !knownSummaries.has(id));
 
     if (needsHydration.length > 0) {
-      const hydrationResult = await this.hydrateMatchSummaries(trackerState, needsHydration);
+      const hydrationResult = await this.#hydrateMatchSummaries(trackerState, needsHydration);
       if (!hydrationResult.success) {
         return errorContract.toResponse(
           { error: `Failed to hydrate matches: ${hydrationResult.failingIds.join(", ")}` },
           { status: 400, noStore: true },
         );
       }
-      this.mergeHydratedMatches(trackerState, hydrationResult.summaries);
+      this.#mergeHydratedMatches(trackerState, hydrationResult.summaries);
     }
 
     const hasHydration = needsHydration.length > 0;
@@ -2090,11 +2084,17 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       return selectMatchesContract.toResponse({ success: true });
     }
 
-    this.applySelectMatchesChanges(trackerState, incoming, seriesGroups, selectionChanged, body.mergeExisting === true);
+    this.#applySelectMatchesChanges(
+      trackerState,
+      incoming,
+      seriesGroups,
+      selectionChanged,
+      body.mergeExisting === true,
+    );
 
-    await this.setState(trackerState);
-    this.notifyUserTracker(trackerState);
-    await this.broadcastViewState(trackerState);
+    await this.#setState(trackerState);
+    this.#notifyUserTracker(trackerState);
+    await this.#broadcastViewState(trackerState);
     if (selectionChanged && trackerState.status === "active") {
       await this.state.storage.setAlarm(Date.now());
     }
@@ -2112,7 +2112,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return selectMatchesContract.toResponse({ success: true });
   }
 
-  private mergeSeriesGroupOverrides(
+  #mergeSeriesGroupOverrides(
     existing: IndividualTrackerSeriesGroupOverride[],
     incoming: IndividualTrackerSeriesGroupOverride[],
   ): IndividualTrackerSeriesGroupOverride[] {
@@ -2123,18 +2123,18 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return [...groups.values()];
   }
 
-  private detectSeriesGroupChanges(
+  #detectSeriesGroupChanges(
     trackerState: IndividualTrackerInternalState,
     incomingSeriesGroups: IndividualTrackerSeriesGroupOverride[],
   ): boolean {
     const existingSeriesGroupOverrides = trackerState.seriesGroupOverrides ?? [];
     return (
       existingSeriesGroupOverrides.length !== incomingSeriesGroups.length ||
-      !this.seriesGroupsAreEquivalent(existingSeriesGroupOverrides, incomingSeriesGroups)
+      !this.#seriesGroupsAreEquivalent(existingSeriesGroupOverrides, incomingSeriesGroups)
     );
   }
 
-  private mergeHydratedMatches(
+  #mergeHydratedMatches(
     trackerState: IndividualTrackerInternalState,
     hydratedSummaries: Map<string, IndividualTrackerMatchSummary>,
   ): void {
@@ -2164,7 +2164,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     });
   }
 
-  private applySelectMatchesChanges(
+  #applySelectMatchesChanges(
     trackerState: IndividualTrackerInternalState,
     incomingMatchIds: string[],
     incomingSeriesGroups: IndividualTrackerSeriesGroupOverride[],
@@ -2189,27 +2189,27 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
   }
 
-  private async hydrateMatchSummaries(
+  async #hydrateMatchSummaries(
     trackerState: IndividualTrackerInternalState,
     matchIds: string[],
   ): Promise<
     { success: true; summaries: Map<string, IndividualTrackerMatchSummary> } | { success: false; failingIds: string[] }
   > {
-    await this.getUserHaloService(trackerState.userId);
+    await this.#getUserHaloService(trackerState.userId);
 
-    const matchStatsById = await this.fetchMatchDetailsForIds(matchIds);
-    const validation = this.validateAndCollectMatches(
+    const matchStatsById = await this.#fetchMatchDetailsForIds(matchIds);
+    const validation = this.#validateAndCollectMatches(
       trackerState,
       matchIds,
       matchStatsById.failingIds,
       matchStatsById.summaries,
     );
     const [mapNameResults, mapBackgroundUrls, matchmakingPlaylists] = await Promise.all([
-      this.resolveMapNamesForMatches(validation.validatedMatches),
-      this.resolveMapBackgroundsForMatches(validation.validatedMatches),
-      this.resolveMatchmakingPlaylistsForMatches(validation.validatedMatches),
+      this.#resolveMapNamesForMatches(validation.validatedMatches),
+      this.#resolveMapBackgroundsForMatches(validation.validatedMatches),
+      this.#resolveMatchmakingPlaylistsForMatches(validation.validatedMatches),
     ]);
-    const result = this.buildMatchSummaries(
+    const result = this.#buildMatchSummaries(
       validation.validatedMatches,
       validation.failingIds,
       mapNameResults,
@@ -2220,11 +2220,11 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return result;
   }
 
-  private async fetchMatchDetailsForIds(
+  async #fetchMatchDetailsForIds(
     matchIds: string[],
   ): Promise<{ summaries: Map<string, MatchStats>; failingIds: string[] }> {
     const matchPromises = matchIds.map(async (matchId) =>
-      this.haloService.getMatchDetails([matchId]).then((results) => {
+      this.#haloService.getMatchDetails([matchId]).then((results) => {
         if (results.length === 0) {
           throw new Error(`No match details returned for ${matchId}`);
         }
@@ -2249,8 +2249,8 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       }
 
       if (result.status === "rejected") {
-        if (this.isAuthError(result.reason)) {
-          this.clearUserHaloService();
+        if (this.#isAuthError(result.reason)) {
+          this.#clearUserHaloService();
           throw result.reason;
         }
         this.logService.warn(
@@ -2273,7 +2273,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return { summaries, failingIds };
   }
 
-  private validateAndCollectMatches(
+  #validateAndCollectMatches(
     trackerState: IndividualTrackerInternalState,
     matchIds: string[],
     initialFailingIds: string[],
@@ -2313,8 +2313,8 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
 
         validatedMatches.push({ matchId, matchStats, playerEntry });
       } catch (error) {
-        if (this.isAuthError(error)) {
-          this.clearUserHaloService();
+        if (this.#isAuthError(error)) {
+          this.#clearUserHaloService();
           throw error;
         }
         this.logService.warn(
@@ -2331,7 +2331,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return { validatedMatches, failingIds };
   }
 
-  private async resolveMapNamesForMatches(
+  async #resolveMapNamesForMatches(
     validatedMatches: {
       matchId: string;
       matchStats: MatchStats;
@@ -2339,12 +2339,12 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }[],
   ): Promise<PromiseSettledResult<string>[]> {
     const mapNamePromises = validatedMatches.map(async (m) =>
-      this.resolveMapName(m.matchStats.MatchInfo.MapVariant.AssetId, m.matchStats.MatchInfo.MapVariant.VersionId),
+      this.#resolveMapName(m.matchStats.MatchInfo.MapVariant.AssetId, m.matchStats.MatchInfo.MapVariant.VersionId),
     );
     return Promise.allSettled(mapNamePromises);
   }
 
-  private async resolveMapBackgroundsForMatches(
+  async #resolveMapBackgroundsForMatches(
     validatedMatches: {
       matchId: string;
       matchStats: MatchStats;
@@ -2352,7 +2352,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }[],
   ): Promise<string[]> {
     const mapBackgroundPromises = validatedMatches.map(async (m) =>
-      this.resolveMapBackgroundUrl(
+      this.#resolveMapBackgroundUrl(
         m.matchStats.MatchInfo.MapVariant.AssetId,
         m.matchStats.MatchInfo.MapVariant.VersionId,
       ),
@@ -2360,7 +2360,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return Promise.all(mapBackgroundPromises);
   }
 
-  private async resolveMatchmakingPlaylistsForMatches(
+  async #resolveMatchmakingPlaylistsForMatches(
     validatedMatches: {
       matchId: string;
       matchStats: MatchStats;
@@ -2369,7 +2369,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
   ): Promise<(string | null)[]> {
     const matchmakingPlaylistsPromises = validatedMatches.map(async ({ matchStats }) =>
       matchStats.MatchInfo.Playlist != null
-        ? this.resolveMatchmakingPlaylistName(
+        ? this.#resolveMatchmakingPlaylistName(
             matchStats.MatchInfo.Playlist.AssetId,
             matchStats.MatchInfo.Playlist.VersionId,
           )
@@ -2378,7 +2378,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return Promise.all(matchmakingPlaylistsPromises);
   }
 
-  private buildMatchSummaries(
+  #buildMatchSummaries(
     validatedMatches: {
       matchId: string;
       matchStats: MatchStats;
@@ -2408,8 +2408,8 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       const mapBackgroundUrl = mapBackgroundUrls[i] ?? "data:,";
 
       if (mapNameResult.status === "rejected") {
-        if (this.isAuthError(mapNameResult.reason)) {
-          this.clearUserHaloService();
+        if (this.#isAuthError(mapNameResult.reason)) {
+          this.#clearUserHaloService();
           throw mapNameResult.reason;
         }
         this.logService.warn(
@@ -2446,7 +2446,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return { success: true, summaries };
   }
 
-  private seriesGroupsAreEquivalent(
+  #seriesGroupsAreEquivalent(
     existing: IndividualTrackerSeriesGroupOverride[],
     incoming: IndividualTrackerSeriesGroupOverride[],
   ): boolean {
@@ -2454,8 +2454,8 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       return false;
     }
 
-    const existingKeys = new Set(existing.map((group) => this.buildSeriesGroupComparisonKey(group)));
-    const incomingKeys = new Set(incoming.map((group) => this.buildSeriesGroupComparisonKey(group)));
+    const existingKeys = new Set(existing.map((group) => this.#buildSeriesGroupComparisonKey(group)));
+    const incomingKeys = new Set(incoming.map((group) => this.#buildSeriesGroupComparisonKey(group)));
 
     if (existingKeys.size !== incomingKeys.size) {
       return false;
@@ -2470,48 +2470,48 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return true;
   }
 
-  private buildSeriesGroupComparisonKey(group: IndividualTrackerSeriesGroupOverride): string {
+  #buildSeriesGroupComparisonKey(group: IndividualTrackerSeriesGroupOverride): string {
     const matchIdKey = buildSeriesGroupKey(group.matchIds);
     const titleKey = JSON.stringify(group.titleOverride);
     const subtitleKey = JSON.stringify(group.subtitleOverride);
     return `${matchIdKey}:${titleKey}:${subtitleKey}`;
   }
 
-  private async buildManualSeriesTeams(
+  async #buildManualSeriesTeams(
     state: IndividualTrackerInternalState,
     teams: readonly ManualSeriesTeamInput[],
   ): Promise<SeriesTeam[]> {
-    const fallbackTeams = this.toFallbackManualSeriesTeams(teams);
-    const normalizedGamertags = this.collectNormalizedGamertags(teams);
+    const fallbackTeams = this.#toFallbackManualSeriesTeams(teams);
+    const normalizedGamertags = this.#collectNormalizedGamertags(teams);
 
     if (normalizedGamertags.size === 0) {
       return fallbackTeams;
     }
 
-    const hasUserService = await this.tryPrimeUserHaloServiceForManualSeries(state);
+    const hasUserService = await this.#tryPrimeUserHaloServiceForManualSeries(state);
     if (!hasUserService) {
       return fallbackTeams;
     }
 
-    const usersByGamertag = await this.resolveUsersByGamertag(normalizedGamertags, state.trackerId);
+    const usersByGamertag = await this.#resolveUsersByGamertag(normalizedGamertags, state.trackerId);
 
     const uniqueXuids = [...new Set([...usersByGamertag.values()].map((user) => user.xuid))];
     if (uniqueXuids.length === 0) {
       return fallbackTeams;
     }
 
-    const enrichment = await this.fetchManualSeriesEnrichment(uniqueXuids, state.trackerId);
+    const enrichment = await this.#fetchManualSeriesEnrichment(uniqueXuids, state.trackerId);
 
     return teams.map((team, teamIndex) => ({
       id: teamIndex,
       name: team.name,
       players: team.members.map((memberGamertag) =>
-        this.toManualSeriesPlayer(memberGamertag, usersByGamertag, enrichment),
+        this.#toManualSeriesPlayer(memberGamertag, usersByGamertag, enrichment),
       ),
     }));
   }
 
-  private toFallbackManualSeriesTeams(teams: readonly ManualSeriesTeamInput[]): SeriesTeam[] {
+  #toFallbackManualSeriesTeams(teams: readonly ManualSeriesTeamInput[]): SeriesTeam[] {
     return teams.map((team, teamIndex) => ({
       id: teamIndex,
       name: team.name,
@@ -2524,7 +2524,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }));
   }
 
-  private collectNormalizedGamertags(teams: readonly ManualSeriesTeamInput[]): Set<string> {
+  #collectNormalizedGamertags(teams: readonly ManualSeriesTeamInput[]): Set<string> {
     const normalizedGamertags = new Set<string>();
     for (const team of teams) {
       for (const memberGamertag of team.members) {
@@ -2538,9 +2538,9 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return normalizedGamertags;
   }
 
-  private async tryPrimeUserHaloServiceForManualSeries(state: IndividualTrackerInternalState): Promise<boolean> {
+  async #tryPrimeUserHaloServiceForManualSeries(state: IndividualTrackerInternalState): Promise<boolean> {
     try {
-      await this.getUserHaloService(state.userId);
+      await this.#getUserHaloService(state.userId);
       return true;
     } catch (error: unknown) {
       this.logService.warn(
@@ -2555,7 +2555,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
   }
 
-  private async resolveUsersByGamertag(
+  async #resolveUsersByGamertag(
     normalizedGamertags: ReadonlySet<string>,
     trackerId: string,
   ): Promise<Map<string, ManualSeriesResolvedUser>> {
@@ -2563,7 +2563,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
 
     for (const normalizedGamertag of normalizedGamertags) {
       try {
-        const user = await this.haloService.getUserByGamertag(normalizedGamertag);
+        const user = await this.#haloService.getUserByGamertag(normalizedGamertag);
         usersByGamertag.set(normalizedGamertag, user);
       } catch (error: unknown) {
         this.logService.warn(
@@ -2580,12 +2580,9 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return usersByGamertag;
   }
 
-  private async fetchManualSeriesEnrichment(
-    uniqueXuids: string[],
-    trackerId: string,
-  ): Promise<ManualSeriesEnrichmentData> {
+  async #fetchManualSeriesEnrichment(uniqueXuids: string[], trackerId: string): Promise<ManualSeriesEnrichmentData> {
     const [rankedArenaCsrs, esras, discordAssociations, linkedIdentityByXuid] = await Promise.all([
-      this.haloService.getRankedArenaCsrs(uniqueXuids).catch((error: unknown) => {
+      this.#haloService.getRankedArenaCsrs(uniqueXuids).catch((error: unknown) => {
         this.logService.warn(
           error,
           new Map([
@@ -2595,7 +2592,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
         );
         return new Map<string, PlaylistCsrContainer>();
       }),
-      this.haloService.getPlayersEsras(uniqueXuids).catch((error: unknown) => {
+      this.#haloService.getPlayersEsras(uniqueXuids).catch((error: unknown) => {
         this.logService.warn(
           error,
           new Map([
@@ -2615,7 +2612,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
         );
         return [];
       }),
-      this.fetchLinkedIdentityByXuid(uniqueXuids, trackerId),
+      this.#fetchLinkedIdentityByXuid(uniqueXuids, trackerId),
     ]);
 
     return {
@@ -2626,7 +2623,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     };
   }
 
-  private async fetchLinkedIdentityByXuid(
+  async #fetchLinkedIdentityByXuid(
     uniqueXuids: readonly string[],
     trackerId: string,
   ): Promise<Map<string, string | null>> {
@@ -2654,7 +2651,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return linkedIdentityByXuid;
   }
 
-  private toManualSeriesPlayer(
+  #toManualSeriesPlayer(
     memberGamertag: string,
     usersByGamertag: ReadonlyMap<string, ManualSeriesResolvedUser>,
     enrichment: ManualSeriesEnrichmentData,
@@ -2690,8 +2687,8 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     };
   }
 
-  private async handleStartSeries(request: Request): Promise<Response> {
-    const trackerState = await this.getState();
+  async #handleStartSeries(request: Request): Promise<Response> {
+    const trackerState = await this.#getState();
     if (trackerState == null) {
       return new Response("Not Found", { status: 404 });
     }
@@ -2702,9 +2699,9 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
     const body = parsed.data;
 
-    const teams = await this.buildManualSeriesTeams(trackerState, body.teams);
+    const teams = await this.#buildManualSeriesTeams(trackerState, body.teams);
 
-    this.retireActiveSeries(trackerState);
+    this.#retireActiveSeries(trackerState);
     trackerState.activeSeries = {
       title: body.titleOverride ?? getDefaultSeriesGroupTitle(),
       subtitle: body.subtitleOverride,
@@ -2717,9 +2714,9 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     };
     trackerState.lastUpdateTime = new Date().toISOString();
 
-    await this.setState(trackerState);
-    this.notifyUserTracker(trackerState);
-    await this.broadcastViewState(trackerState);
+    await this.#setState(trackerState);
+    this.#notifyUserTracker(trackerState);
+    await this.#broadcastViewState(trackerState);
 
     this.logService.info(
       "IndividualTracker: series started",
@@ -2732,8 +2729,8 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return startSeriesContract.toResponse({ success: true });
   }
 
-  private async handleFollowSeries(request: Request): Promise<Response> {
-    const state = await this.getState();
+  async #handleFollowSeries(request: Request): Promise<Response> {
+    const state = await this.#getState();
     if (state == null) {
       return new Response("Not Found", { status: 404 });
     }
@@ -2761,7 +2758,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     // The state lock holds terminal deliveries until the followed state is persisted.
     const follower = { startedAt: source.startedAt, followerId: this.state.id.toString() };
     await this.services.liveTrackerService.updateObserverFollower(guildId, queueNumber, follower, "register");
-    this.retireActiveSeries(state);
+    this.#retireActiveSeries(state);
     state.activeSeries = {
       queue,
       followedSource: {
@@ -2785,18 +2782,18 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     };
     state.lastUpdateTime = new Date().toISOString();
     try {
-      await this.setState(state);
+      await this.#setState(state);
     } catch (error) {
-      await this.unregisterFailedFollow(guildId, queueNumber, follower);
+      await this.#unregisterFailedFollow(guildId, queueNumber, follower);
       throw error;
     }
     await this.state.storage.setAlarm(Date.now());
-    this.notifyUserTracker(state);
-    await this.broadcastViewState(state);
+    this.#notifyUserTracker(state);
+    await this.#broadcastViewState(state);
     return followSeriesContract.toResponse({ success: true });
   }
 
-  private async unregisterFailedFollow(
+  async #unregisterFailedFollow(
     guildId: string,
     queueNumber: number,
     follower: LiveTrackerObserverFollowerRequest,
@@ -2811,12 +2808,12 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
   }
 
-  private async handleFollowedTerminal(request: Request): Promise<Response> {
+  async #handleFollowedTerminal(request: Request): Promise<Response> {
     const parsed = await parseJsonBody(request, liveTrackerTerminalObserverSnapshotSchema, "Invalid terminal snapshot");
     if (!parsed.success) {
       return parsed.response;
     }
-    const state = await this.getState();
+    const state = await this.#getState();
     const series = state?.activeSeries;
     const snapshot = parsed.data;
     if (
@@ -2829,8 +2826,8 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       return liveTrackerTerminalDeliveryContract.toResponse({ success: true, applied: false });
     }
 
-    await this.applyFollowedTerminal(state, series, snapshot);
-    await this.setState(state);
+    await this.#applyFollowedTerminal(state, series, snapshot);
+    await this.#setState(state);
     if (state.type === "neatqueue") {
       try {
         await this.state.storage.deleteAlarm();
@@ -2841,12 +2838,12 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
         );
       }
     }
-    this.notifyUserTracker(state);
-    await this.broadcastViewState(state);
+    this.#notifyUserTracker(state);
+    await this.#broadcastViewState(state);
     return liveTrackerTerminalDeliveryContract.toResponse({ success: true, applied: true });
   }
 
-  private async applyFollowedTerminal(
+  async #applyFollowedTerminal(
     state: IndividualTrackerInternalState,
     series: ActiveSeries,
     snapshot: LiveTrackerTerminalObserverSnapshot,
@@ -2855,7 +2852,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     for (const matchId of snapshot.matchIds) {
       let hydration: FollowedMatchHydration;
       try {
-        hydration = await this.hydrateFollowedMatches(state, [matchId]);
+        hydration = await this.#hydrateFollowedMatches(state, [matchId]);
       } catch (error) {
         this.logService.warn(
           "IndividualTracker: terminal match hydration failed",
@@ -2866,7 +2863,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
         );
         continue;
       }
-      const { newlyDiscovered } = this.mergeFollowedSummaries(state, series, snapshot.matchIds, hydration);
+      const { newlyDiscovered } = this.#mergeFollowedSummaries(state, series, snapshot.matchIds, hydration);
       if (newlyDiscovered.length > 0) {
         state.lastMatchDiscoveredAt = new Date().toISOString();
       }
@@ -2882,15 +2879,15 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
           return summary == null || summary.score === "" || summary.teamOutcomes == null;
         }),
     };
-    this.updateFollowedSeriesContext(series, snapshot);
+    this.#updateFollowedSeriesContext(series, snapshot);
     series.endReason = snapshot.status;
     state.lastUpdateTime = new Date().toISOString();
-    await this.recomputeFollowedTotals(state);
-    this.retireActiveSeries(state);
+    await this.#recomputeFollowedTotals(state);
+    this.#retireActiveSeries(state);
   }
 
-  private async handleEndSeries(): Promise<Response> {
-    const trackerState = await this.getState();
+  async #handleEndSeries(): Promise<Response> {
+    const trackerState = await this.#getState();
     if (trackerState == null) {
       return new Response("Not Found", { status: 404 });
     }
@@ -2899,12 +2896,12 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       return new Response("No active series", { status: 409 });
     }
 
-    this.retireActiveSeries(trackerState);
+    this.#retireActiveSeries(trackerState);
     trackerState.lastUpdateTime = new Date().toISOString();
 
-    await this.setState(trackerState);
-    this.notifyUserTracker(trackerState);
-    await this.broadcastViewState(trackerState);
+    await this.#setState(trackerState);
+    this.#notifyUserTracker(trackerState);
+    await this.#broadcastViewState(trackerState);
 
     this.logService.info(
       "IndividualTracker: series ended",
@@ -2917,8 +2914,8 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return endSeriesContract.toResponse({ success: true });
   }
 
-  private async handleEditSeries(request: Request): Promise<Response> {
-    const trackerState = await this.getState();
+  async #handleEditSeries(request: Request): Promise<Response> {
+    const trackerState = await this.#getState();
     if (trackerState?.activeSeries == null) {
       return new Response("No active series", { status: 409 });
     }
@@ -2940,7 +2937,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       if (body.teamNames.some((team) => !followed.sourceTeamNames.some((source) => source.id === team.id))) {
         return new Response("Unknown source team", { status: 400 });
       }
-      this.updateFollowedTeamNames(series, body.teamNames);
+      this.#updateFollowedTeamNames(series, body.teamNames);
     }
     if (body.titleOverride !== undefined) {
       series.title = body.titleOverride ?? (followed == null ? getDefaultSeriesGroupTitle() : followed.sourceTitle);
@@ -2949,20 +2946,20 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       series.subtitle = body.subtitleOverride ?? (followed == null ? null : followed.sourceSubtitle);
     }
     if (body.teams !== undefined) {
-      const teams = await this.buildManualSeriesTeams(trackerState, body.teams);
+      const teams = await this.#buildManualSeriesTeams(trackerState, body.teams);
       trackerState.activeSeries.teams = preserveManualSeriesCaptures(trackerState.activeSeries.teams, teams);
     }
 
     trackerState.lastUpdateTime = new Date().toISOString();
 
-    await this.setState(trackerState);
-    this.notifyUserTracker(trackerState);
-    await this.broadcastViewState(trackerState);
+    await this.#setState(trackerState);
+    this.#notifyUserTracker(trackerState);
+    await this.#broadcastViewState(trackerState);
 
     return editSeriesContract.toResponse({ success: true });
   }
 
-  private updateFollowedTeamNames(series: ActiveSeries, names: { id: number; name: string | null }[]): void {
+  #updateFollowedTeamNames(series: ActiveSeries, names: { id: number; name: string | null }[]): void {
     const followed = Preconditions.checkExists(series.followedSource);
     const sourceNames = followed.sourceTeamNames;
     const overrides = [...followed.teamNameOverrides];
@@ -2983,8 +2980,8 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     followed.teamNameOverrides = overrides;
   }
 
-  private async handleResumeSeries(): Promise<Response> {
-    const trackerState = await this.getState();
+  async #handleResumeSeries(): Promise<Response> {
+    const trackerState = await this.#getState();
     if (trackerState == null) {
       return new Response("No completed series to resume", { status: 422 });
     }
@@ -3008,8 +3005,8 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     trackerState.activeSeries = { ...resumed, isActive: true };
     trackerState.lastUpdateTime = new Date().toISOString();
 
-    await this.setState(trackerState);
-    await this.broadcastViewState(trackerState);
+    await this.#setState(trackerState);
+    await this.#broadcastViewState(trackerState);
 
     this.logService.info(
       "IndividualTracker: series resumed",
@@ -3022,8 +3019,8 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return resumeSeriesContract.toResponse({ success: true });
   }
 
-  private async handleNudge(request: Request): Promise<Response> {
-    const trackerState = await this.getState();
+  async #handleNudge(request: Request): Promise<Response> {
+    const trackerState = await this.#getState();
     if (trackerState == null) {
       return new Response("Not Found", { status: 404 });
     }
@@ -3071,7 +3068,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       }
       case "ended": {
         const hadActiveSeries = trackerState.activeSeries != null;
-        this.applyEndedNudge(trackerState, payload);
+        this.#applyEndedNudge(trackerState, payload);
         this.logService.info(
           "IndividualTracker: series ended via nudge",
           new Map([
@@ -3093,7 +3090,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
           trackedGamertag === payload.playerIn.gamertag;
 
         if (isTrackedPlayerOut) {
-          this.retireActiveSeries(trackerState);
+          this.#retireActiveSeries(trackerState);
           this.logService.info(
             "IndividualTracker: series retired (tracked player subbed out via nudge)",
             new Map([
@@ -3112,7 +3109,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
           ) {
             const seriesWithoutPlannedMaps = { ...resumedSeries };
             delete seriesWithoutPlannedMaps.plannedMaps;
-            trackerState.activeSeries = this.applySubstitutionToSeries(
+            trackerState.activeSeries = this.#applySubstitutionToSeries(
               {
                 ...seriesWithoutPlannedMaps,
                 matchIds: [],
@@ -3142,7 +3139,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
             ]),
           );
         } else if (trackerState.activeSeries != null) {
-          trackerState.activeSeries = this.applySubstitutionToSeries(trackerState.activeSeries, payload);
+          trackerState.activeSeries = this.#applySubstitutionToSeries(trackerState.activeSeries, payload);
 
           this.logService.debug(
             "IndividualTracker: team roster updated via nudge substitution",
@@ -3164,7 +3161,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
         break;
       }
       case "started": {
-        this.retireActiveSeries(trackerState);
+        this.#retireActiveSeries(trackerState);
 
         const startedAt =
           payload.startedAt != null && isParseableTimestamp(payload.startedAt)
@@ -3207,9 +3204,9 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
 
     trackerState.lastUpdateTime = new Date().toISOString();
 
-    await this.setState(trackerState);
-    this.notifyUserTracker(trackerState);
-    await this.broadcastViewState(trackerState);
+    await this.#setState(trackerState);
+    this.#notifyUserTracker(trackerState);
+    await this.#broadcastViewState(trackerState);
     if (trackerState.status === "active") {
       await this.state.storage.setAlarm(Date.now());
     }
@@ -3217,8 +3214,8 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return individualTrackerNudgeContract.toResponse({ success: true });
   }
 
-  private async handleRefresh(): Promise<Response> {
-    const trackerState = await this.getState();
+  async #handleRefresh(): Promise<Response> {
+    const trackerState = await this.#getState();
     if (trackerState == null) {
       return new Response("Not Found", { status: 404 });
     }
@@ -3230,33 +3227,33 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       );
     }
 
-    await this.pollAndPersist(trackerState, true, "IndividualTracker manual refresh failed");
+    await this.#pollAndPersist(trackerState, true, "IndividualTracker manual refresh failed");
 
     return individualTrackerRefreshContract.toResponse({ success: true });
   }
 
-  private async handleStatus(): Promise<Response> {
-    const trackerState = await this.getState();
+  async #handleStatus(): Promise<Response> {
+    const trackerState = await this.#getState();
     return individualTrackerStatusContract.toResponse({
-      state: trackerState == null ? null : this.sanitizeState(trackerState),
+      state: trackerState == null ? null : this.#sanitizeState(trackerState),
     });
   }
 
-  private async handleViewState(request: Request): Promise<Response> {
+  async #handleViewState(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const statsHighlightSlots = parseStatsHighlightSlots(url);
 
-    const trackerState = await this.getState();
+    const trackerState = await this.#getState();
     const statsHighlights =
       trackerState != null && statsHighlightSlots.length > 0
-        ? await this.buildStatsHighlights(trackerState, statsHighlightSlots)
+        ? await this.#buildStatsHighlights(trackerState, statsHighlightSlots)
         : undefined;
-    const preSeriesPlayerInfo = trackerState != null ? await this.getPreSeriesPlayerInfo(trackerState) : undefined;
+    const preSeriesPlayerInfo = trackerState != null ? await this.#getPreSeriesPlayerInfo(trackerState) : undefined;
 
     if (trackerState == null) {
       return individualTrackerViewStateContract.toResponse({ state: null });
     }
-    const viewState = this.toViewState(trackerState);
+    const viewState = this.#toViewState(trackerState);
     return individualTrackerViewStateContract.toResponse({
       state: {
         ...viewState,
@@ -3266,11 +3263,11 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     });
   }
 
-  private getPreSeriesPlayerInfoCacheKey(state: IndividualTrackerInternalState): string | null {
+  #getPreSeriesPlayerInfoCacheKey(state: IndividualTrackerInternalState): string | null {
     return state.lastSeenMatchId ?? state.matchIds.at(-1) ?? null;
   }
 
-  private async getPreSeriesPlayerInfo(
+  async #getPreSeriesPlayerInfo(
     state: IndividualTrackerInternalState,
     persist = true,
   ): Promise<PreSeriesPlayerInfo | undefined> {
@@ -3278,17 +3275,17 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       return undefined;
     }
 
-    const cacheKey = this.getPreSeriesPlayerInfoCacheKey(state);
+    const cacheKey = this.#getPreSeriesPlayerInfoCacheKey(state);
     if (state.preSeriesPlayerInfoLatestMatchId === cacheKey) {
       return state.preSeriesPlayerInfo;
     }
 
-    const preSeriesPlayerInfo = await this.buildPreSeriesPlayerInfo(state);
+    const preSeriesPlayerInfo = await this.#buildPreSeriesPlayerInfo(state);
     if (!persist) {
       return preSeriesPlayerInfo;
     }
 
-    await this.persistPreSeriesPlayerInfo(cacheKey, preSeriesPlayerInfo);
+    await this.#persistPreSeriesPlayerInfo(cacheKey, preSeriesPlayerInfo);
     return preSeriesPlayerInfo;
   }
 
@@ -3296,12 +3293,12 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
   // in-memory state snapshot - that would race an in-flight alarm/nudge write and silently
   // discard its changes (the exact bug this write lock exists to prevent). Re-reads the latest
   // persisted state inside the lock and merges only these two cache fields into it.
-  private async persistPreSeriesPlayerInfo(
+  async #persistPreSeriesPlayerInfo(
     cacheKey: string | null,
     preSeriesPlayerInfo: PreSeriesPlayerInfo | undefined,
   ): Promise<void> {
-    await this.withStateLock(async () => {
-      const latestState = await this.getState();
+    await this.#withStateLock(async () => {
+      const latestState = await this.#getState();
       if (latestState == null) {
         return;
       }
@@ -3312,33 +3309,31 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
         delete latestState.preSeriesPlayerInfo;
       }
       latestState.preSeriesPlayerInfoLatestMatchId = cacheKey;
-      await this.setState(latestState);
+      await this.#setState(latestState);
     });
   }
 
   // Called from the websocket upgrade path, which is otherwise read-only - same reasoning as
   // persistPreSeriesPlayerInfo above: re-reads fresh state inside the lock so this doesn't race
   // and clobber a concurrent alarm/nudge write.
-  private async persistWebsocketStatsHighlightSlots(slots: readonly IndividualStatsHighlightOption[]): Promise<void> {
-    await this.withStateLock(async () => {
-      const latestState = await this.getState();
+  async #persistWebsocketStatsHighlightSlots(slots: readonly IndividualStatsHighlightOption[]): Promise<void> {
+    await this.#withStateLock(async () => {
+      const latestState = await this.#getState();
       if (latestState == null) {
         return;
       }
 
       latestState.websocketStatsHighlightSlots = slots;
-      await this.setState(latestState);
+      await this.#setState(latestState);
     });
   }
 
-  private async buildPreSeriesPlayerInfo(
-    state: IndividualTrackerInternalState,
-  ): Promise<PreSeriesPlayerInfo | undefined> {
+  async #buildPreSeriesPlayerInfo(state: IndividualTrackerInternalState): Promise<PreSeriesPlayerInfo | undefined> {
     if (state.type === "neatqueue" || state.xuid == null) {
       return undefined;
     }
     try {
-      await this.getUserHaloService(state.userId);
+      await this.#getUserHaloService(state.userId);
     } catch (err: unknown) {
       this.logService.warn(
         err,
@@ -3352,8 +3347,8 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
 
     const [csrContainer, esraData] = await Promise.all([
-      this.fetchRankedArenaCsr(state.xuid),
-      this.fetchPlayerEsra(state.xuid),
+      this.#fetchRankedArenaCsr(state.xuid),
+      this.#fetchPlayerEsra(state.xuid),
     ]);
 
     const currentRank = csrContainer?.Current.Value;
@@ -3383,7 +3378,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     return info;
   }
 
-  private async buildStatsHighlights(
+  async #buildStatsHighlights(
     state: IndividualTrackerInternalState,
     statsHighlightSlots: readonly IndividualStatsHighlightOption[],
   ): Promise<readonly StatsHighlightItem[]> {
@@ -3416,7 +3411,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
 
     try {
-      await this.getUserHaloService(state.userId);
+      await this.#getUserHaloService(state.userId);
     } catch (err: unknown) {
       this.logService.warn(
         err,
@@ -3430,27 +3425,27 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
 
     const [csrContainer, esraData] = await Promise.all([
-      hasRankSlot ? this.fetchRankedArenaCsr(state.xuid) : Promise.resolve(null),
-      hasEsraSlot ? this.fetchPlayerEsra(state.xuid) : Promise.resolve(null),
+      hasRankSlot ? this.#fetchRankedArenaCsr(state.xuid) : Promise.resolve(null),
+      hasEsraSlot ? this.#fetchPlayerEsra(state.xuid) : Promise.resolve(null),
     ]);
 
     return computeStatsHighlights(state, statsHighlightSlots, csrContainer, esraData);
   }
 
-  private async getState(): Promise<IndividualTrackerInternalState | null> {
+  async #getState(): Promise<IndividualTrackerInternalState | null> {
     const state = await this.state.storage.get<IndividualTrackerInternalState>(STATE_STORAGE_KEY);
     return state ?? null;
   }
 
-  private async setState(state: IndividualTrackerInternalState): Promise<void> {
+  async #setState(state: IndividualTrackerInternalState): Promise<void> {
     await this.state.storage.put(STATE_STORAGE_KEY, state);
   }
 
-  private notifyUserTracker(state: IndividualTrackerInternalState): void {
-    void this.notifyUserTrackerAsync(state);
+  #notifyUserTracker(state: IndividualTrackerInternalState): void {
+    void this.#notifyUserTrackerAsync(state);
   }
 
-  private async notifyUserTrackerAsync(state: IndividualTrackerInternalState): Promise<void> {
+  async #notifyUserTrackerAsync(state: IndividualTrackerInternalState): Promise<void> {
     try {
       const doId = this.env.USER_TRACKER_DO.idFromName(state.userId);
       const stub = this.env.USER_TRACKER_DO.get(doId);
@@ -3491,7 +3486,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
   }
 
-  private applySubstitutionToSeries(series: ActiveSeries, payload: SeriesSubstitutedPayload): ActiveSeries {
+  #applySubstitutionToSeries(series: ActiveSeries, payload: SeriesSubstitutedPayload): ActiveSeries {
     const matchesPlayerOut = (player: SeriesPlayer): boolean => {
       if (payload.playerOut.xboxId != null && player.xboxId != null) {
         return player.xboxId === payload.playerOut.xboxId;
@@ -3526,7 +3521,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     };
   }
 
-  private applyEndedNudge(state: IndividualTrackerInternalState, payload: SeriesEndedPayload): void {
+  #applyEndedNudge(state: IndividualTrackerInternalState, payload: SeriesEndedPayload): void {
     const { activeSeries } = state;
     const { queue } = payload;
     const stoppedFollowedSeries =
@@ -3563,11 +3558,11 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       endedSeries.matchIds = [...payload.matchIds];
     }
     if (endsActiveSeries) {
-      this.retireActiveSeries(state);
+      this.#retireActiveSeries(state);
     }
   }
 
-  private retireActiveSeries(state: IndividualTrackerInternalState): void {
+  #retireActiveSeries(state: IndividualTrackerInternalState): void {
     if (state.activeSeries == null) {
       return;
     }
@@ -3577,7 +3572,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     delete state.activeSeries;
   }
 
-  private sanitizeState(state: IndividualTrackerInternalState): IndividualTrackerDoState {
+  #sanitizeState(state: IndividualTrackerInternalState): IndividualTrackerDoState {
     if (state.type === "neatqueue") {
       return {
         type: "neatqueue",
@@ -3606,7 +3601,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     };
   }
 
-  private toViewState(state: IndividualTrackerInternalState): IndividualTrackerViewState {
+  #toViewState(state: IndividualTrackerInternalState): IndividualTrackerViewState {
     const activeIds = getActiveMatchIds(state);
     const summaries = state.matchIds
       .filter((matchId) => activeIds.has(matchId))
@@ -3757,31 +3752,31 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     };
   }
 
-  private async buildRealtimeViewState(state: IndividualTrackerInternalState): Promise<IndividualTrackerViewState> {
+  async #buildRealtimeViewState(state: IndividualTrackerInternalState): Promise<IndividualTrackerViewState> {
     const statsHighlightSlots = state.websocketStatsHighlightSlots ?? DEFAULT_WEBSOCKET_STATS_HIGHLIGHT_SLOTS;
     const statsHighlights =
-      statsHighlightSlots.length > 0 ? await this.buildStatsHighlights(state, statsHighlightSlots) : [];
-    const preSeriesPlayerInfo = await this.getPreSeriesPlayerInfo(state, false);
+      statsHighlightSlots.length > 0 ? await this.#buildStatsHighlights(state, statsHighlightSlots) : [];
+    const preSeriesPlayerInfo = await this.#getPreSeriesPlayerInfo(state, false);
 
     return {
-      ...this.toViewState(state),
+      ...this.#toViewState(state),
       statsHighlights: [...statsHighlights],
       ...(preSeriesPlayerInfo != null ? { preSeriesPlayerInfo } : {}),
     };
   }
 
-  private async viewMessage(state: IndividualTrackerInternalState): Promise<string> {
-    const view = await this.buildRealtimeViewState(state);
+  async #viewMessage(state: IndividualTrackerInternalState): Promise<string> {
+    const view = await this.#buildRealtimeViewState(state);
     return trackerViewMessageContract.serialize({ type: "view", view });
   }
 
-  private async handleWebSocket(request: Request): Promise<Response> {
+  async #handleWebSocket(request: Request): Promise<Response> {
     const upgradeHeader = request.headers.get("Upgrade");
     if (upgradeHeader !== "websocket") {
       return new Response("Expected WebSocket upgrade", { status: 426 });
     }
 
-    const trackerState = await this.getState();
+    const trackerState = await this.#getState();
     const url = new URL(request.url);
     if (url.searchParams.has("statsHighlightSlots") && trackerState != null) {
       // Persisted (not an instance field) so the configured slots survive DO hibernation -
@@ -3790,7 +3785,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       // Mutate the local copy so this request's own initial view message reflects the new slots
       // immediately, without waiting on the write lock below.
       trackerState.websocketStatsHighlightSlots = slots;
-      await this.persistWebsocketStatsHighlightSlots(slots);
+      await this.#persistWebsocketStatsHighlightSlots(slots);
     }
 
     this.logService.info(
@@ -3801,7 +3796,7 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
       ]),
     );
     try {
-      const initialMessage = trackerState != null ? await this.viewMessage(trackerState) : undefined;
+      const initialMessage = trackerState != null ? await this.#viewMessage(trackerState) : undefined;
       const response = this.webSocketAdapter.upgrade(this.state, initialMessage);
       this.logService.info(
         "IndividualTracker: WebSocket connection established",
@@ -3817,14 +3812,14 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     }
   }
 
-  webSocketMessage(_ws: WebSocket, message: string | ArrayBuffer): void {
+  public override webSocketMessage(_ws: WebSocket, message: string | ArrayBuffer): void {
     this.logService.debug(
       "IndividualTracker: WebSocket message received (ignored)",
       new Map([["messageType", typeof message]]),
     );
   }
 
-  webSocketClose(_ws: WebSocket, code: number, reason: string, wasClean: boolean): void {
+  public override webSocketClose(_ws: WebSocket, code: number, reason: string, wasClean: boolean): void {
     this.logService.debug(
       "IndividualTracker: WebSocket client disconnected",
       new Map<string, JsonAny>([
@@ -3835,19 +3830,19 @@ export class IndividualTrackerDO implements DurableObject, Rpc.DurableObjectBran
     );
   }
 
-  webSocketError(_ws: WebSocket, error: unknown): void {
+  public override webSocketError(_ws: WebSocket, error: unknown): void {
     this.logService.warn(error, new Map([["context", "IndividualTracker: WebSocket error"]]));
   }
 
-  private async broadcastViewState(state: IndividualTrackerInternalState): Promise<void> {
+  async #broadcastViewState(state: IndividualTrackerInternalState): Promise<void> {
     try {
-      this.webSocketAdapter.broadcast(this.state, await this.viewMessage(state));
+      this.webSocketAdapter.broadcast(this.state, await this.#viewMessage(state));
     } catch (error: unknown) {
       this.logService.warn(error, new Map([["context", "IndividualTracker: failed to broadcast view state"]]));
     }
   }
 
-  private closeWebSockets(reason: string): void {
+  #closeWebSockets(reason: string): void {
     this.webSocketAdapter.closeAll(this.state, 1000, reason);
   }
 }
