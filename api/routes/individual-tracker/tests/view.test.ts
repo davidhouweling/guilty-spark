@@ -14,6 +14,7 @@ import {
   aFakeIndividualTrackerViewStateWith,
 } from "../../../durable-objects/individual-tracker/fakes/individual-tracker-do.fake";
 import { aFakeIndividualTrackersRow } from "../../../services/database/fakes/database.fake";
+import { aFakeUserTrackerDOWith } from "../../../durable-objects/user-tracker/fakes/user-tracker-do.fake";
 import { installFakeServicesWith } from "../../../services/fakes/services";
 import { individualTrackerRoutesRegisterHandler } from "../individual-tracker";
 
@@ -110,7 +111,16 @@ describe("/api/individual-tracker view route", () => {
         }),
       },
     });
-    const localEnv = aFakeEnvWith({ INDIVIDUAL_TRACKER_DO: aFakeDurableObjectNamespaceWith(doStub) });
+    const userDO = aFakeUserTrackerDOWith();
+    vi.spyOn(userDO, "getExplicitSelection").mockResolvedValue({
+      type: "user",
+      run: { userId: SESSION_USER_ID, trackerId: "t1", runId: "run" },
+      [Symbol.dispose]: vi.fn(),
+    });
+    const localEnv = aFakeEnvWith({
+      INDIVIDUAL_TRACKER_DO: aFakeDurableObjectNamespaceWith(doStub),
+      USER_TRACKER_DO: aFakeDurableObjectNamespaceWith(userDO),
+    });
 
     const row = aFakeIndividualTrackersRow({
       TrackerId: "t1",

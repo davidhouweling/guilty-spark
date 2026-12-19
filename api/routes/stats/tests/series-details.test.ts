@@ -23,6 +23,8 @@ import {
 } from "../../../services/halo/fakes/series-detail.fake";
 import { aMatchWithSwappableRosters, getMedalsMetadata } from "../../../services/halo/fakes/data";
 import { statsRoutesRegisterHandler } from "../stats";
+import { aFakeDurableObjectNamespaceWith } from "../../../base/fakes/do.fake";
+import { aFakeUserTrackerDOWith } from "../../../durable-objects/user-tracker/fakes/user-tracker-do.fake";
 
 function detailAt(series: SeriesDetailResponse, index: number): MatchDetail {
   const result = Preconditions.checkExists(series.matches.results[index]);
@@ -49,9 +51,11 @@ describe("/api/stats/series-details/:seriesId", () => {
   let getClientForUserSpy: MockInstance<Services["userTokenProvider"]["getClientForUser"]>;
   let withUserClientSpy: MockInstance<HaloService["withUserClient"]>;
   let logErrorSpy: MockInstance<Services["logService"]["error"]>;
+  let userDO: ReturnType<typeof aFakeUserTrackerDOWith>;
 
   beforeEach(() => {
-    env = aFakeEnvWith();
+    userDO = aFakeUserTrackerDOWith();
+    env = aFakeEnvWith({ USER_TRACKER_DO: aFakeDurableObjectNamespaceWith(userDO) });
     router = createApiRouter();
     services = installFakeServicesWith({ env });
     ownerService = aFakeHaloServiceWith();
@@ -503,6 +507,11 @@ describe("/api/stats/series-details/:seriesId", () => {
   );
 
   it("uses the existing tracker owner hint for POST without returning credentials", async () => {
+    vi.spyOn(userDO, "getExplicitSelection").mockResolvedValue({
+      type: "user",
+      run: { userId: "owner", trackerId: "tracker", runId: "run" },
+      [Symbol.dispose]: vi.fn(),
+    });
     getIndividualTrackerSpy.mockResolvedValue(
       aFakeIndividualTrackersRow({ TrackerId: "tracker", UserId: "owner", IsLive: 1 }),
     );
@@ -740,6 +749,11 @@ describe("/api/stats/series-details/:seriesId", () => {
   });
 
   it("uses the existing live tracker owner service without returning credentials", async () => {
+    vi.spyOn(userDO, "getExplicitSelection").mockResolvedValue({
+      type: "user",
+      run: { userId: "owner", trackerId: "tracker", runId: "run" },
+      [Symbol.dispose]: vi.fn(),
+    });
     getIndividualTrackerSpy.mockResolvedValue(
       aFakeIndividualTrackersRow({ TrackerId: "tracker", UserId: "owner", IsLive: 1 }),
     );
@@ -763,10 +777,17 @@ describe("/api/stats/series-details/:seriesId", () => {
   });
 
   it.each(["missing", "inactive", "signed-out"])("uses bot credentials for a %s tracker owner", async (state) => {
+    if (state === "signed-out") {
+      vi.spyOn(userDO, "getExplicitSelection").mockResolvedValue({
+        type: "user",
+        run: { userId: "owner", trackerId: "tracker", runId: "run" },
+        [Symbol.dispose]: vi.fn(),
+      });
+    }
     getIndividualTrackerSpy.mockResolvedValue(
       state === "missing"
         ? null
-        : aFakeIndividualTrackersRow({ UserId: "owner", IsLive: state === "inactive" ? 0 : 1 }),
+        : aFakeIndividualTrackersRow({ TrackerId: "tracker", UserId: "owner", IsLive: state === "inactive" ? 0 : 1 }),
     );
     expect((await request("?matchIds=match-0&trackerId=tracker")).status).toBe(200);
     expect(getMatchDetailsSpy).toHaveBeenCalledWith(["match-0"]);

@@ -7,6 +7,7 @@ import { AnalyticsService } from "../../services/analytics/analytics";
 import { HaloFilmService } from "../../services/halo/halo-film";
 import type { RoutesRegisterHandler } from "../base/types";
 import { normalizeTrackerId } from "./normalize-tracker-id";
+import { resolveSelectedTrackerOwner } from "./resolve-selected-tracker-owner";
 
 export const batchMatchAnalyticsRoute: RoutesRegisterHandler = (router, installServices) => {
   router.get("/api/stats/match-analytics", async (request, env: Env) => {
@@ -27,11 +28,16 @@ export const batchMatchAnalyticsRoute: RoutesRegisterHandler = (router, installS
     let credentialSource = "bot";
     if (trackerId != null) {
       try {
-        const tracker = await databaseService.getIndividualTracker(trackerId);
-        if (tracker?.IsLive === 1) {
+        const owner = await resolveSelectedTrackerOwner(
+          env,
+          services,
+          trackerId,
+          "Failed to resolve user credentials for batch analytics tracker",
+        );
+        if (owner != null) {
           const session = await authService.validateSession(request);
-          if (session?.userId === tracker.UserId) {
-            const userTokenContext = await userTokenProvider.getContextForUser(tracker.UserId);
+          if (session?.userId === owner) {
+            const userTokenContext = await userTokenProvider.getContextForUser(owner);
             if (userTokenContext != null) {
               const { client: userClient } = userTokenContext;
               const userHaloService = haloService.withUserClient(userClient);
@@ -45,7 +51,7 @@ export const batchMatchAnalyticsRoute: RoutesRegisterHandler = (router, installS
                 haloFilmService: userFilmService,
                 logService,
               });
-              credentialSource = `user:${tracker.UserId}`;
+              credentialSource = `user:${owner}`;
             }
           }
         }

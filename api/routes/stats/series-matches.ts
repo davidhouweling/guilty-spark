@@ -28,6 +28,7 @@ export const seriesMatchesRoute: RoutesRegisterHandler = (router, installService
       const trackerId = normalizeTrackerId(url.searchParams.get("trackerId"));
 
       const resolvedHaloService = await resolveTrackerHaloService(
+        env,
         services,
         trackerId,
         "Failed to resolve user credentials for series matches tracker",

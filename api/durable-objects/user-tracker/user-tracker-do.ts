@@ -37,6 +37,7 @@ import type { LogService } from "../../services/log/types";
 import type { NeatQueueService } from "../../services/neatqueue/neatqueue";
 import type { IndividualTrackerDO } from "../individual-tracker/individual-tracker-do";
 import { emptyTrackerDirectory } from "./types";
+import { projectSelection } from "./project-selection";
 import type {
   SourceCoordinationUpdateResult,
   UserTrackerExplicitSelection,
@@ -302,6 +303,21 @@ export class UserTrackerDO extends DurableObject<Env> {
     });
   }
 
+  public async initializeOwner(userId: string): Promise<void> {
+    await this.#withSourceCoordinationLock(async () => {
+      const stored = await this.#loadState();
+      if (stored.state?.userId != null && stored.state.userId !== userId) {
+        throw new Error("User tracker owner mismatch");
+      }
+      if (stored.state == null) {
+        await this.ctx.storage.put(USER_TRACKER_STATE_KEY, {
+          state: { userId, lastUpdateTime: new Date().toISOString() },
+          viewState: null,
+        });
+      }
+    });
+  }
+
   // Never substitute a legacy D1 choice or display fallback for explicit authority.
   public async getExplicitSelection(userId: string): Promise<UserTrackerExplicitSelection> {
     return await this.#withSourceCoordinationLock(async () => {
@@ -347,7 +363,12 @@ export class UserTrackerDO extends DurableObject<Env> {
       };
     }
 
-    const directory = await this.#buildDirectory(userId);
+    const builtDirectory = await this.#buildDirectory(userId);
+    const selection = await this.getExplicitSelection(userId);
+    if (selection?.type === "neatqueue") {
+      return { sourceTrackerIds: coordination.sourceTrackerIds, selection };
+    }
+    const directory = projectSelection(builtDirectory, selection);
     return {
       sourceTrackerIds: coordination.sourceTrackerIds,
       selection: directory.liveTrackerId == null ? null : { type: "user", trackerId: directory.liveTrackerId },
@@ -602,7 +623,10 @@ export class UserTrackerDO extends DurableObject<Env> {
       throw this.lastDirectoryRefreshError;
     }
     const refreshedStored = await this.#loadState();
-    if (refreshedStored.state?.userId === userId) {
+    if (
+      refreshedStored.state?.userId === userId &&
+      (refreshedStored.viewState != null || this.lastDirectoryRefreshError == null)
+    ) {
       return refreshedStored;
     }
     if (this.latestBuiltState?.state?.userId === userId) {
@@ -731,15 +755,14 @@ export class UserTrackerDO extends DurableObject<Env> {
         }
       }),
     );
-    const selected = coordination.selectedSourceTrackerId;
-    return {
-      ...directory,
-      trackers: [
-        ...directory.trackers.map((tracker) => ({ ...tracker, isLive: selected == null && tracker.isLive })),
-        ...sources,
-      ],
-      liveTrackerId: selected ?? directory.liveTrackerId,
-    };
+    const selection = await this.getExplicitSelection(userId);
+    return projectSelection(
+      {
+        ...directory,
+        trackers: [...directory.trackers, ...sources],
+      },
+      selection,
+    );
   }
 
   #redactSourceTeams(teams: NonNullable<TrackerDirectoryEntry["activeSeriesContext"]>["teams"]): typeof teams {
@@ -1189,10 +1212,7 @@ export class UserTrackerDO extends DurableObject<Env> {
       nextTrackersById.set(update.trackerId, update.tracker);
     }
 
-    const entries = Array.from(nextTrackersById.values(), (tracker) => ({
-      ...tracker,
-      isLive: rowsByTrackerId.get(tracker.trackerId)?.IsLive === 1 && tracker.status !== "stopped",
-    }));
+    const entries = Array.from(nextTrackersById.values());
     const liveTracker = entries.find((entry) => entry.isLive);
     const firstActiveTracker = entries.find((entry) => entry.status === "active");
     const liveTrackerId = liveTracker?.trackerId ?? firstActiveTracker?.trackerId ?? null;

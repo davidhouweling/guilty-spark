@@ -26,6 +26,8 @@ export class TrackerNotFoundError extends Error {
   }
 }
 
+export class TrackerSelectionSavedError extends Error {}
+
 export class NoActiveSeriesError extends Error {
   constructor(message = "No active series") {
     super(message);
