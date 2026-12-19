@@ -2807,6 +2807,8 @@ describe("UserTrackerDO", () => {
       await tracker.selectPlayerTracker("user-1", "player");
       await expect(create().getExplicitSelection("user-1")).resolves.toEqual({ type: "user", run });
       expect(validate).toHaveBeenCalledWith(run);
+      await tracker.addSourceReference("user-1", "source-2");
+      await expect(create().getExplicitSelection("user-1")).resolves.toEqual({ type: "user", run });
       await tracker.selectSourceReference("user-1", "source-1");
       await expect(create().getExplicitSelection("user-1")).resolves.toEqual({
         type: "neatqueue",

@@ -22,7 +22,7 @@ function aSeriesContextWith(overrides: Partial<SeriesStartedPayload> = {}): Seri
   };
 }
 
-describe("NeatQueueService.listActiveSeries()", () => {
+describe("NeatQueueService observer discovery", () => {
   let env: Env;
   let neatQueueService: NeatQueueService;
   let liveTrackerService: LiveTrackerService;
@@ -189,5 +189,53 @@ describe("NeatQueueService.listActiveSeries()", () => {
 
     expect(result).toEqual([]);
     expect(getSpy).not.toHaveBeenCalled();
+  });
+
+  it("finds one source by queue identity without scanning the discovery directory", async () => {
+    const seriesContext = aSeriesContextWith();
+    getSpy.mockResolvedValue(aFakeNeatQueueStateWith({ seriesContext }));
+
+    const result = await neatQueueService.findActiveSeriesForObserver("guild-1", 5);
+
+    expect(listSpy).not.toHaveBeenCalled();
+    expect(getSpy).toHaveBeenCalledWith("neatqueue:state:guild-1:5", { type: "json" });
+    expect(snapshotSpy).toHaveBeenCalledWith("guild-1", 5);
+    expect(result).toEqual({
+      guildId: "guild-1",
+      queueNumber: 5,
+      seriesContext,
+      snapshot: {
+        guildId: "guild-1",
+        queueNumber: 5,
+        status: "active",
+        startedAt: "source-session",
+        lastUpdateTime: "2026-08-01T10:00:00.000Z",
+        teams: [],
+        matchIds: [],
+        plannedMaps: [],
+      },
+    });
+  });
+
+  it("returns null when the queue context or live tracker snapshot is missing", async () => {
+    getSpy.mockResolvedValueOnce(aFakeNeatQueueStateWith());
+    await expect(neatQueueService.findActiveSeriesForObserver("guild-1", 5)).resolves.toBeNull();
+
+    getSpy.mockResolvedValueOnce(aFakeNeatQueueStateWith({ seriesContext: aSeriesContextWith() }));
+    snapshotSpy.mockResolvedValueOnce(null);
+    await expect(neatQueueService.findActiveSeriesForObserver("guild-1", 5)).resolves.toBeNull();
+  });
+
+  it("surfaces queue and tracker lookup failures instead of treating them as missing", async () => {
+    getSpy.mockRejectedValueOnce(new Error("queue lookup unavailable"));
+    await expect(neatQueueService.findActiveSeriesForObserver("guild-1", 5)).rejects.toThrow(
+      "queue lookup unavailable",
+    );
+
+    getSpy.mockResolvedValueOnce(aFakeNeatQueueStateWith({ seriesContext: aSeriesContextWith() }));
+    snapshotSpy.mockRejectedValueOnce(new Error("tracker lookup unavailable"));
+    await expect(neatQueueService.findActiveSeriesForObserver("guild-1", 5)).rejects.toThrow(
+      "tracker lookup unavailable",
+    );
   });
 });
