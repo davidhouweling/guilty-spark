@@ -8,6 +8,7 @@ import {
   aFakeNeatQueueTrackerWith,
   aFakeIndividualTrackerServiceWith,
 } from "../../../../services/individual-tracker/fakes/individual-tracker.fake";
+import { aFakeTrackerLiveViewWith } from "../../../../services/individual-tracker/fakes/view.fake";
 import { LiveTrackersPresenter } from "../live-trackers-presenter";
 import { LiveTrackersStore } from "../live-trackers-store";
 
@@ -60,6 +61,7 @@ function aHarness(opts: { trackers?: Tracker[]; xboxGamertag?: string | null; xb
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -509,7 +511,7 @@ describe("LiveTrackersPresenter", () => {
     presenter.dispose();
   });
 
-  it("auto-selects as live when only one tracker exists after start", async () => {
+  it("shows a single started tracker without explicitly selecting it", async () => {
     const { service, presenter } = aHarness({ trackers: [] });
 
     presenter.start();
@@ -530,7 +532,7 @@ describe("LiveTrackersPresenter", () => {
       expect(presenter.getSnapshot().activeTracker).not.toBeNull();
     });
 
-    expect(selectActiveSpy).toHaveBeenCalledTimes(1);
+    expect(selectActiveSpy).not.toHaveBeenCalled();
 
     presenter.dispose();
   });
@@ -570,7 +572,7 @@ describe("LiveTrackersPresenter", () => {
     presenter.dispose();
   });
 
-  it("promotes another active tracker when current live tracker is stopped", async () => {
+  it("shows another active tracker without selecting it when current live tracker is stopped", async () => {
     const stoppedLiveTracker = aFakeTrackerWith({
       trackerId: "t1",
       gamertag: "Chief",
@@ -592,9 +594,216 @@ describe("LiveTrackersPresenter", () => {
     presenter.setSessionContext("u1", null, null);
     await presenter.refresh();
 
-    expect(selectActiveSpy).toHaveBeenCalledWith("t2");
+    expect(selectActiveSpy).not.toHaveBeenCalled();
     expect(presenter.getSnapshot().activeTracker?.trackerId).toBe("t2");
 
+    presenter.dispose();
+  });
+
+  it("does not overwrite an omitted source selection on refresh and permits an explicit player choice", async () => {
+    const player = aFakeTrackerWith({ trackerId: "t1", isLive: false });
+    const { presenter, service } = aHarness({ trackers: [player] });
+    const selectActive = vi.spyOn(service, "selectActive");
+    presenter.start();
+    presenter.setSessionContext("u1", null, null);
+    await presenter.refresh();
+    await presenter.refresh();
+
+    expect(selectActive).not.toHaveBeenCalled();
+    const [item] = presenter.getTrackerItems();
+    expect(item).toMatchObject({ trackerId: "t1", isLive: true });
+    const action = presenter.getActions(item).find((candidate) => candidate.label === "Set as live");
+    expect(action).toBeDefined();
+    action?.onClick();
+    await vi.waitFor(() => {
+      expect(selectActive).toHaveBeenCalledWith("t1");
+    });
+    presenter.dispose();
+  });
+
+  it("updates explicit selection on accepted polls but not while a refresh is in flight", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    const first = aFakeTrackerWith({ trackerId: "t1", isLive: true });
+    const second = aFakeTrackerWith({ trackerId: "t2", isLive: false });
+    const { presenter, service } = aHarness({ trackers: [first, second] });
+    const originalConnect = service.connectToTracker.bind(service);
+    const disconnect = vi.fn();
+    let publish: (view: TrackerLiveView) => void = () => undefined;
+    const connect = vi.spyOn(service, "connectToTracker").mockImplementation((userId, trackerId) => {
+      const connection = originalConnect(userId, trackerId);
+      vi.spyOn(connection, "disconnect").mockImplementation(disconnect);
+      vi.spyOn(connection, "subscribe").mockImplementation((listener) => {
+        publish = listener;
+        return { unsubscribe: vi.fn() };
+      });
+      return connection;
+    });
+    presenter.start();
+    presenter.setSessionContext("u1", null, null);
+    await presenter.refresh();
+
+    const changed = [
+      { ...first, isLive: false },
+      { ...second, isLive: true },
+    ];
+    const poll = vi.spyOn(service, "getTrackers").mockResolvedValue({ trackers: changed, statuses: {} });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(poll).toHaveBeenCalledTimes(1);
+    let [firstItem, secondItem] = presenter.getTrackerItems();
+    expect(presenter.getActions(firstItem).map((action) => action.label)).toContain("Set as live");
+    expect(presenter.getActions(secondItem).map((action) => action.label)).not.toContain("Set as live");
+    expect(presenter.getSnapshot().activeTracker?.trackerId).toBe("t2");
+    expect(connect).toHaveBeenLastCalledWith("u1", "t2");
+    expect(disconnect).toHaveBeenCalledTimes(1);
+
+    publish(aFakeTrackerLiveViewWith({ trackerId: "t2", status: "paused" }));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(presenter.getSnapshot().activeTracker?.status).toBe("paused");
+    expect(connect).toHaveBeenCalledTimes(2);
+
+    const pending = Promise.withResolvers<{ trackers: Tracker[] }>();
+    vi.spyOn(service, "listTrackers").mockReturnValueOnce(pending.promise);
+    const refresh = presenter.refresh();
+    poll.mockResolvedValueOnce({ trackers: [first, second], statuses: {} });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(poll).toHaveBeenCalledTimes(3);
+    [firstItem, secondItem] = presenter.getTrackerItems();
+    expect(presenter.getActions(firstItem).map((action) => action.label)).toContain("Set as live");
+    expect(presenter.getActions(secondItem).map((action) => action.label)).not.toContain("Set as live");
+    expect(presenter.getSnapshot().runningTrackers).toEqual(changed);
+    expect(presenter.getSnapshot().activeTracker?.trackerId).toBe("t2");
+    expect(connect).toHaveBeenCalledTimes(2);
+
+    pending.resolve({ trackers: changed });
+    await refresh;
+    poll.mockResolvedValueOnce({
+      trackers: [
+        { ...first, isLive: false },
+        { ...second, isLive: false },
+      ],
+      statuses: {},
+    });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(presenter.getSnapshot().activeTracker?.trackerId).toBe("t1");
+    expect(connect).toHaveBeenLastCalledWith("u1", "t1");
+    expect(presenter.getActions(presenter.getTrackerItems()[0]).map((action) => action.label)).toContain("Set as live");
+    presenter.dispose();
+  });
+
+  it.each(["reset", "dispose", "reset-and-reconnect", "dispose-and-restart"])(
+    "ignores an outstanding poll after %s",
+    async (action) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+      const first = aFakeTrackerWith({ trackerId: "t1", isLive: true });
+      const second = aFakeTrackerWith({ trackerId: "t2", isLive: false });
+      const { presenter, service } = aHarness({ trackers: [first, second] });
+      presenter.start();
+      presenter.setSessionContext("u1", null, null);
+      await presenter.refresh();
+      const pending = Promise.withResolvers<Awaited<ReturnType<typeof service.getTrackers>>>();
+      vi.spyOn(service, "getTrackers").mockReturnValueOnce(pending.promise);
+      await vi.advanceTimersByTimeAsync(30_000);
+      if (action.startsWith("reset")) {
+        presenter.resetForUnauthenticated();
+        if (action === "reset-and-reconnect") {
+          presenter.setSessionContext("u1", null, null);
+          await presenter.refresh();
+        }
+      } else {
+        presenter.dispose();
+        if (action === "dispose-and-restart") {
+          presenter.start();
+        }
+      }
+      const snapshot = presenter.getSnapshot();
+      pending.resolve({ trackers: [{ ...second, isLive: true }], statuses: {} });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(presenter.getSnapshot()).toEqual(snapshot);
+      presenter.dispose();
+    },
+  );
+
+  it.each(["before", "during"])("ignores a poll started %s a completed refresh", async (timing) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    const first = aFakeTrackerWith({ trackerId: "t1", isLive: true });
+    const second = aFakeTrackerWith({ trackerId: "t2", isLive: false });
+    const changed = [
+      { ...first, isLive: false },
+      { ...second, isLive: true },
+    ];
+    const { presenter, service } = aHarness({ trackers: [first, second] });
+    const connect = vi.spyOn(service, "connectToTracker");
+    presenter.start();
+    presenter.setSessionContext("u1", null, null);
+    await presenter.refresh();
+    const pendingPoll = Promise.withResolvers<Awaited<ReturnType<typeof service.getTrackers>>>();
+    const pendingRefresh = Promise.withResolvers<{ trackers: Tracker[] }>();
+    vi.spyOn(service, "getTrackers").mockReturnValueOnce(pendingPoll.promise);
+    vi.spyOn(service, "listTrackers").mockReturnValueOnce(pendingRefresh.promise);
+    if (timing === "before") {
+      await vi.advanceTimersByTimeAsync(30_000);
+    }
+    const refresh = presenter.refresh();
+    if (timing === "during") {
+      await vi.advanceTimersByTimeAsync(30_000);
+    }
+    pendingRefresh.resolve({ trackers: changed });
+    await refresh;
+    pendingPoll.resolve({ trackers: [first, second], statuses: { t1: first.state } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(presenter.getSnapshot().runningTrackers).toEqual(changed);
+    expect(presenter.getSnapshot().activeTracker?.trackerId).toBe("t2");
+    expect(connect).toHaveBeenCalledTimes(2);
+    expect(connect).toHaveBeenLastCalledWith("u1", "t2");
+    expect(presenter.getActions(presenter.getTrackerItems()[1]).map((action) => action.label)).not.toContain(
+      "Set as live",
+    );
+    presenter.dispose();
+  });
+
+  it("ignores an older poll after a newer poll is accepted", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    const first = aFakeTrackerWith({ trackerId: "t1", isLive: true });
+    const second = aFakeTrackerWith({ trackerId: "t2", isLive: false });
+    const { presenter, service } = aHarness({ trackers: [first, second] });
+    const connect = vi.spyOn(service, "connectToTracker");
+    presenter.start();
+    presenter.setSessionContext("u1", null, null);
+    await presenter.refresh();
+    const older = Promise.withResolvers<Awaited<ReturnType<typeof service.getTrackers>>>();
+    vi.spyOn(service, "getTrackers")
+      .mockReturnValueOnce(older.promise)
+      .mockResolvedValueOnce({
+        trackers: [
+          { ...first, isLive: false },
+          { ...second, isLive: true },
+        ],
+        statuses: {},
+      });
+    await vi.advanceTimersByTimeAsync(60_000);
+    older.resolve({ trackers: [first, second], statuses: {} });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(presenter.getSnapshot().activeTracker?.trackerId).toBe("t2");
+    expect(connect).toHaveBeenCalledTimes(2);
+    presenter.dispose();
+  });
+
+  it("offers player selection only for active runs", async () => {
+    const active = aFakeTrackerWith({ trackerId: "active", isLive: false });
+    const stopped = aFakeTrackerWith({ trackerId: "stopped", status: "stopped", isLive: false });
+    const paused = aFakeTrackerWith({ trackerId: "paused", status: "paused", isLive: false });
+    const { presenter } = aHarness({ trackers: [active, stopped, paused] });
+    presenter.start();
+    presenter.setSessionContext("u1", "Linked", "linked-xuid");
+    await presenter.refresh();
+
+    const [notStartedItem, activeItem, stoppedItem, pausedItem] = presenter.getTrackerItems();
+    expect(presenter.getActions(notStartedItem).map((action) => action.label)).toContain("Start tracker");
+    expect(presenter.getActions(notStartedItem).map((action) => action.label)).not.toContain("Set as live");
+    expect(presenter.getActions(activeItem).map((action) => action.label)).toContain("Set as live");
+    expect(presenter.getActions(stoppedItem).map((action) => action.label)).toContain("Start tracker");
+    expect(presenter.getActions(stoppedItem).map((action) => action.label)).not.toContain("Set as live");
+    expect(presenter.getActions(pausedItem).map((action) => action.label)).not.toContain("Set as live");
     presenter.dispose();
   });
 

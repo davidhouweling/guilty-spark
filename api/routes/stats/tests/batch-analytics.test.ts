@@ -15,13 +15,17 @@ import { aFakeIndividualTrackersRow } from "../../../services/database/fakes/dat
 import { installFakeServicesWith } from "../../../services/fakes/services";
 import { statsRoutesRegisterHandler } from "../stats";
 import { aFakeHaloInfiniteClient } from "../../../services/halo/fakes/infinite-client.fake";
+import { aFakeDurableObjectNamespaceWith } from "../../../base/fakes/do.fake";
+import { aFakeUserTrackerDOWith } from "../../../durable-objects/user-tracker/fakes/user-tracker-do.fake";
 
 describe("/api/stats/match-analytics (batch)", () => {
   let env: Env;
   let router: AutoRouterType;
+  let userDO: ReturnType<typeof aFakeUserTrackerDOWith>;
 
   beforeEach(() => {
-    env = aFakeEnvWith();
+    userDO = aFakeUserTrackerDOWith();
+    env = aFakeEnvWith({ USER_TRACKER_DO: aFakeDurableObjectNamespaceWith(userDO) });
     router = createApiRouter();
   });
 
@@ -163,7 +167,7 @@ describe("/api/stats/match-analytics (batch)", () => {
     const analytics = aFakeMatchAnalyticsWith();
     const services = installFakeServicesWith({ env });
     const getTrackerSpy = vi.spyOn(services.databaseService, "getIndividualTracker");
-    const getClientForUserSpy = vi.spyOn(services.userTokenProvider, "getClientForUser");
+    const getClientForUserSpy = vi.spyOn(services.userTokenProvider, "getContextForUser");
     vi.spyOn(services.analyticsService, "getBatchMatchAnalytics").mockResolvedValue({ "match-1": analytics });
     const localInstallServices = vi.fn<typeof installFakeServicesWith>(() => services);
     statsRoutesRegisterHandler(router, localInstallServices);
@@ -178,13 +182,13 @@ describe("/api/stats/match-analytics (batch)", () => {
     expect(getClientForUserSpy).not.toHaveBeenCalled();
   });
 
-  it("does not resolve user credentials when tracker is not live", async () => {
+  it("does not use legacy live flags or unavailable selection authority for credentials", async () => {
     const analytics = aFakeMatchAnalyticsWith();
     const services = installFakeServicesWith({ env });
     vi.spyOn(services.databaseService, "getIndividualTracker").mockResolvedValue(
-      aFakeIndividualTrackersRow({ TrackerId: "tracker-1", UserId: "owner-user-1", IsLive: 0 }),
+      aFakeIndividualTrackersRow({ TrackerId: "tracker-1", UserId: "owner-user-1", IsLive: 1 }),
     );
-    const getClientForUserSpy = vi.spyOn(services.userTokenProvider, "getClientForUser");
+    const getClientForUserSpy = vi.spyOn(services.userTokenProvider, "getContextForUser");
     vi.spyOn(services.analyticsService, "getBatchMatchAnalytics").mockResolvedValue({ "match-1": analytics });
     const localInstallServices = vi.fn<typeof installFakeServicesWith>(() => services);
     statsRoutesRegisterHandler(router, localInstallServices);
@@ -195,6 +199,13 @@ describe("/api/stats/match-analytics (batch)", () => {
     )) as Response;
 
     expect(response.status).toBe(200);
+    expect(getClientForUserSpy).not.toHaveBeenCalled();
+    vi.spyOn(userDO, "getExplicitSelection").mockRejectedValue(new Error("unavailable"));
+    const retry = (await router.fetch(
+      new Request("http://localhost/api/stats/match-analytics?matchIds=match-1&trackerId=tracker-1"),
+      env,
+    )) as Response;
+    expect(retry.status).toBe(200);
     expect(getClientForUserSpy).not.toHaveBeenCalled();
   });
 
@@ -248,7 +259,12 @@ describe("/api/stats/match-analytics (batch)", () => {
     );
   });
 
-  it("falls back to bot credentials when user access token is not available", async () => {
+  it("does not use selected owner credentials for a different session", async () => {
+    vi.spyOn(userDO, "getExplicitSelection").mockResolvedValue({
+      type: "user",
+      run: { userId: "owner-user-1", trackerId: "tracker-1", runId: "run" },
+      [Symbol.dispose]: vi.fn(),
+    });
     const analytics = aFakeMatchAnalyticsWith();
     const services = installFakeServicesWith({ env });
 
@@ -276,6 +292,11 @@ describe("/api/stats/match-analytics (batch)", () => {
   });
 
   it("uses the same owner's SDK client for match statistics and film downloads", async () => {
+    vi.spyOn(userDO, "getExplicitSelection").mockResolvedValue({
+      type: "user",
+      run: { userId: "owner-user-1", trackerId: "tracker-1", runId: "run" },
+      [Symbol.dispose]: vi.fn(),
+    });
     vi.stubGlobal("caches", { default: mock<Cache>() });
     const botClient = aFakeHaloInfiniteClient();
     const services = installFakeServicesWith({ env, haloInfiniteClient: botClient });
@@ -337,6 +358,11 @@ describe("/api/stats/match-analytics (batch)", () => {
   });
 
   it("attempts user credential resolution when tracker is live", async () => {
+    vi.spyOn(userDO, "getExplicitSelection").mockResolvedValue({
+      type: "user",
+      run: { userId: "owner-user-1", trackerId: "tracker-1", runId: "run" },
+      [Symbol.dispose]: vi.fn(),
+    });
     const analytics = aFakeMatchAnalyticsWith();
     const services = installFakeServicesWith({ env });
     const ownerUserId = "owner-user-1";

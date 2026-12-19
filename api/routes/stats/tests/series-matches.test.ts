@@ -10,6 +10,8 @@ import { createApiRouter } from "../../../base/router";
 import { aFakeEnvWith } from "../../../base/fakes/env.fake";
 import { installFakeServicesWith } from "../../../services/fakes/services";
 import { statsRoutesRegisterHandler } from "../stats";
+import { aFakeDurableObjectNamespaceWith } from "../../../base/fakes/do.fake";
+import { aFakeUserTrackerDOWith } from "../../../durable-objects/user-tracker/fakes/user-tracker-do.fake";
 
 describe("/api/stats/series-matches", () => {
   let env: Env;
@@ -169,6 +171,13 @@ describe("/api/stats/series-matches", () => {
   });
 
   it("uses tracker owner credentials when trackerId resolves to a live tracker", async () => {
+    const userDO = aFakeUserTrackerDOWith();
+    vi.spyOn(userDO, "getExplicitSelection").mockResolvedValue({
+      type: "user",
+      run: { userId: "owner-user-1", trackerId: "tracker-1", runId: "run" },
+      [Symbol.dispose]: vi.fn(),
+    });
+    env = aFakeEnvWith({ USER_TRACKER_DO: aFakeDurableObjectNamespaceWith(userDO) });
     const [playerMatch] = getPlayerMatches();
     if (playerMatch == null) {
       throw new Error("Expected fake player match data");

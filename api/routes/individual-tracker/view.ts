@@ -6,7 +6,7 @@ import {
   DEFAULT_INDIVIDUAL_STATS_HIGHLIGHTS_STAT_SLOTS,
   INDIVIDUAL_STATS_HIGHLIGHTS_DEFAULT_SLOT_COUNT,
 } from "@guilty-spark/shared/individual-tracker/streamer-view-settings";
-import { fetchTrackerDoViewState, toTrackerView } from "../../individual-tracker/mapper";
+import { fetchTrackerDoViewState, selectedPlayerTrackerId, toTrackerView } from "../../individual-tracker/mapper";
 import { requireSession } from "../base/require-session";
 import type { RoutesRegisterHandler } from "../base/types";
 
@@ -41,7 +41,11 @@ export const trackerViewRoutesRegisterHandler: RoutesRegisterHandler = (router, 
         DEFAULT_INDIVIDUAL_STATS_HIGHLIGHTS_STAT_SLOTS.slice(0, INDIVIDUAL_STATS_HIGHLIGHTS_DEFAULT_SLOT_COUNT);
       const doState = await fetchTrackerDoViewState(env, row.UserId, trackerId, statsHighlightSlots);
 
-      return trackerViewContract.toResponse({ view: toTrackerView(row, doState, streamerSettings) }, { noStore: true });
+      const selectedTrackerId = await selectedPlayerTrackerId(env, row.UserId);
+      return trackerViewContract.toResponse(
+        { view: toTrackerView(row, doState, streamerSettings, selectedTrackerId) },
+        { noStore: true },
+      );
     } catch (error) {
       logService.error(error, new Map([["context", "Individual tracker view error"]]));
       return errorContract.toResponse({ error: "Failed to fetch tracker view" }, { status: 500, noStore: true });

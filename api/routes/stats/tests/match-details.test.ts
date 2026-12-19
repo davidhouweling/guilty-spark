@@ -20,15 +20,19 @@ import { aFakeHaloServiceWith } from "../../../services/halo/fakes/halo.fake";
 import { aFakeHaloInfiniteClient } from "../../../services/halo/fakes/infinite-client.fake";
 import { getMedalsMetadata } from "../../../services/halo/fakes/data";
 import { statsRoutesRegisterHandler } from "../stats";
+import { aFakeDurableObjectNamespaceWith } from "../../../base/fakes/do.fake";
+import { aFakeUserTrackerDOWith } from "../../../durable-objects/user-tracker/fakes/user-tracker-do.fake";
 
 describe("/api/stats/match-details", () => {
   let env: Env;
   let router: AutoRouterType;
   let services: Services;
   let getMatchDetails: MockInstance<HaloService["getMatchDetails"]>;
+  let userDO: ReturnType<typeof aFakeUserTrackerDOWith>;
 
   beforeEach(() => {
-    env = aFakeEnvWith();
+    userDO = aFakeUserTrackerDOWith();
+    env = aFakeEnvWith({ USER_TRACKER_DO: aFakeDurableObjectNamespaceWith(userDO) });
     router = createApiRouter();
     services = installFakeServicesWith({ env });
     getMatchDetails = vi
@@ -124,11 +128,16 @@ describe("/api/stats/match-details", () => {
   );
 
   it("uses the owner client for core matches, falling back to the bot on credential failure", async () => {
+    vi.spyOn(userDO, "getExplicitSelection").mockResolvedValue({
+      type: "user",
+      run: { userId: "owner", trackerId: "tracker", runId: "run" },
+      [Symbol.dispose]: vi.fn(),
+    });
     const ownerService = aFakeHaloServiceWith();
     const ownerFetch = vi.spyOn(ownerService, "getMatchDetails").mockResolvedValue([]);
     const client = aFakeHaloInfiniteClient();
     vi.spyOn(services.databaseService, "getIndividualTracker").mockResolvedValue(
-      aFakeIndividualTrackersRow({ UserId: "owner", IsLive: 1 }),
+      aFakeIndividualTrackersRow({ TrackerId: "tracker", UserId: "owner", IsLive: 1 }),
     );
     const getClient = vi.spyOn(services.userTokenProvider, "getClientForUser").mockResolvedValue(client);
     vi.spyOn(services.haloService, "withUserClient").mockReturnValue(ownerService);
@@ -228,6 +237,11 @@ describe("/api/stats/match-details", () => {
   });
 
   it("uses the live tracker owner client for detail preparation", async () => {
+    vi.spyOn(userDO, "getExplicitSelection").mockResolvedValue({
+      type: "user",
+      run: { userId: "owner", trackerId: "tracker", runId: "run" },
+      [Symbol.dispose]: vi.fn(),
+    });
     const userClient = aFakeHaloInfiniteClient();
     const ownerService = aFakeHaloServiceWith();
     const ownerFetch = vi.spyOn(ownerService, "getMatchDetails").mockResolvedValue([]);
@@ -249,13 +263,20 @@ describe("/api/stats/match-details", () => {
   });
 
   it.each(["missing", "inactive", "signed-out"])("uses bot credentials for a %s tracker owner", async (state) => {
+    if (state === "signed-out") {
+      vi.spyOn(userDO, "getExplicitSelection").mockResolvedValue({
+        type: "user",
+        run: { userId: "owner", trackerId: "tracker", runId: "run" },
+        [Symbol.dispose]: vi.fn(),
+      });
+    }
     const getTracker = vi.spyOn(services.databaseService, "getIndividualTracker");
     const getClient = vi.spyOn(services.userTokenProvider, "getClientForUser").mockResolvedValue(null);
     const withClient = vi.spyOn(services.haloService, "withUserClient");
     getTracker.mockResolvedValue(
       state === "missing"
         ? null
-        : aFakeIndividualTrackersRow({ UserId: "owner", IsLive: state === "inactive" ? 0 : 1 }),
+        : aFakeIndividualTrackersRow({ TrackerId: "tracker", UserId: "owner", IsLive: state === "inactive" ? 0 : 1 }),
     );
     const response = await request("?matchIds=one&trackerId=tracker");
     expect(response.status).toBe(200);

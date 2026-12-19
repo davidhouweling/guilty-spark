@@ -172,6 +172,7 @@ describe("UserTrackerDO", () => {
     expect(parsed.state?.directory.liveTrackerId).toBe("t1");
     expect(parsed.state?.directory.trackers).toHaveLength(1);
     expect(parsed.state?.directory.trackers[0]?.type).toBe("user");
+    expect(parsed.state?.directory.trackers[0]?.isLive).toBe(false);
   });
 
   it("rebuilds the first directory for its owner when settings change during projection", async () => {
@@ -345,6 +346,34 @@ describe("UserTrackerDO", () => {
       new Request("http://do/view-state?userId=user-1", { method: "GET" }),
     );
 
+    expect(response.status).toBe(500);
+  });
+
+  it("returns the cached directory when a non-source refresh fails", async () => {
+    const harness = aPersistentStateHarness();
+    const services = installFakeServicesWith({ env });
+    const findTrackers = vi.spyOn(services.databaseService, "findIndividualTrackersByUserId").mockResolvedValue([]);
+    const tracker = new UserTrackerDO(harness.state, env, () => services, webSocketAdapter);
+    const request = new Request("http://do/view-state?userId=user-1");
+    const initial = await userTrackerViewStateContract.fromResponse(await tracker.fetch(request));
+    expect(initial.state?.userId).toBe("user-1");
+
+    findTrackers.mockRejectedValueOnce(new Error("directory unavailable"));
+    const reloaded = new UserTrackerDO(harness.state, env, () => services, webSocketAdapter);
+    const response = await reloaded.fetch(request);
+    expect(response.status).toBe(200);
+    expect(await userTrackerViewStateContract.fromResponse(response)).toEqual(initial);
+  });
+
+  it("reports a refresh failure when an initialized owner has no cached directory", async () => {
+    const harness = aPersistentStateHarness();
+    const services = installFakeServicesWith({ env });
+    vi.spyOn(services.databaseService, "findIndividualTrackersByUserId").mockRejectedValue(
+      new Error("directory unavailable"),
+    );
+    const tracker = new UserTrackerDO(harness.state, env, () => services, webSocketAdapter);
+    await tracker.initializeOwner("user-1");
+    const response = await tracker.fetch(new Request("http://do/view-state?userId=user-1"));
     expect(response.status).toBe(500);
   });
 
@@ -2730,6 +2759,28 @@ describe("UserTrackerDO", () => {
       await expect(tracker.getExplicitSelection("user-1")).resolves.toBeNull();
     });
 
+    it("preserves a source selection made while the directory lookup is pending", async () => {
+      const { tracker, findTrackers } = await setup();
+      await tracker.addSourceReference("user-1", "source-1");
+      const lookupStarted = Promise.withResolvers<undefined>();
+      const releaseLookup = Promise.withResolvers<undefined>();
+      findTrackers.mockImplementationOnce(async () => {
+        lookupStarted.resolve(undefined);
+        await releaseLookup.promise;
+        return [];
+      });
+
+      const coordination = tracker.getSourceCoordination("user-1");
+      await lookupStarted.promise;
+      await tracker.selectSourceReference("user-1", "source-1");
+      releaseLookup.resolve(undefined);
+
+      await expect(coordination).resolves.toEqual({
+        sourceTrackerIds: ["source-1"],
+        selection: { type: "neatqueue", trackerId: "source-1" },
+      });
+    });
+
     it("keeps the previous source choice when player capture fails", async () => {
       const { tracker, player } = await setup();
       await tracker.addSourceReference("user-1", "source-1");
@@ -2829,6 +2880,7 @@ describe("UserTrackerDO", () => {
         logError: MockInstance<ReturnType<typeof aFakeLogServiceWith>["error"]>;
         localEnv: Env;
         idFromName: MockInstance<Env["INDIVIDUAL_TRACKER_DO"]["idFromName"]>;
+        player: ReturnType<typeof aFakeIndividualTrackerDOWith>;
       }> {
         const harness = aPersistentStateHarness();
         const player = aFakeIndividualTrackerDOWith({
@@ -2892,15 +2944,56 @@ describe("UserTrackerDO", () => {
         const tracker = create();
         expect((await tracker.fetch(new Request("http://do/view-state?userId=user-1"))).status).toBe(200);
         await tracker.addSourceReference("user-1", "source");
-        return { tracker, create, harness, sourceFetch, playerFetch, logError, localEnv, idFromName };
+        return { tracker, create, harness, sourceFetch, playerFetch, logError, localEnv, idFromName, player };
       }
+      it("projects an explicitly selected run and falls back after that run is replaced", async () => {
+        const { tracker, harness, player } = await setupProjection();
+        const run = { userId: "user-1", trackerId: "player", runId: "run-1" };
+        vi.spyOn(player, "getPlayerRun").mockResolvedValue({ ...run, [Symbol.dispose]: vi.fn() });
+        const validate = vi.spyOn(player, "validatePlayerRun").mockResolvedValue(true);
+        await expect(tracker.selectPlayerTracker("user-1", "player")).resolves.toEqual({ status: "refreshed" });
+        let response = await tracker.fetch(new Request("http://do/view-state?userId=user-1"));
+        let directory = (await userTrackerViewStateContract.fromResponse(response)).state?.directory;
+        expect(directory?.liveTrackerId).toBe("player");
+        expect(directory?.trackers[0]?.isLive).toBe(true);
+
+        await tracker.fetch(
+          new Request("http://do/nudge", {
+            method: "POST",
+            body: JSON.stringify({ userId: "user-1", trackerId: "player", lastUpdateTime: "2026-12-16T00:00:00Z" }),
+          }),
+        );
+        await vi.waitFor(() => {
+          expect(player.validatePlayerRun).toHaveBeenCalledTimes(3);
+        });
+        expect(harness.persistedStorage.get(USER_TRACKER_STATE_KEY)).toMatchObject({
+          viewState: { directory: { liveTrackerId: "player", trackers: [{ isLive: true }, { isLive: false }] } },
+        });
+        validate.mockResolvedValue(false);
+        await tracker.fetch(
+          new Request("http://do/nudge", {
+            method: "POST",
+            body: JSON.stringify({ userId: "user-1", trackerId: "player", lastUpdateTime: "2026-12-17T00:00:00Z" }),
+          }),
+        );
+        await vi.waitFor(() => {
+          expect(harness.persistedStorage.get(USER_TRACKER_STATE_KEY)).toMatchObject({
+            viewState: { directory: { liveTrackerId: "player", trackers: [{ isLive: false }, { isLive: false }] } },
+          });
+        });
+        response = await tracker.fetch(new Request("http://do/view-state?userId=user-1"));
+        directory = (await userTrackerViewStateContract.fromResponse(response)).state?.directory;
+        expect(directory?.liveTrackerId).toBe("player");
+        expect(directory?.trackers[0]?.isLive).toBe(false);
+        await expect(tracker.getExplicitSelection("user-1")).resolves.toBeNull();
+      });
       it("projects mixed entries and selected source without exposing Discord identities", async () => {
         const { tracker, idFromName } = await setupProjection();
         let response = await tracker.fetch(new Request("http://do/view-state?userId=user-1"));
         let directory = (await userTrackerViewStateContract.fromResponse(response)).state?.directory;
         expect(directory?.liveTrackerId).toBe("player");
         expect(directory?.trackers.map(({ type, trackerId, isLive }) => ({ type, trackerId, isLive }))).toEqual([
-          { type: "user", trackerId: "player", isLive: true },
+          { type: "user", trackerId: "player", isLive: false },
           { type: "neatqueue", trackerId: "source", isLive: false },
         ]);
         expect(directory?.trackers[1]?.activeSeriesContext?.teams[0]?.players[0]).toMatchObject({
@@ -2960,7 +3053,7 @@ describe("UserTrackerDO", () => {
           const afterRemoval = (await userTrackerViewStateContract.fromResponse(removed)).state?.directory;
           expect(afterRemoval?.liveTrackerId).toBe("player");
           expect(afterRemoval?.trackers).toHaveLength(1);
-          expect(afterRemoval?.trackers[0]?.isLive).toBe(true);
+          expect(afterRemoval?.trackers[0]?.isLive).toBe(false);
         },
       );
       it("surfaces temporary and invalid source views without removing the reference", async () => {
@@ -3035,7 +3128,7 @@ describe("UserTrackerDO", () => {
         );
         await vi.waitFor(() => {
           expect(harness.persistedStorage.get(USER_TRACKER_STATE_KEY)).toMatchObject({
-            viewState: { directory: { liveTrackerId: "player", trackers: [{ trackerId: "player", isLive: true }] } },
+            viewState: { directory: { liveTrackerId: "player", trackers: [{ trackerId: "player", isLive: false }] } },
           });
         });
       });
@@ -3211,7 +3304,7 @@ describe("UserTrackerDO", () => {
           ).toBe(false);
           const sourceSelected = action === "select source" || action === "add source";
           expect(directories.at(-1)?.liveTrackerId).toBe(sourceSelected ? "source" : "player");
-          expect(directories.at(-1)?.trackers[0]?.isLive).toBe(!sourceSelected);
+          expect(directories.at(-1)?.trackers[0]?.isLive).toBe(false);
           expect(directories.at(-1)?.trackers.some((entry) => entry.trackerId === "source-2")).toBe(
             action === "add source",
           );
@@ -3318,7 +3411,23 @@ describe("UserTrackerDO", () => {
       });
     });
 
-    it("falls back to existing live, first active, or no player on removal or clearing selection", async () => {
+    it("binds a previously uninitialized owner before accepting player selection", async () => {
+      const harness = aPersistentStateHarness();
+      const player = aFakeIndividualTrackerDOWith();
+      const run = { userId: "user-1", trackerId: "player", runId: "run" };
+      vi.spyOn(player, "getPlayerRun").mockResolvedValue({ ...run, [Symbol.dispose]: vi.fn() });
+      vi.spyOn(player, "validatePlayerRun").mockResolvedValue(true);
+      const localEnv = aFakeEnvWith({ INDIVIDUAL_TRACKER_DO: aFakeDurableObjectNamespaceWith(player) });
+      const tracker = new UserTrackerDO(harness.state, localEnv, installFakeServicesWith, webSocketAdapter);
+      await tracker.initializeOwner("user-1");
+      await expect(tracker.initializeOwner("user-2")).rejects.toThrow("owner mismatch");
+      await tracker.selectPlayerTracker("user-1", "player");
+      const reloaded = new UserTrackerDO(harness.state, localEnv, installFakeServicesWith, webSocketAdapter);
+      await expect(reloaded.getExplicitSelection("user-1")).resolves.toEqual({ type: "user", run });
+      await expect(reloaded.getExplicitSelection("user-2")).rejects.toThrow("owner mismatch");
+    });
+
+    it("falls back to first active or no player on removal or clearing selection", async () => {
       const { tracker, findTrackers } = await setup();
       const paused = aFakeIndividualTrackersRow({ UserId: "user-1", TrackerId: "paused", Status: "paused", IsLive: 0 });
       const active = aFakeIndividualTrackersRow({ UserId: "user-1", TrackerId: "active", Status: "active", IsLive: 0 });
@@ -3329,7 +3438,7 @@ describe("UserTrackerDO", () => {
       await tracker.removeSourceReference("user-1", "source-1");
       await expect(tracker.getSourceCoordination("user-1")).resolves.toEqual({
         sourceTrackerIds: [],
-        selection: { type: "user", trackerId: "live" },
+        selection: { type: "user", trackerId: "active" },
       });
       findTrackers.mockResolvedValue([paused, active]);
       await tracker.addSourceReference("user-1", "source-2");
