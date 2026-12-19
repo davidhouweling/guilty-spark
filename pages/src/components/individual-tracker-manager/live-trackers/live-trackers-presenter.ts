@@ -70,6 +70,9 @@ export class LiveTrackersPresenter {
   private refreshInFlight = false;
   private refreshRequested = false;
   private refreshExecution: Promise<void> | null = null;
+  private pollEpoch = 0;
+  private pollSequence = 0;
+  private lastAcceptedPoll = 0;
   private activeLiveView: TrackerLiveView | null = null;
   private explicitlyLiveTrackerId: string | null = null;
 
@@ -87,6 +90,7 @@ export class LiveTrackersPresenter {
 
   public dispose(): void {
     this.isDisposed = true;
+    this.pollEpoch++;
     this.storeUnsubscribe?.();
     this.storeUnsubscribe = null;
     this.teardownConnection();
@@ -114,6 +118,7 @@ export class LiveTrackersPresenter {
   }
 
   public resetForUnauthenticated(): void {
+    this.pollEpoch++;
     this.explicitlyLiveTrackerId = null;
     this.updateSnapshot((s) => ({
       ...s,
@@ -340,6 +345,7 @@ export class LiveTrackersPresenter {
   }
 
   public async refresh(): Promise<void> {
+    this.pollEpoch++;
     this.refreshRequested = true;
     if (this.refreshExecution != null) {
       await this.refreshExecution;
@@ -385,6 +391,7 @@ export class LiveTrackersPresenter {
         }));
       } finally {
         this.refreshInFlight = false;
+        this.pollEpoch++;
       }
     }
   }
@@ -529,16 +536,28 @@ export class LiveTrackersPresenter {
       return;
     }
 
+    const epoch = this.pollEpoch;
+    const sequence = ++this.pollSequence;
     try {
       const response = await this.config.individualTrackerService.getTrackers();
+      if (
+        this.isDisposed ||
+        this.getSnapshot().userId !== snapshot.userId ||
+        epoch !== this.pollEpoch ||
+        sequence < this.lastAcceptedPoll
+      ) {
+        return;
+      }
       this.updateSnapshot((current) => {
         const liveId = current.activeTracker?.trackerId ?? null;
+        const selected = this.refreshInFlight ? null : findFallbackLiveTracker(response.trackers);
         if (!this.refreshInFlight) {
+          this.lastAcceptedPoll = sequence;
           this.explicitlyLiveTrackerId = response.trackers.find((tracker) => tracker.isLive)?.trackerId ?? null;
         }
         const mergedStatuses = { ...current.trackerStatuses };
         for (const [trackerId, status] of Object.entries(response.statuses)) {
-          if (trackerId !== liveId) {
+          if (trackerId !== liveId || (!this.refreshInFlight && selected?.trackerId !== liveId)) {
             mergedStatuses[trackerId] = status;
           }
         }
@@ -550,6 +569,7 @@ export class LiveTrackersPresenter {
             ? {}
             : {
                 runningTrackers: response.trackers,
+                activeTracker: selected?.trackerId === liveId ? current.activeTracker : (selected?.state ?? null),
               }),
           trackerStatuses: mergedStatuses,
         };

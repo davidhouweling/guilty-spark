@@ -6,7 +6,13 @@ import type { DatabaseService } from "../database/database";
 import type { IndividualTrackerProfilesRow } from "../database/types/individual_tracker_profiles";
 import type { IndividualTrackerStatus, IndividualTrackersRow } from "../database/types/individual_trackers";
 import type { LogService } from "../log/types";
-import { IdentityNotOwnedError, ProfileNotFoundError, TrackerLimitReachedError, TrackerNotFoundError } from "./errors";
+import {
+  IdentityNotOwnedError,
+  ProfileNotFoundError,
+  TrackerLimitReachedError,
+  TrackerNotFoundError,
+  TrackerSelectionSavedError,
+} from "./errors";
 import type { CreateTrackerOptions, UpdateProfileOptions } from "./types";
 
 export const MAX_TRACKERS_PER_USER = 5;
@@ -133,7 +139,7 @@ export class IndividualTrackerService {
     await stub.initializeOwner(userId);
     const result = await stub.selectPlayerTracker(userId, trackerId);
     if (result.status !== "refreshed") {
-      throw new Error(`Selection saved but directory ${result.status}: ${result.error}`);
+      throw new TrackerSelectionSavedError(`Selection saved but directory ${result.status}: ${result.error}`);
     }
     return tracker;
   }

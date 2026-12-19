@@ -630,6 +630,56 @@ describe("/api/individual-tracker manage routes", () => {
     expect(userDO.selectPlayerTracker).toHaveBeenCalledWith("user-123", "t1");
   });
 
+  it.each(["refresh-failed", "sync-failed", "precommit", "status", "selection"])(
+    "reports select-active %s failures without exposing internal errors",
+    async (failure) => {
+      const userDO = aFakeUserTrackerDOWith();
+      const player = aFakeIndividualTrackerDOWith();
+      const select = vi.spyOn(userDO, "selectPlayerTracker");
+      if (failure === "refresh-failed" || failure === "sync-failed") {
+        select.mockResolvedValue({ status: failure, error: "private details", [Symbol.dispose]: vi.fn() });
+      } else if (failure === "precommit") {
+        select.mockRejectedValue(new Error("private details"));
+      } else {
+        select.mockResolvedValue({ status: "refreshed", [Symbol.dispose]: vi.fn() });
+        if (failure === "status") {
+          vi.spyOn(player, "fetch").mockRejectedValue(new Error("private details"));
+        } else {
+          vi.spyOn(userDO, "getExplicitSelection").mockRejectedValue(new Error("private details"));
+        }
+      }
+      const localEnv = aFakeEnvWith({
+        INDIVIDUAL_TRACKER_DO: aFakeDurableObjectNamespaceWith(player),
+        USER_TRACKER_DO: aFakeDurableObjectNamespaceWith(userDO),
+      });
+      const services = installFakeServicesWith({ env: localEnv });
+      vi.spyOn(services.authService, "validateSession").mockResolvedValue(aFakeAuthSessionWith({ userId: "user-123" }));
+      vi.spyOn(services.databaseService, "getIndividualTracker").mockResolvedValue(
+        aFakeIndividualTrackersRow({ TrackerId: "t1", UserId: "user-123" }),
+      );
+      const logError = vi.spyOn(services.logService, "error");
+      services.individualTrackerService = new IndividualTrackerService({
+        env: localEnv,
+        databaseService: services.databaseService,
+        logService: services.logService,
+      });
+      individualTrackerRoutesRegisterHandler(router, () => services);
+      const response = (await router.fetch(
+        postRequest("/api/individual-tracker/manage/select-active", { trackerId: "t1" }),
+        localEnv,
+      )) as Response;
+      const message =
+        failure === "precommit"
+          ? "Failed to select active tracker"
+          : failure === "status" || failure === "selection"
+            ? "Player selection saved, but tracker details could not be loaded. Check your trackers."
+            : "Player selection saved, but the directory update failed. Check your trackers.";
+      expect(response.status).toBe(500);
+      expect(await response.json<ErrorResponse>()).toEqual({ error: message });
+      expect(logError).toHaveBeenCalled();
+    },
+  );
+
   it("lists the user's trackers hydrated with DO status", async () => {
     const doStub = aFakeIndividualTrackerDOWith({
       statusResponse: { state: aFakeIndividualTrackerStateWith({ trackerId: "t1", status: "active" }) },

@@ -49,6 +49,7 @@ import {
   NoCompletedSeriesError,
   TrackerLimitReachedError,
   TrackerNotFoundError,
+  TrackerSelectionSavedError,
 } from "../../services/individual-tracker/errors";
 import type { LogService } from "../../services/log/types";
 import type { CreateTrackerOptions } from "../../services/individual-tracker/types";
@@ -371,6 +372,7 @@ export const trackerManageRoutesRegisterHandler: RoutesRegisterHandler = (router
   router.post("/api/individual-tracker/manage/select-active", async (request, env: Env) => {
     const services = installServices({ env });
     const { authService, individualTrackerService, logService } = services;
+    let selectionSaved = false;
 
     try {
       const auth = await requireSession(request, authService);
@@ -397,6 +399,7 @@ export const trackerManageRoutesRegisterHandler: RoutesRegisterHandler = (router
         throw error;
       }
 
+      selectionSaved = true;
       const state = await statusTrackerDo(env, auth.session.userId, tracker.TrackerId);
 
       return trackerContract.toResponse(
@@ -405,7 +408,13 @@ export const trackerManageRoutesRegisterHandler: RoutesRegisterHandler = (router
       );
     } catch (error) {
       logService.error(error, new Map([["context", "Individual tracker select active error"]]));
-      return errorContract.toResponse({ error: "Failed to select active tracker" }, { status: 500, noStore: true });
+      const message =
+        error instanceof TrackerSelectionSavedError
+          ? "Player selection saved, but the directory update failed. Check your trackers."
+          : selectionSaved
+            ? "Player selection saved, but tracker details could not be loaded. Check your trackers."
+            : "Failed to select active tracker";
+      return errorContract.toResponse({ error: message }, { status: 500, noStore: true });
     }
   });
 
