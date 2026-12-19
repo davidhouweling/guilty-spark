@@ -287,6 +287,13 @@ export class UserTrackerDO extends DurableObject<Env> {
     });
   }
 
+  public async hasSourceReference(userId: string, trackerId: string): Promise<boolean> {
+    return await this.#withSourceCoordinationLock(async () => {
+      const coordination = await this.#loadSourceCoordination(userId);
+      return coordination.sourceTrackerIds.includes(trackerId);
+    });
+  }
+
   // Internal only: capture and validation are point-in-time observations, not leases.
   public async selectPlayerTracker(userId: string, trackerId: string): Promise<SourceCoordinationUpdateResult> {
     return await this.#updateSourceCoordination(userId, async (coordination) => {
