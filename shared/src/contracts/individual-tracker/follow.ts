@@ -25,3 +25,14 @@ export const trackerDirectoryMessageSchema = z.object({
 export type TrackerDirectoryMessage = z.infer<typeof trackerDirectoryMessageSchema>;
 
 export const trackerDirectoryMessageContract = defineMessageContract(trackerDirectoryMessageSchema);
+
+// Use the discovery result's source session identity; tracking does not select it as live.
+export const followNeatQueueRequestSchema = z.object({
+  guildId: z.string().min(1),
+  queueNumber: z.number().int().min(0),
+  trackerStartedAt: z.string().min(1),
+});
+export type FollowNeatQueueRequest = z.infer<typeof followNeatQueueRequestSchema>;
+
+export const followNeatQueueContract = defineContract(z.object({ trackerId: z.string().min(1) }));
+export type FollowNeatQueueResponse = z.infer<typeof followNeatQueueContract.schema>;
