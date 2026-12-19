@@ -60,6 +60,7 @@ function aHarness(opts: { trackers?: Tracker[]; xboxGamertag?: string | null; xb
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -616,6 +617,61 @@ describe("LiveTrackersPresenter", () => {
     await vi.waitFor(() => {
       expect(selectActive).toHaveBeenCalledWith("t1");
     });
+    presenter.dispose();
+  });
+
+  it("updates explicit selection on accepted polls but not while a refresh is in flight", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    const first = aFakeTrackerWith({ trackerId: "t1", isLive: true });
+    const second = aFakeTrackerWith({ trackerId: "t2", isLive: false });
+    const { presenter, service } = aHarness({ trackers: [first, second] });
+    presenter.start();
+    presenter.setSessionContext("u1", null, null);
+    await presenter.refresh();
+
+    const changed = [
+      { ...first, isLive: false },
+      { ...second, isLive: true },
+    ];
+    const poll = vi.spyOn(service, "getTrackers").mockResolvedValue({ trackers: changed, statuses: {} });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(poll).toHaveBeenCalledTimes(1);
+    let [firstItem, secondItem] = presenter.getTrackerItems();
+    expect(presenter.getActions(firstItem).map((action) => action.label)).toContain("Set as live");
+    expect(presenter.getActions(secondItem).map((action) => action.label)).not.toContain("Set as live");
+
+    const pending = Promise.withResolvers<{ trackers: Tracker[] }>();
+    vi.spyOn(service, "listTrackers").mockReturnValueOnce(pending.promise);
+    const refresh = presenter.refresh();
+    poll.mockResolvedValueOnce({ trackers: [first, second], statuses: {} });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(poll).toHaveBeenCalledTimes(2);
+    [firstItem, secondItem] = presenter.getTrackerItems();
+    expect(presenter.getActions(firstItem).map((action) => action.label)).toContain("Set as live");
+    expect(presenter.getActions(secondItem).map((action) => action.label)).not.toContain("Set as live");
+    expect(presenter.getSnapshot().runningTrackers).toEqual(changed);
+
+    pending.resolve({ trackers: changed });
+    await refresh;
+    presenter.dispose();
+  });
+
+  it("offers player selection only for active runs", async () => {
+    const active = aFakeTrackerWith({ trackerId: "active", isLive: false });
+    const stopped = aFakeTrackerWith({ trackerId: "stopped", status: "stopped", isLive: false });
+    const paused = aFakeTrackerWith({ trackerId: "paused", status: "paused", isLive: false });
+    const { presenter } = aHarness({ trackers: [active, stopped, paused] });
+    presenter.start();
+    presenter.setSessionContext("u1", "Linked", "linked-xuid");
+    await presenter.refresh();
+
+    const [notStartedItem, activeItem, stoppedItem, pausedItem] = presenter.getTrackerItems();
+    expect(presenter.getActions(notStartedItem).map((action) => action.label)).toContain("Start tracker");
+    expect(presenter.getActions(notStartedItem).map((action) => action.label)).not.toContain("Set as live");
+    expect(presenter.getActions(activeItem).map((action) => action.label)).toContain("Set as live");
+    expect(presenter.getActions(stoppedItem).map((action) => action.label)).toContain("Start tracker");
+    expect(presenter.getActions(stoppedItem).map((action) => action.label)).not.toContain("Set as live");
+    expect(presenter.getActions(pausedItem).map((action) => action.label)).not.toContain("Set as live");
     presenter.dispose();
   });
 

@@ -363,7 +363,12 @@ export class UserTrackerDO extends DurableObject<Env> {
       };
     }
 
-    const directory = projectSelection(await this.#buildDirectory(userId), await this.getExplicitSelection(userId));
+    const builtDirectory = await this.#buildDirectory(userId);
+    const selection = await this.getExplicitSelection(userId);
+    if (selection?.type === "neatqueue") {
+      return { sourceTrackerIds: coordination.sourceTrackerIds, selection };
+    }
+    const directory = projectSelection(builtDirectory, selection);
     return {
       sourceTrackerIds: coordination.sourceTrackerIds,
       selection: directory.liveTrackerId == null ? null : { type: "user", trackerId: directory.liveTrackerId },
@@ -614,11 +619,14 @@ export class UserTrackerDO extends DurableObject<Env> {
     }
 
     await this.queueDirectoryPush(userId);
-    if (this.lastDirectoryRefreshError != null) {
+    if (this.lastDirectoryRefreshError instanceof SourceDirectoryLookupError) {
       throw this.lastDirectoryRefreshError;
     }
     const refreshedStored = await this.#loadState();
-    if (refreshedStored.state?.userId === userId) {
+    if (
+      refreshedStored.state?.userId === userId &&
+      (refreshedStored.viewState != null || this.lastDirectoryRefreshError == null)
+    ) {
       return refreshedStored;
     }
     if (this.latestBuiltState?.state?.userId === userId) {
@@ -1033,7 +1041,6 @@ export class UserTrackerDO extends DurableObject<Env> {
       return;
     }
 
-    await this.initializeOwner(userId);
     const previousPayload = stored.viewState == null ? null : this.#serializeDirectory(stored.viewState.directory);
     const dirtyTrackerIds = this.#consumeDirtyTrackerIds();
     let nextDirectory: TrackerDirectory;

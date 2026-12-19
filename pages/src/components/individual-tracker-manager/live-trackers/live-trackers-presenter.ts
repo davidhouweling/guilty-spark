@@ -237,7 +237,11 @@ export class LiveTrackersPresenter {
     }
 
     // Secondary actions
-    if (trackerId !== this.explicitlyLiveTrackerId && (trackerItems.length > 1 || isLive)) {
+    if (
+      (item.type !== "user" || status === "active") &&
+      trackerId !== this.explicitlyLiveTrackerId &&
+      (trackerItems.length > 1 || isLive)
+    ) {
       actions.push({
         label: "Set as live",
         disabled: snapshot.busy || trackerId == null,
@@ -529,6 +533,9 @@ export class LiveTrackersPresenter {
       const response = await this.config.individualTrackerService.getTrackers();
       this.updateSnapshot((current) => {
         const liveId = current.activeTracker?.trackerId ?? null;
+        if (!this.refreshInFlight) {
+          this.explicitlyLiveTrackerId = response.trackers.find((tracker) => tracker.isLive)?.trackerId ?? null;
+        }
         const mergedStatuses = { ...current.trackerStatuses };
         for (const [trackerId, status] of Object.entries(response.statuses)) {
           if (trackerId !== liveId) {

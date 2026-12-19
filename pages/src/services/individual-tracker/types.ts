@@ -5,6 +5,7 @@ import type {
 import type {
   StartTrackerRequest,
   StartTrackerResponse,
+  Tracker,
   TrackerResponse,
   TrackerRuntimeState,
   TrackerState,
@@ -173,7 +174,7 @@ export type TrackerReference =
   | { readonly type: "neatqueue"; readonly trackerId: string; readonly title: string };
 
 export interface TrackerListResponse {
-  readonly trackers: readonly TrackerReference[];
+  readonly trackers: readonly Tracker[];
   readonly statuses: Readonly<Record<string, TrackerRuntimeState | null>>;
 }
 
