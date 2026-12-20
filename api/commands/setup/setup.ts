@@ -585,6 +585,8 @@ export class SetupCommand extends BaseCommand {
         case ComponentType.ActionRow:
         case ComponentType.Checkbox:
         case ComponentType.CheckboxGroup:
+        case ComponentType.Collapsible:
+        case ComponentType.ColorPicker:
         case ComponentType.TextInput:
         case ComponentType.UserSelect:
         case ComponentType.RoleSelect:
