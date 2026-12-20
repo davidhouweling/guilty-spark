@@ -265,7 +265,7 @@ function getExpectedSeriesTeamRosters(
     }
 
     const knownXuids = new Set(
-      team.players.map((player) => player.xboxId).filter((xboxId): xboxId is string => xboxId != null),
+      team.players.map((player) => player.xboxId).filter((xboxId): xboxId is string => xboxId != null && xboxId !== ""),
     );
     expectedRosters.set(team.id, { playerCount, knownXuids });
   }
