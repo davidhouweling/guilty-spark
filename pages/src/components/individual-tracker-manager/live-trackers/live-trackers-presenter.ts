@@ -6,10 +6,12 @@ import type {
 import type { TrackerLiveView } from "@guilty-spark/shared/contracts/individual-tracker/view";
 import { getDefaultSeriesGroupTitle } from "@guilty-spark/shared/individual-tracker/series-grouping";
 import type {
+  EditSeriesRequest,
   IndividualTrackerConnection,
   IndividualTrackerService,
   IndividualTrackerSubscription,
 } from "../../../services/individual-tracker/types";
+import type { IndividualTrackerViewService } from "../../../services/individual-tracker/view-types";
 import { buildIndividualTrackerTrackerViewPath } from "../../individual-tracker/routes";
 import type { MatchSelectionDialogState, ManualSeriesDialogState } from "../types";
 import type { SeriesInitialData } from "../../individual-tracker/manual-series-dialog/manual-series-dialog-store";
@@ -20,6 +22,7 @@ import type { LiveTrackersSnapshot } from "./types";
 
 interface Config {
   readonly individualTrackerService: IndividualTrackerService;
+  readonly individualTrackerViewService: IndividualTrackerViewService;
   readonly store: LiveTrackersStore;
   readonly confirmDelete?: ((message: string) => boolean) | undefined;
   readonly navigateTo?: ((url: string) => void) | undefined;
@@ -75,6 +78,7 @@ export class LiveTrackersPresenter {
   private lastAcceptedPoll = 0;
   private activeLiveView: TrackerLiveView | null = null;
   private explicitlyLiveTrackerId: string | null = null;
+  private presentationDialogLoadSeq = 0;
 
   public constructor(config: Config) {
     this.config = config;
@@ -91,6 +95,7 @@ export class LiveTrackersPresenter {
   public dispose(): void {
     this.isDisposed = true;
     this.pollEpoch++;
+    this.presentationDialogLoadSeq++;
     this.storeUnsubscribe?.();
     this.storeUnsubscribe = null;
     this.teardownConnection();
@@ -119,6 +124,7 @@ export class LiveTrackersPresenter {
 
   public resetForUnauthenticated(): void {
     this.pollEpoch++;
+    this.presentationDialogLoadSeq++;
     this.explicitlyLiveTrackerId = null;
     this.updateSnapshot((s) => ({
       ...s,
@@ -133,6 +139,7 @@ export class LiveTrackersPresenter {
       isAddDialogOpen: false,
       matchSelectionDialogState: null,
       manualSeriesDialogState: null,
+      neatQueuePresentationDialogState: null,
     }));
   }
 
@@ -158,6 +165,184 @@ export class LiveTrackersPresenter {
 
   public closeManualSeriesDialog(): void {
     this.updateSnapshot((s) => (s.busy ? s : { ...s, manualSeriesDialogState: null }));
+  }
+
+  public closeNeatQueuePresentationDialog(): void {
+    if (this.getSnapshot().neatQueuePresentationDialogState?.isSaving === true) {
+      return;
+    }
+    this.presentationDialogLoadSeq++;
+    this.updateSnapshot((s) => ({ ...s, neatQueuePresentationDialogState: null }));
+  }
+
+  public updateNeatQueueTitle(value: string): void {
+    this.updatePresentationDialog((state) => ({
+      ...state,
+      title: value,
+      titleChanged: value !== state.initialTitle,
+      resetTitle: false,
+    }));
+  }
+
+  public resetNeatQueueTitle(): void {
+    this.updatePresentationDialog((state) => ({ ...state, title: "", titleChanged: false, resetTitle: true }));
+  }
+
+  public updateNeatQueueSubtitle(value: string): void {
+    this.updatePresentationDialog((state) => ({
+      ...state,
+      subtitle: value,
+      subtitleChanged: value !== state.initialSubtitle,
+      resetSubtitle: false,
+    }));
+  }
+
+  public resetNeatQueueSubtitle(): void {
+    this.updatePresentationDialog((state) => ({ ...state, subtitle: "", subtitleChanged: false, resetSubtitle: true }));
+  }
+
+  public updateNeatQueueTeamName(teamId: number, value: string): void {
+    this.updatePresentationDialog((state) => ({
+      ...state,
+      teams: state.teams.map((team) => (team.id === teamId ? { ...team, name: value, isReset: false } : team)),
+    }));
+  }
+
+  public resetNeatQueueTeamName(teamId: number): void {
+    this.updatePresentationDialog((state) => ({
+      ...state,
+      teams: state.teams.map((team) => (team.id === teamId ? { ...team, name: "", isReset: true } : team)),
+    }));
+  }
+
+  public openNeatQueuePresentationDialog(trackerId: string, trackerLabel: string): void {
+    const requestSeq = ++this.presentationDialogLoadSeq;
+    this.updateSnapshot((snapshot) => ({
+      ...snapshot,
+      neatQueuePresentationDialogState: {
+        trackerId,
+        trackerLabel,
+        isLoading: true,
+        isSaving: false,
+        activeSeriesContext: null,
+        title: "",
+        initialTitle: "",
+        titleChanged: false,
+        resetTitle: false,
+        subtitle: "",
+        initialSubtitle: "",
+        subtitleChanged: false,
+        resetSubtitle: false,
+        teams: [],
+        errorMessage: null,
+      },
+    }));
+    void this.loadNeatQueuePresentationAsync(trackerId, requestSeq);
+  }
+
+  public saveNeatQueuePresentation(): void {
+    const state = this.getSnapshot().neatQueuePresentationDialogState;
+    if (state == null || state.isLoading || state.isSaving || !this.hasPresentationChanges(state)) {
+      return;
+    }
+
+    const teamNames = state.teams
+      .filter((team) => team.isReset || team.name !== team.initialName)
+      .map((team) => ({ id: team.id, name: team.isReset ? null : team.name }));
+    const request: EditSeriesRequest = {
+      ...(state.resetTitle ? { titleOverride: null } : state.titleChanged ? { titleOverride: state.title } : {}),
+      ...(state.resetSubtitle
+        ? { subtitleOverride: null }
+        : state.subtitleChanged
+          ? { subtitleOverride: state.subtitle }
+          : {}),
+      ...(teamNames.length > 0 ? { teamNames } : {}),
+    };
+    this.updatePresentationDialog((current) => ({ ...current, isSaving: true, errorMessage: null }));
+    void this.saveNeatQueuePresentationAsync(state.trackerId, request);
+  }
+
+  private async loadNeatQueuePresentationAsync(trackerId: string, requestSeq: number): Promise<void> {
+    try {
+      const { view } = await this.config.individualTrackerViewService.getView(trackerId);
+      if (requestSeq !== this.presentationDialogLoadSeq) {
+        return;
+      }
+      const context = view.activeSeriesContext;
+      if (context == null) {
+        this.updatePresentationDialog((state) => ({
+          ...state,
+          isLoading: false,
+          errorMessage: "There is no active NeatQueue series to customize.",
+        }));
+        return;
+      }
+      this.updatePresentationDialog((state) => ({
+        ...state,
+        isLoading: false,
+        activeSeriesContext: context,
+        title: context.title,
+        initialTitle: context.title,
+        subtitle: context.subtitle ?? "",
+        initialSubtitle: context.subtitle ?? "",
+        teams: context.teams.map((team) => ({
+          id: team.id,
+          name: team.name,
+          initialName: team.name,
+          isReset: false,
+        })),
+      }));
+    } catch (error) {
+      if (requestSeq !== this.presentationDialogLoadSeq) {
+        return;
+      }
+      this.updatePresentationDialog((state) => ({
+        ...state,
+        isLoading: false,
+        errorMessage: error instanceof Error ? error.message : "Failed to load NeatQueue presentation.",
+      }));
+    }
+  }
+
+  private async saveNeatQueuePresentationAsync(trackerId: string, request: EditSeriesRequest): Promise<void> {
+    try {
+      await this.config.individualTrackerService.editSeries(trackerId, request);
+      if (this.getSnapshot().neatQueuePresentationDialogState?.trackerId !== trackerId) {
+        return;
+      }
+      this.presentationDialogLoadSeq++;
+      this.updateSnapshot((snapshot) => ({ ...snapshot, neatQueuePresentationDialogState: null }));
+      void this.refresh();
+    } catch (error) {
+      this.updatePresentationDialog((state) => ({
+        ...state,
+        isSaving: false,
+        errorMessage: error instanceof Error ? error.message : "Failed to save NeatQueue presentation.",
+      }));
+    }
+  }
+
+  private updatePresentationDialog(
+    updater: (
+      state: NonNullable<LiveTrackersSnapshot["neatQueuePresentationDialogState"]>,
+    ) => NonNullable<LiveTrackersSnapshot["neatQueuePresentationDialogState"]>,
+  ): void {
+    this.updateSnapshot((snapshot) => {
+      const state = snapshot.neatQueuePresentationDialogState;
+      return state == null ? snapshot : { ...snapshot, neatQueuePresentationDialogState: updater(state) };
+    });
+  }
+
+  private hasPresentationChanges(
+    state: NonNullable<LiveTrackersSnapshot["neatQueuePresentationDialogState"]>,
+  ): boolean {
+    return (
+      state.titleChanged ||
+      state.resetTitle ||
+      state.subtitleChanged ||
+      state.resetSubtitle ||
+      state.teams.some((team) => team.isReset || team.name !== team.initialName)
+    );
   }
 
   public getTrackerItems(): readonly TrackerListItem[] {
@@ -237,6 +422,16 @@ export class LiveTrackersPresenter {
         loading: snapshot.busy,
         onClick: (): void => {
           void this.refreshTrackerAsync(trackerId);
+        },
+      });
+    }
+
+    if (item.type === "neatqueue" && item.hasActiveSeries && trackerId != null) {
+      actions.push({
+        label: "Customize presentation",
+        disabled: snapshot.busy,
+        onClick: (): void => {
+          this.openNeatQueuePresentationDialog(trackerId, label);
         },
       });
     }

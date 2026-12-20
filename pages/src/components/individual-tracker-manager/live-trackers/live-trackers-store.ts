@@ -14,6 +14,7 @@ function createInitialSnapshot(): LiveTrackersSnapshot {
     isAddDialogOpen: false,
     matchSelectionDialogState: null,
     manualSeriesDialogState: null,
+    neatQueuePresentationDialogState: null,
   };
 }
 

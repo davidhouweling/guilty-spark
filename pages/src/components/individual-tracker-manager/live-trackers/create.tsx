@@ -9,6 +9,7 @@ import { LiveTrackersPresenter } from "./live-trackers-presenter";
 import { LiveTrackersStore } from "./live-trackers-store";
 import type { LiveTrackersController, LiveTrackersSectionController } from "./types";
 import { LiveTrackersSectionView } from "./live-trackers";
+import { NeatQueuePresentationDialog } from "./neatqueue-presentation-dialog";
 
 interface LiveTrackersSectionInternalProps {
   readonly controller: LiveTrackersSectionController;
@@ -123,6 +124,33 @@ function LiveTrackersSectionInternal({
               initialData={snapshot.manualSeriesDialogState.initialData}
             />
           )}
+          <NeatQueuePresentationDialog
+            state={snapshot.neatQueuePresentationDialogState}
+            onClose={(): void => {
+              controller.closeNeatQueuePresentationDialog();
+            }}
+            onTitleChange={(value): void => {
+              controller.updateNeatQueueTitle(value);
+            }}
+            onTitleReset={(): void => {
+              controller.resetNeatQueueTitle();
+            }}
+            onSubtitleChange={(value): void => {
+              controller.updateNeatQueueSubtitle(value);
+            }}
+            onSubtitleReset={(): void => {
+              controller.resetNeatQueueSubtitle();
+            }}
+            onTeamNameChange={(teamId, value): void => {
+              controller.updateNeatQueueTeamName(teamId, value);
+            }}
+            onTeamNameReset={(teamId): void => {
+              controller.resetNeatQueueTeamName(teamId);
+            }}
+            onSave={(): void => {
+              controller.saveNeatQueuePresentation();
+            }}
+          />
         </>
       }
     />
@@ -146,6 +174,7 @@ export function createLiveTrackersSection(config: CreateLiveTrackersSectionConfi
 
   const presenter = new LiveTrackersPresenter({
     individualTrackerService: config.individualTrackerService,
+    individualTrackerViewService: config.individualTrackerViewService,
     store,
     navigateTo: config.navigateTo,
     confirmDelete: config.confirmDelete,

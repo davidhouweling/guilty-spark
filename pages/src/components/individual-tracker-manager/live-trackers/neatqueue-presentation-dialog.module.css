@@ -1,0 +1,32 @@
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.content > p,
+.teams h3 {
+  margin: 0;
+}
+
+.field {
+  align-items: end;
+  display: flex;
+  gap: var(--space-3);
+}
+
+.field > div {
+  flex: 1;
+}
+
+.teams {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.footer {
+  display: flex;
+  gap: var(--space-3);
+  justify-content: flex-end;
+}

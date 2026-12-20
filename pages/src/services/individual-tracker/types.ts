@@ -134,6 +134,7 @@ export interface ManualSeriesTeamForm {
 export interface EditSeriesRequest {
   readonly titleOverride?: string | null;
   readonly subtitleOverride?: string | null;
+  readonly teamNames?: readonly { readonly id: number; readonly name: string | null }[];
   readonly teams?: readonly ManualSeriesTeamForm[];
 }
 

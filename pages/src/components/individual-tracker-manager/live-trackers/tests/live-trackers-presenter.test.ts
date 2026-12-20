@@ -8,7 +8,12 @@ import {
   aFakeNeatQueueTrackerWith,
   aFakeIndividualTrackerServiceWith,
 } from "../../../../services/individual-tracker/fakes/individual-tracker.fake";
-import { aFakeTrackerLiveViewWith } from "../../../../services/individual-tracker/fakes/view.fake";
+import {
+  aFakeTrackerLiveViewWith,
+  aFakeIndividualTrackerViewServiceWith,
+  aFakeTrackerViewStateWith,
+} from "../../../../services/individual-tracker/fakes/view.fake";
+import type { IndividualTrackerViewService } from "../../../../services/individual-tracker/view-types";
 import { LiveTrackersPresenter } from "../live-trackers-presenter";
 import { LiveTrackersStore } from "../live-trackers-store";
 
@@ -42,6 +47,7 @@ function createDeferredPromise(): { promise: Promise<void>; resolve: () => void 
 
 interface Harness {
   service: FakeIndividualTrackerService;
+  viewService: IndividualTrackerViewService;
   store: LiveTrackersStore;
   presenter: LiveTrackersPresenter;
   navigateTo: (url: string) => void;
@@ -49,15 +55,28 @@ interface Harness {
 
 function aHarness(opts: { trackers?: Tracker[]; xboxGamertag?: string | null; xboxXuid?: string | null }): Harness {
   const service = aFakeIndividualTrackerServiceWith({ trackers: opts.trackers });
+  const viewService = aFakeIndividualTrackerViewServiceWith({
+    view: aFakeTrackerViewStateWith({
+      activeSeriesContext: {
+        title: "Queue final",
+        subtitle: "Best of 5",
+        teams: [
+          { id: 1, name: "Team Alpha", players: [] },
+          { id: 2, name: "Team Beta", players: [] },
+        ],
+      },
+    }),
+  });
   const store = new LiveTrackersStore();
   const navigateTo = vi.fn<(url: string) => void>();
   const presenter = new LiveTrackersPresenter({
     individualTrackerService: service,
+    individualTrackerViewService: viewService,
     store,
     navigateTo,
     confirmDelete: (): boolean => true,
   });
-  return { service, store, presenter, navigateTo };
+  return { service, viewService, store, presenter, navigateTo };
 }
 
 afterEach(() => {
@@ -83,6 +102,55 @@ describe("LiveTrackersPresenter", () => {
     expect(actions).not.toContain("Match selection");
     expect(actions).not.toContain("Edit series");
     expect(actions).not.toContain("End series");
+    presenter.dispose();
+  });
+
+  it("edits and resets only selected NeatQueue presentation overrides", async () => {
+    const source = aFakeNeatQueueTrackerWith({ isLive: true });
+    const { presenter, service, viewService } = aHarness({ trackers: [source] });
+    const getViewSpy = vi.spyOn(viewService, "getView");
+    const editSeriesSpy = vi.spyOn(service, "editSeries");
+
+    presenter.start();
+    presenter.setSessionContext("u1", null, null);
+    await presenter.refresh();
+
+    const [item] = presenter.getTrackerItems();
+    const customizeAction = presenter.getActions(item).find((action) => action.label === "Customize presentation");
+    expect(customizeAction).toBeDefined();
+    customizeAction?.onClick();
+
+    await waitFor(() => {
+      expect(getViewSpy).toHaveBeenCalledWith("neatqueue-tracker");
+      expect(presenter.getSnapshot().neatQueuePresentationDialogState).toMatchObject({
+        title: "Queue final",
+        subtitle: "Best of 5",
+        teams: [
+          { id: 1, name: "Team Alpha" },
+          { id: 2, name: "Team Beta" },
+        ],
+      });
+    });
+
+    presenter.resetNeatQueueTitle();
+    presenter.resetNeatQueueSubtitle();
+    presenter.resetNeatQueueTeamName(1);
+    presenter.updateNeatQueueTeamName(2, "Custom team");
+    presenter.saveNeatQueuePresentation();
+
+    await waitFor(() => {
+      expect(editSeriesSpy).toHaveBeenCalledWith("neatqueue-tracker", {
+        titleOverride: null,
+        subtitleOverride: null,
+        teamNames: [
+          { id: 1, name: null },
+          { id: 2, name: "Custom team" },
+        ],
+      });
+    });
+    await waitFor(() => {
+      expect(presenter.getSnapshot().neatQueuePresentationDialogState).toBeNull();
+    });
     presenter.dispose();
   });
 
