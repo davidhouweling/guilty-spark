@@ -1730,7 +1730,7 @@ export class HaloService {
     }
 
     // If only one unassociated user and one Xbox player, directly assign
-    if (unassociatedUsers.length === 1 && xboxGamertags.length === 1) {
+    if (unassociatedUsers.length === 1 && unassociatedXboxXuids.length === 1 && xboxGamertags.length === 1) {
       const discordUser = Preconditions.checkExists(unassociatedUsers[0]);
       const xboxGamertag = Preconditions.checkExists(xboxGamertags[0]);
       const xuid = this.getXuidFromGamertag(xboxGamertag, xboxGamertagMap);
