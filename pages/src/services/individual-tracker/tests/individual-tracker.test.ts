@@ -1,10 +1,18 @@
 import { condensedMatchHistoryPageContract } from "@guilty-spark/shared/contracts/individual-tracker/match-history";
+import {
+  removeNeatQueueSourceContract,
+  selectNeatQueueSourceContract,
+} from "@guilty-spark/shared/contracts/individual-tracker/follow";
 import type { TrackerProfile } from "@guilty-spark/shared/contracts/individual-tracker/profile";
 import type { Tracker } from "@guilty-spark/shared/contracts/individual-tracker/tracker";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockInstance } from "vitest";
 import type { HaloInfiniteClient, PlaylistCsr, PlaylistCsrContainer, ResultContainer } from "halo-infinite-api";
-import { aFakeCondensedMatchHistoryEntryWith, aFakeNeatQueueTrackerWith } from "../fakes/individual-tracker.fake";
+import {
+  aFakeActiveSeriesSummaryWith,
+  aFakeCondensedMatchHistoryEntryWith,
+  aFakeNeatQueueTrackerWith,
+} from "../fakes/individual-tracker.fake";
 import { RealIndividualTrackerService } from "../individual-tracker";
 
 function jsonResponse(payload: object, status = 200): Response {
@@ -120,6 +128,61 @@ describe("RealIndividualTrackerService", () => {
       expect.objectContaining({ credentials: "include", method: "GET" }),
     );
     expect(result).toEqual({ trackers: [FAKE_TRACKER] });
+  });
+
+  it("discovers active NeatQueue series with credentials", async () => {
+    const series = aFakeActiveSeriesSummaryWith();
+    fetchSpy.mockResolvedValueOnce(jsonResponse({ series: [series] }));
+
+    await expect(service.listActiveNeatQueueSeries()).resolves.toEqual([series]);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "https://api.example.com/api/neatqueue/active-series",
+      expect.objectContaining({ credentials: "include", method: "GET" }),
+    );
+  });
+
+  it("follows, selects, and removes NeatQueue sources through their dedicated routes", async () => {
+    const request = {
+      guildId: "guild-1",
+      queueNumber: 1,
+      trackerStartedAt: "2100-01-01T00:00:00.000Z",
+    };
+    fetchSpy
+      .mockResolvedValueOnce(jsonResponse({ trackerId: "source-1" }))
+      .mockResolvedValueOnce(selectNeatQueueSourceContract.toResponse({ success: true }))
+      .mockResolvedValueOnce(removeNeatQueueSourceContract.toResponse({ success: true }));
+
+    await expect(service.followNeatQueueSeries(request)).resolves.toBe("source-1");
+    await service.selectNeatQueueSource("source-1");
+    await service.removeNeatQueueSource("source-1");
+
+    expect(fetchSpy).toHaveBeenNthCalledWith(
+      1,
+      "https://api.example.com/api/individual-tracker/manage/follow-neatqueue",
+      expect.objectContaining({
+        credentials: "include",
+        method: "POST",
+        body: JSON.stringify(request),
+      }),
+    );
+    expect(fetchSpy).toHaveBeenNthCalledWith(
+      2,
+      "https://api.example.com/api/individual-tracker/manage/select-neatqueue",
+      expect.objectContaining({
+        credentials: "include",
+        method: "POST",
+        body: JSON.stringify({ trackerId: "source-1" }),
+      }),
+    );
+    expect(fetchSpy).toHaveBeenNthCalledWith(
+      3,
+      "https://api.example.com/api/individual-tracker/manage/remove-neatqueue",
+      expect.objectContaining({
+        credentials: "include",
+        method: "POST",
+        body: JSON.stringify({ trackerId: "source-1" }),
+      }),
+    );
   });
 
   it("preserves tracker type in tracker references", async () => {

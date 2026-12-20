@@ -18,6 +18,8 @@ import type { GenerateMapsRequest as GenerateMapsOptions } from "@guilty-spark/s
 import type { SearchEsra } from "@guilty-spark/shared/contracts/individual-tracker/search-esra";
 import type { PlaylistCsrContainer } from "halo-infinite-api";
 import type { CondensedMatchHistoryEntry } from "@guilty-spark/shared/contracts/individual-tracker/match-history";
+import type { FollowNeatQueueRequest } from "@guilty-spark/shared/contracts/individual-tracker/follow";
+import type { ActiveSeriesSummary } from "@guilty-spark/shared/contracts/neatqueue/active-series";
 
 export interface PreparedMatchHistoryEntry extends CondensedMatchHistoryEntry {
   readonly startTime: string;
@@ -171,9 +173,7 @@ export interface IndividualTrackerConnection {
   disconnect(): void;
 }
 
-export type TrackerReference =
-  | { readonly type: "user"; readonly trackerId: string; readonly gamertag: string; readonly xuid: string }
-  | { readonly type: "neatqueue"; readonly trackerId: string; readonly title: string };
+export type TrackerReference = Tracker;
 
 export interface TrackerListResponse {
   readonly trackers: readonly Tracker[];
@@ -188,6 +188,10 @@ export interface IndividualTrackerService {
   getProfile(): Promise<TrackerProfileResponse>;
   updateProfile(req: UpdateTrackerProfileRequest): Promise<TrackerProfileResponse>;
   listTrackers(): Promise<TrackersResponse>;
+  listActiveNeatQueueSeries(): Promise<readonly ActiveSeriesSummary[]>;
+  followNeatQueueSeries(request: FollowNeatQueueRequest): Promise<string>;
+  selectNeatQueueSource(trackerId: string): Promise<void>;
+  removeNeatQueueSource(trackerId: string): Promise<void>;
   startTracker(req: StartTrackerRequest): Promise<StartTrackerResponse>;
   stopTracker(trackerId: string): Promise<void>;
   selectActive(trackerId: string): Promise<TrackerResponse>;

@@ -21,14 +21,17 @@ import {
 import type {
   StartSeriesRequest,
   EditSeriesRequest,
+  NeatQueueTracker,
   SelectMatchesRequest,
 } from "@guilty-spark/shared/contracts/individual-tracker/tracker";
+import type { TrackerDirectoryEntry } from "@guilty-spark/shared/contracts/individual-tracker/follow";
 import { individualTrackerStopContract } from "@guilty-spark/shared/contracts/durable-objects/individual-tracker/lifecycle";
 import type {
   IndividualTrackerDoState,
   IndividualTrackerStartRequest,
 } from "@guilty-spark/shared/contracts/durable-objects/individual-tracker/lifecycle";
 import { individualTrackerStatusContract } from "@guilty-spark/shared/contracts/durable-objects/individual-tracker/management";
+import { userTrackerViewStateContract } from "@guilty-spark/shared/contracts/durable-objects/user-tracker/management";
 import {
   trackerChangedPayloadSchema,
   userTrackerNudgeContract,
@@ -134,6 +137,55 @@ async function statusTrackerDo(env: Env, userId: string, trackerId: string): Pro
   assertDoOk(response);
   const result = await individualTrackerStatusContract.fromResponse(response);
   return result.state;
+}
+
+function sourceIdentity(trackerId: string): NeatQueueTracker["source"] {
+  const match = /^neatqueue-(.+?)-(0|[1-9]\d*)-(.+)$/.exec(trackerId);
+  if (match?.[1] == null || match[2] == null || match[3] == null) {
+    throw new Error(`Invalid NeatQueue tracker ID: ${trackerId}`);
+  }
+  const queueNumber = Number(match[2]);
+  const startedAt = decodeURIComponent(match[3]);
+  if (!Number.isSafeInteger(queueNumber) || Number.isNaN(Date.parse(startedAt))) {
+    throw new Error(`Invalid NeatQueue tracker ID: ${trackerId}`);
+  }
+  return { guildId: match[1], queueNumber, startedAt };
+}
+
+async function toNeatQueueTracker(env: Env, userId: string, entry: TrackerDirectoryEntry): Promise<NeatQueueTracker> {
+  const source = sourceIdentity(entry.trackerId);
+  const state = await statusTrackerDo(env, userId, entry.trackerId);
+  if (state?.type !== "neatqueue" || state.userId !== userId || state.trackerId !== entry.trackerId) {
+    throw new Error(`Invalid NeatQueue tracker state: ${entry.trackerId}`);
+  }
+  const completed = entry.series.findLast((series) => series.sourceStartedAt === source.startedAt);
+  return {
+    type: "neatqueue",
+    trackerId: entry.trackerId,
+    status: state.status,
+    isLive: entry.isLive,
+    title: entry.displayName,
+    subtitle: entry.activeSeriesContext?.subtitle ?? completed?.subtitle ?? null,
+    guildIconUrl: entry.activeSeriesContext?.guildIconUrl ?? completed?.guildIconUrl ?? null,
+    source,
+    state: { ...state, hasActiveSeries: state.hasActiveSeries ?? false },
+  };
+}
+
+async function listNeatQueueTrackers(env: Env, userId: string): Promise<NeatQueueTracker[]> {
+  const url = new URL("http://do/view-state");
+  url.searchParams.set("userId", userId);
+  const response = await userTrackerDoStub(env, userId).fetch(url.toString(), { method: "GET" });
+  assertDoOk(response);
+  const { state } = await userTrackerViewStateContract.fromResponse(response);
+  if (state != null && state.userId !== userId) {
+    throw new Error("UserTrackerDO returned a different owner");
+  }
+  return await Promise.all(
+    (state?.directory.trackers ?? [])
+      .filter((entry) => entry.type === "neatqueue")
+      .map(async (entry) => await toNeatQueueTracker(env, userId, entry)),
+  );
 }
 
 function assertDoOkWith404(response: Response): void {
@@ -439,7 +491,8 @@ export const trackerManageRoutesRegisterHandler: RoutesRegisterHandler = (router
         }),
       );
 
-      return trackersContract.toResponse({ trackers }, { noStore: true });
+      const sourceTrackers = await listNeatQueueTrackers(env, auth.session.userId);
+      return trackersContract.toResponse({ trackers: [...trackers, ...sourceTrackers] }, { noStore: true });
     } catch (error) {
       logService.error(error, new Map([["context", "Individual tracker list error"]]));
       return errorContract.toResponse({ error: "Failed to list trackers" }, { status: 500, noStore: true });

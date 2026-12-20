@@ -1,4 +1,12 @@
 import { errorContract } from "@guilty-spark/shared/contracts/error";
+import {
+  followNeatQueueContract,
+  removeNeatQueueSourceContract,
+  selectNeatQueueSourceContract,
+} from "@guilty-spark/shared/contracts/individual-tracker/follow";
+import type { FollowNeatQueueRequest } from "@guilty-spark/shared/contracts/individual-tracker/follow";
+import { activeSeriesListContract } from "@guilty-spark/shared/contracts/neatqueue/active-series";
+import type { ActiveSeriesSummary } from "@guilty-spark/shared/contracts/neatqueue/active-series";
 import { condensedMatchHistoryPageContract } from "@guilty-spark/shared/contracts/individual-tracker/match-history";
 import type {
   TrackerProfileResponse,
@@ -118,6 +126,64 @@ export class RealIndividualTrackerService implements IndividualTrackerService {
     }
 
     return trackersContract.fromResponse(response);
+  }
+
+  public async listActiveNeatQueueSeries(): Promise<readonly ActiveSeriesSummary[]> {
+    const response = await fetch(this.buildUrl("/api/neatqueue/active-series"), {
+      credentials: "include",
+      method: "GET",
+    });
+
+    if (!response.ok) {
+      throw await this.readError(response);
+    }
+
+    return (await activeSeriesListContract.fromResponse(response)).series;
+  }
+
+  public async followNeatQueueSeries(request: FollowNeatQueueRequest): Promise<string> {
+    const response = await fetch(this.buildUrl("/api/individual-tracker/manage/follow-neatqueue"), {
+      credentials: "include",
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request),
+    });
+
+    if (!response.ok) {
+      throw await this.readError(response);
+    }
+
+    return (await followNeatQueueContract.fromResponse(response)).trackerId;
+  }
+
+  public async selectNeatQueueSource(trackerId: string): Promise<void> {
+    const response = await fetch(this.buildUrl("/api/individual-tracker/manage/select-neatqueue"), {
+      credentials: "include",
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ trackerId }),
+    });
+
+    if (!response.ok) {
+      throw await this.readError(response);
+    }
+
+    await selectNeatQueueSourceContract.fromResponse(response);
+  }
+
+  public async removeNeatQueueSource(trackerId: string): Promise<void> {
+    const response = await fetch(this.buildUrl("/api/individual-tracker/manage/remove-neatqueue"), {
+      credentials: "include",
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ trackerId }),
+    });
+
+    if (!response.ok) {
+      throw await this.readError(response);
+    }
+
+    await removeNeatQueueSourceContract.fromResponse(response);
   }
 
   public async startTracker(req: StartTrackerRequest): Promise<StartTrackerResponse> {
