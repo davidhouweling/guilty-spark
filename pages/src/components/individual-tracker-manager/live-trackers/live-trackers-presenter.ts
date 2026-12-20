@@ -39,7 +39,7 @@ function findFallbackLiveTracker(trackers: readonly Tracker[]): Tracker | null {
   }
 
   const fallback = trackers.find(
-    (tracker) => tracker.status === "active" && tracker.trackerId !== currentLive?.trackerId,
+    (tracker) => tracker.type === "user" && tracker.status === "active" && tracker.trackerId !== currentLive?.trackerId,
   );
   return fallback ?? null;
 }
@@ -432,7 +432,7 @@ export class LiveTrackersPresenter {
         label: tracker.type === "user" ? tracker.gamertag : tracker.title,
         xuid: tracker.type === "user" ? tracker.xuid : null,
         status: trackerState != null ? derivedStatus(trackerState.status) : "stopped",
-        isLive: tracker.trackerId === snapshot.activeTracker?.trackerId,
+        isLive: tracker.isLive || tracker.trackerId === snapshot.activeTracker?.trackerId,
         isPinned: false,
         hasActiveSeries: trackerState?.hasActiveSeries ?? false,
       });
@@ -486,14 +486,14 @@ export class LiveTrackersPresenter {
     if (
       (item.type !== "user" || status === "active") &&
       trackerId !== this.explicitlyLiveTrackerId &&
-      (trackerItems.length > 1 || isLive)
+      (item.type === "neatqueue" || trackerItems.length > 1 || isLive)
     ) {
       actions.push({
         label: "Set as live",
         disabled: snapshot.busy || trackerId == null,
         onClick: (): void => {
           if (trackerId != null) {
-            void this.selectLiveTracker(trackerId);
+            void this.selectLiveTracker(trackerId, item.type);
           }
         },
       });
@@ -546,8 +546,8 @@ export class LiveTrackersPresenter {
       }
     }
 
-    if (status === "active" || status === "paused") {
-      if (item.type === "user" && item.hasActiveSeries) {
+    if (item.type === "user" && (status === "active" || status === "paused")) {
+      if (item.hasActiveSeries) {
         actions.push({
           label: "End series",
           disabled: snapshot.busy || trackerId == null,
@@ -571,12 +571,12 @@ export class LiveTrackersPresenter {
 
     if (!isPinned) {
       actions.push({
-        label: "Delete tracker",
+        label: item.type === "neatqueue" ? "Remove source" : "Delete tracker",
         destructive: true,
         disabled: snapshot.busy || trackerId == null,
         onClick: (): void => {
           if (trackerId != null) {
-            void this.deleteTracker(trackerId);
+            void this.deleteTracker(trackerId, item.type, label);
           }
         },
       });
@@ -895,10 +895,14 @@ export class LiveTrackersPresenter {
     }
   }
 
-  private async selectLiveTracker(trackerId: string): Promise<void> {
+  private async selectLiveTracker(trackerId: string, type: TrackerListItem["type"]): Promise<void> {
     this.updateSnapshot((s) => ({ ...s, busy: true, errorMessage: null }));
     try {
-      await this.config.individualTrackerService.selectActive(trackerId);
+      if (type === "neatqueue") {
+        await this.config.individualTrackerService.selectNeatQueueSource(trackerId);
+      } else {
+        await this.config.individualTrackerService.selectActive(trackerId);
+      }
       await this.refresh();
     } catch (error) {
       this.updateSnapshot((s) => ({
@@ -910,15 +914,23 @@ export class LiveTrackersPresenter {
     }
   }
 
-  private async deleteTracker(trackerId: string): Promise<void> {
+  private async deleteTracker(trackerId: string, type: TrackerListItem["type"], label: string): Promise<void> {
     const confirmDelete = this.config.confirmDelete ?? ((message: string): boolean => window.confirm(message));
-    if (!confirmDelete("Delete this tracker? This cannot be undone.")) {
+    const confirmation =
+      type === "neatqueue"
+        ? `Remove ${label} from your trackers? This cannot be undone.`
+        : "Delete this tracker? This cannot be undone.";
+    if (!confirmDelete(confirmation)) {
       return;
     }
 
     this.updateSnapshot((s) => ({ ...s, busy: true, errorMessage: null }));
     try {
-      await this.config.individualTrackerService.deleteTracker(trackerId);
+      if (type === "neatqueue") {
+        await this.config.individualTrackerService.removeNeatQueueSource(trackerId);
+      } else {
+        await this.config.individualTrackerService.deleteTracker(trackerId);
+      }
       this.updateSnapshot((s) => ({
         ...s,
         activeTracker: s.activeTracker?.trackerId === trackerId ? null : s.activeTracker,
@@ -927,7 +939,12 @@ export class LiveTrackersPresenter {
     } catch (error) {
       this.updateSnapshot((s) => ({
         ...s,
-        errorMessage: error instanceof Error ? error.message : "Failed to delete tracker.",
+        errorMessage:
+          error instanceof Error
+            ? error.message
+            : type === "neatqueue"
+              ? "Failed to remove source tracker."
+              : "Failed to delete tracker.",
       }));
     } finally {
       this.updateSnapshot((s) => ({ ...s, busy: false }));
