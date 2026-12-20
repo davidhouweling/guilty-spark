@@ -144,7 +144,28 @@ export type StartSeriesResponse = z.infer<typeof startSeriesContract.schema>;
 export const endSeriesContract = defineContract(z.object({ success: z.literal(true) }));
 export type EndSeriesResponse = z.infer<typeof endSeriesContract.schema>;
 
+export const seriesTeamColorSchema = z.enum([
+  "salmon",
+  "vermilion",
+  "cotton-candy",
+  "cerise",
+  "lavender",
+  "aubergine",
+  "sky",
+  "cerulean",
+  "jade",
+  "mint",
+  "grass",
+  "lime",
+  "sunshine",
+  "pineapple",
+  "carrot",
+  "tangelo",
+]);
+export type SeriesTeamColor = z.infer<typeof seriesTeamColorSchema>;
+
 // For followed series, null title/subtitle and team names reset to source values.
+// A null team color removes the local override.
 // The source owns its roster; `teams` is only valid for manual series.
 export const editSeriesRequestSchema = z
   .object({
@@ -166,13 +187,21 @@ export const editSeriesRequestSchema = z
         error: "Team IDs must be unique",
       })
       .optional(),
+    teamColors: z
+      .array(z.object({ id: z.number().int().min(0), color: seriesTeamColorSchema.nullable() }))
+      .nonempty()
+      .refine((teams) => new Set(teams.map((team) => team.id)).size === teams.length, {
+        error: "Team IDs must be unique",
+      })
+      .optional(),
   })
   .refine(
     (data) =>
       data.titleOverride !== undefined ||
       data.subtitleOverride !== undefined ||
       data.teams !== undefined ||
-      data.teamNames !== undefined,
+      data.teamNames !== undefined ||
+      data.teamColors !== undefined,
     { error: "At least one field must be provided" },
   );
 export type EditSeriesRequest = z.infer<typeof editSeriesRequestSchema>;

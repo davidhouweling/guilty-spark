@@ -61,7 +61,7 @@ function aHarness(opts: { trackers?: Tracker[]; xboxGamertag?: string | null; xb
         title: "Queue final",
         subtitle: "Best of 5",
         teams: [
-          { id: 1, name: "Team Alpha", players: [] },
+          { id: 1, name: "Team Alpha", players: [], color: "mint" },
           { id: 2, name: "Team Beta", players: [] },
         ],
       },
@@ -136,6 +136,8 @@ describe("LiveTrackersPresenter", () => {
     presenter.resetNeatQueueSubtitle();
     presenter.resetNeatQueueTeamName(1);
     presenter.updateNeatQueueTeamName(2, "Custom team");
+    presenter.updateNeatQueueTeamColor(1, null);
+    presenter.updateNeatQueueTeamColor(2, "jade");
     presenter.saveNeatQueuePresentation();
 
     await waitFor(() => {
@@ -145,6 +147,10 @@ describe("LiveTrackersPresenter", () => {
         teamNames: [
           { id: 1, name: null },
           { id: 2, name: "Custom team" },
+        ],
+        teamColors: [
+          { id: 1, color: null },
+          { id: 2, color: "jade" },
         ],
       });
     });

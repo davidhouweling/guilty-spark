@@ -978,11 +978,15 @@ export class IndividualTrackerDO extends DurableObject<Env> {
   ): void {
     const followed = Preconditions.checkExists(series.followedSource);
     followed.sourceTeamNames = snapshot.teams.map(({ id, name }) => ({ id, name }));
-    series.teams = snapshot.teams.map((team) => ({
-      ...team,
-      name: followed.teamNameOverrides.find((override) => override.id === team.id)?.name ?? team.name,
-      players: team.players.map((player) => ({ ...player, discordId: null, discordName: null })),
-    }));
+    series.teams = snapshot.teams.map((team) => {
+      const color = followed.teamColorOverrides?.find((override) => override.id === team.id)?.color;
+      return {
+        ...team,
+        name: followed.teamNameOverrides.find((override) => override.id === team.id)?.name ?? team.name,
+        ...(color != null ? { color } : {}),
+        players: team.players.map((player) => ({ ...player, discordId: null, discordName: null })),
+      };
+    });
     series.plannedMaps = snapshot.plannedMaps;
   }
 
@@ -2951,6 +2955,14 @@ export class IndividualTrackerDO extends DurableObject<Env> {
     if (followed != null && body.teams !== undefined) {
       return new Response("A followed series roster cannot be edited", { status: 400 });
     }
+    if (body.teamColors !== undefined) {
+      if (followed == null) {
+        return new Response("Team color overrides require a followed series", { status: 400 });
+      }
+      if (body.teamColors.some((team) => !followed.sourceTeamNames.some((source) => source.id === team.id))) {
+        return new Response("Unknown source team", { status: 400 });
+      }
+    }
     if (body.teamNames !== undefined) {
       if (followed == null) {
         return new Response("Team name overrides require a followed series", { status: 400 });
@@ -2959,6 +2971,25 @@ export class IndividualTrackerDO extends DurableObject<Env> {
         return new Response("Unknown source team", { status: 400 });
       }
       this.#updateFollowedTeamNames(series, body.teamNames);
+    }
+    if (body.teamColors !== undefined && followed != null) {
+      const overrides = [...(followed.teamColorOverrides ?? [])];
+      for (const { id, color } of body.teamColors) {
+        const index = overrides.findIndex((entry) => entry.id === id);
+        if (index >= 0) {
+          overrides.splice(index, 1);
+        }
+        if (color != null) {
+          overrides.push({ id, color });
+        }
+        const team = Preconditions.checkExists(series.teams.find((entry) => entry.id === id));
+        if (color == null) {
+          delete team.color;
+        } else {
+          team.color = color;
+        }
+      }
+      followed.teamColorOverrides = overrides;
     }
     if (body.titleOverride !== undefined) {
       series.title = body.titleOverride ?? (followed == null ? getDefaultSeriesGroupTitle() : followed.sourceTitle);

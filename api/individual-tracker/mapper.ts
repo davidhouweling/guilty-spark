@@ -103,6 +103,7 @@ function toTrackerSeriesTeam(team: TrackerSeriesTeam): TrackerSeriesTeam {
   return {
     id: team.id,
     name: team.name,
+    ...(team.color !== undefined ? { color: team.color } : {}),
     players: team.players.map(toTrackerSeriesPlayer),
   };
 }

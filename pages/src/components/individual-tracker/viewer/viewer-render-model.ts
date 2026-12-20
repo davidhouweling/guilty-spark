@@ -13,7 +13,8 @@ import {
 } from "@guilty-spark/shared/halo/match-enrichment";
 import { compareAsc, differenceInSeconds, isValid, parseISO } from "date-fns";
 import { UnreachableError } from "@guilty-spark/shared/base/unreachable-error";
-import { getTeamColorOrDefault } from "../../team-colors/team-colors";
+import { getTeamColor, getTeamColorOrDefault } from "../../team-colors/team-colors";
+import type { TeamColor } from "../../team-colors/team-colors";
 import { gameModeIconSrcForModeName } from "../game-mode-icon";
 import type { SeriesOverviewProps } from "../../series-overview/types";
 import type {
@@ -62,8 +63,19 @@ function toViewerSeriesTeam(team: TrackerSeriesTeam): ViewerSeriesTeam {
   return {
     id: team.id,
     name: team.name,
+    color: team.color,
     players: team.players.map(toViewerSeriesTeamPlayer),
   };
+}
+
+function getSeriesColors(
+  teams: readonly ViewerSeriesTeam[],
+  defaults: readonly TeamColor[],
+): readonly TeamColor[] | undefined {
+  if (!teams.some((team) => team.color != null)) {
+    return undefined;
+  }
+  return defaults.map((color, index) => getTeamColor(teams[index]?.color ?? "") ?? color);
 }
 
 function findActiveSeriesId(view: TrackerViewState): string | null {
@@ -241,7 +253,7 @@ function toPreSeriesTableData(teams: readonly ViewerSeriesTeam[]): ViewerPreSeri
   };
 }
 
-function toPendingActiveSeriesTab(view: TrackerViewState, teamColorHexes: readonly string[]): ViewerSeriesTab {
+function toPendingActiveSeriesTab(view: TrackerViewState, colors: readonly TeamColor[]): ViewerSeriesTab {
   const { activeSeriesContext } = view;
   if (activeSeriesContext == null) {
     throw new Error("Expected active series context when building pending active series tab");
@@ -249,6 +261,7 @@ function toPendingActiveSeriesTab(view: TrackerViewState, teamColorHexes: readon
 
   const activeSubtitle = activeSeriesContext.subtitle ?? "";
   const teams = activeSeriesContext.teams.map(toViewerSeriesTeam);
+  const teamColors = getSeriesColors(teams, colors);
   const plannedMatches = toViewerPlannedMatches(activeSeriesContext.plannedMaps, []);
 
   return {
@@ -258,10 +271,14 @@ function toPendingActiveSeriesTab(view: TrackerViewState, teamColorHexes: readon
     guildIconUrl: activeSeriesContext.guildIconUrl ?? null,
     isActive: true,
     teams,
+    teamColors,
     seriesOverview: {
       score: "0:0",
       matches: toViewerSeriesOverviewMatches([], plannedMatches),
-      teams: toSeriesOverviewTeams(teams, teamColorHexes),
+      teams: toSeriesOverviewTeams(
+        teams,
+        (teamColors ?? colors).map((color) => color.hex),
+      ),
     },
     preSeriesTableData: toPreSeriesTableData(teams),
     matchBackgroundUrls: [],
@@ -288,10 +305,11 @@ function sourceStatusLabel(series: TrackerSeriesGroup): string | undefined {
 
 function toEmptyTerminalSeriesTab(
   series: TrackerSeriesGroup,
-  teamColorHexes: readonly string[],
+  colors: readonly TeamColor[],
   fallbackTime: string,
 ): ViewerSeriesTab {
   const teams = (series.teams ?? []).map(toViewerSeriesTeam);
+  const teamColors = getSeriesColors(teams, colors);
   const plannedMatches = toViewerPlannedMatches(series.plannedMaps, []);
   return {
     id: series.id,
@@ -302,10 +320,14 @@ function toEmptyTerminalSeriesTab(
     guildIconUrl: series.guildIconUrl ?? null,
     isActive: false,
     teams,
+    teamColors,
     seriesOverview: {
       score: "0:0",
       matches: toViewerSeriesOverviewMatches([], plannedMatches),
-      teams: toSeriesOverviewTeams(teams, teamColorHexes),
+      teams: toSeriesOverviewTeams(
+        teams,
+        (teamColors ?? colors).map((color) => color.hex),
+      ),
     },
     preSeriesTableData: toPreSeriesTableData(teams),
     matchBackgroundUrls: [],
@@ -416,7 +438,7 @@ export function buildViewerRenderModel(options: BuildViewerRenderModelOptions): 
   const enemyColor = getTeamColorOrDefault(preferredEnemyColorId, 1);
   const teamHex = teamColor.hex;
   const enemyHex = enemyColor.hex;
-  const teamColorHexes = [teamHex, enemyHex];
+  const colors = [teamColor, enemyColor];
 
   const matchesById = new Map<string, TrackerMatchSummary>();
   for (const match of view.matches) {
@@ -500,6 +522,7 @@ export function buildViewerRenderModel(options: BuildViewerRenderModelOptions): 
       const plannedMaps =
         anchoredSeries.plannedMaps ?? (isCurrentActiveSeries ? view.activeSeriesContext?.plannedMaps : undefined);
       const teams = getSeriesTeams(view, anchoredSeries, activeSeriesId);
+      const teamColors = getSeriesColors(teams, colors);
       const plannedMatches = toViewerPlannedMatches(plannedMaps, iconMatches);
       const series: ViewerSeriesTab = {
         id: anchoredSeries.id,
@@ -509,10 +532,14 @@ export function buildViewerRenderModel(options: BuildViewerRenderModelOptions): 
         guildIconUrl: anchoredSeries.guildIconUrl ?? null,
         isActive: activeSeriesId != null ? anchoredSeries.id === activeSeriesId : false,
         teams,
+        teamColors,
         seriesOverview: {
           score: seriesMatches.length > 0 ? (anchoredSeries.score ?? "Unavailable") : "0:0",
           matches: toViewerSeriesOverviewMatches(seriesMatches, plannedMatches),
-          teams: toSeriesOverviewTeams(teams, teamColorHexes),
+          teams: toSeriesOverviewTeams(
+            teams,
+            (teamColors ?? colors).map((color) => color.hex),
+          ),
         },
         preSeriesTableData: undefined,
         matchBackgroundUrls:
@@ -548,7 +575,7 @@ export function buildViewerRenderModel(options: BuildViewerRenderModelOptions): 
     if (series.sourceOutcome == null || series.matchIds.length !== 0) {
       continue;
     }
-    const empty = toEmptyTerminalSeriesTab(series, teamColorHexes, view.lastUpdateTime);
+    const empty = toEmptyTerminalSeriesTab(series, colors, view.lastUpdateTime);
     const index = timeline.findIndex(
       (item) =>
         compareAsc(
@@ -582,7 +609,7 @@ export function buildViewerRenderModel(options: BuildViewerRenderModelOptions): 
     !timelineWithFallback.some((item) => item.type === "series" && item.series.isActive)
       ? ([
           ...timelineWithFallback,
-          { type: "series", series: toPendingActiveSeriesTab(view, teamColorHexes) },
+          { type: "series", series: toPendingActiveSeriesTab(view, colors) },
         ] as ViewerTimelineItem[])
       : timelineWithFallback;
 

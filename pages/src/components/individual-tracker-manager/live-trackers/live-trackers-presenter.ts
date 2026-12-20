@@ -215,6 +215,13 @@ export class LiveTrackersPresenter {
     }));
   }
 
+  public updateNeatQueueTeamColor(teamId: number, color: string | null): void {
+    this.updatePresentationDialog((state) => ({
+      ...state,
+      teams: state.teams.map((team) => (team.id === teamId ? { ...team, color } : team)),
+    }));
+  }
+
   public openNeatQueuePresentationDialog(trackerId: string, trackerLabel: string): void {
     const requestSeq = ++this.presentationDialogLoadSeq;
     this.updateSnapshot((snapshot) => ({
@@ -249,6 +256,9 @@ export class LiveTrackersPresenter {
     const teamNames = state.teams
       .filter((team) => team.isReset || team.name !== team.initialName)
       .map((team) => ({ id: team.id, name: team.isReset ? null : team.name }));
+    const teamColors = state.teams
+      .filter((team) => team.color !== team.initialColor)
+      .map((team) => ({ id: team.id, color: team.color }));
     const request: EditSeriesRequest = {
       ...(state.resetTitle ? { titleOverride: null } : state.titleChanged ? { titleOverride: state.title } : {}),
       ...(state.resetSubtitle
@@ -257,6 +267,7 @@ export class LiveTrackersPresenter {
           ? { subtitleOverride: state.subtitle }
           : {}),
       ...(teamNames.length > 0 ? { teamNames } : {}),
+      ...(teamColors.length > 0 ? { teamColors } : {}),
     };
     const requestSeq = this.presentationDialogLoadSeq;
     this.updatePresentationDialog((current) => ({ ...current, isSaving: true, errorMessage: null }));
@@ -291,6 +302,8 @@ export class LiveTrackersPresenter {
           name: team.name,
           initialName: team.name,
           isReset: false,
+          color: team.color ?? null,
+          initialColor: team.color ?? null,
         })),
       }));
     } catch (error) {
@@ -349,7 +362,7 @@ export class LiveTrackersPresenter {
       state.resetTitle ||
       state.subtitleChanged ||
       state.resetSubtitle ||
-      state.teams.some((team) => team.isReset || team.name !== team.initialName)
+      state.teams.some((team) => team.isReset || team.name !== team.initialName || team.color !== team.initialColor)
     );
   }
 

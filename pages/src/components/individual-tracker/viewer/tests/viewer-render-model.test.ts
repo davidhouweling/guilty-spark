@@ -11,6 +11,65 @@ const TEAM_DEFAULT_HEX = "#FE3939";
 const ENEMY_DEFAULT_HEX = "#3B9DFF";
 
 describe("buildViewerRenderModel", () => {
+  it("uses each series team's local color and retains default colors for other series", () => {
+    const teams = [
+      { id: 7, name: "First", players: [], color: "jade" as const },
+      { id: 4, name: "Second", players: [], color: "mint" as const },
+    ];
+    const view = aFakeTrackerViewStateWith({
+      hasActiveSeries: true,
+      activeSeriesContext: { title: "Active", subtitle: null, teams },
+      matches: [],
+      series: [
+        {
+          ...aFakeTrackerSeriesGroupWith({
+            id: "completed",
+            matchIds: [],
+            sourceOutcome: "completed",
+            sourceStartedAt: "2024-01-01T00:00:00Z",
+          }),
+          teams: [...teams].reverse(),
+        },
+        {
+          ...aFakeTrackerSeriesGroupWith({
+            id: "other",
+            matchIds: [],
+            sourceOutcome: "stopped",
+            sourceStartedAt: "2024-01-02T00:00:00Z",
+          }),
+          teams: teams.map(({ id, name, players }) => ({ id, name, players })),
+        },
+      ],
+    });
+
+    const { timeline } = buildViewerRenderModel({ view });
+    expect(timeline).toMatchObject([
+      {
+        series: {
+          id: "completed",
+          seriesOverview: {
+            teams: [
+              { name: "Second", teamColorHex: "#23ED7D" },
+              { name: "First", teamColorHex: "#8AFFBE" },
+            ],
+          },
+        },
+      },
+      {
+        series: {
+          id: "other",
+          seriesOverview: { teams: [{ teamColorHex: TEAM_DEFAULT_HEX }, { teamColorHex: ENEMY_DEFAULT_HEX }] },
+        },
+      },
+      {
+        series: {
+          isActive: true,
+          seriesOverview: { teams: [{ teamColorHex: "#8AFFBE" }, { teamColorHex: "#23ED7D" }] },
+        },
+      },
+    ]);
+  });
+
   it("preserves an identity-free tracker's display name", () => {
     const view = aFakeTrackerViewStateWith({ displayName: "Tournament Series", gamertag: null });
 

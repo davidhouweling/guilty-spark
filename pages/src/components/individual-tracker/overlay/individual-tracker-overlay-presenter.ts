@@ -8,7 +8,7 @@ import type { MatchDetail } from "@guilty-spark/shared/contracts/stats/detail";
 import type { StreamerViewSettings } from "@guilty-spark/shared/individual-tracker/streamer-view-settings";
 import { summarizeSeriesOutcome } from "@guilty-spark/shared/halo/match-enrichment";
 import { StatsDetailController } from "../../../controllers/stats/stats-detail-controller";
-import { getTeamColorOrDefault } from "../../team-colors/team-colors";
+import { getTeamColor, getTeamColorOrDefault } from "../../team-colors/team-colors";
 import type { TeamColor } from "../../team-colors/team-colors";
 import type { TickerMatchGroup, TickerStatRow } from "../../information-ticker/information-ticker";
 import type { MatchStatsValues } from "../../../controllers/stats/types";
@@ -671,14 +671,14 @@ export class IndividualTrackerOverlayPresenter {
     }
 
     if (isObserverColorMode) {
-      return renderModel.teamColors.slice(0, 2);
+      return this.applySeriesColors(activeSeries, renderModel.teamColors.slice(0, 2));
     }
 
     const [playerTeamColor, enemyTeamColor] = renderModel.teamColors;
 
     // If no active series or no teams, use colors as-is (player perspective for matchmaking)
     if (activeSeries == null || activeSeries.teams.length < 2) {
-      return [playerTeamColor, enemyTeamColor];
+      return this.applySeriesColors(activeSeries, [playerTeamColor, enemyTeamColor]);
     }
 
     // Find which team the tracked player is on
@@ -690,13 +690,22 @@ export class IndividualTrackerOverlayPresenter {
 
     // If player not found in series, use colors as-is
     if (trackedPlayerTeamId == null) {
-      return [playerTeamColor, enemyTeamColor];
+      return this.applySeriesColors(activeSeries, [playerTeamColor, enemyTeamColor]);
     }
 
     // Map player perspective colors to actual team positions
     // If player is on team 0, playerTeamColor goes to team 0
     // If player is on team 1, playerTeamColor goes to team 1, enemyTeamColor to team 0
-    return trackedPlayerTeamId === 0 ? [playerTeamColor, enemyTeamColor] : [enemyTeamColor, playerTeamColor];
+    return this.applySeriesColors(
+      activeSeries,
+      trackedPlayerTeamId === activeSeries.teams[0]?.id
+        ? [playerTeamColor, enemyTeamColor]
+        : [enemyTeamColor, playerTeamColor],
+    );
+  }
+
+  private applySeriesColors(series: ViewerSeriesTab | null, colors: readonly TeamColor[]): TeamColor[] {
+    return colors.map((color, index) => getTeamColor(series?.teams[index]?.color ?? "") ?? color);
   }
 
   private buildSeriesStatsTickerGroup(

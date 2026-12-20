@@ -98,11 +98,21 @@ export class IndividualTrackerViewerPresenter {
         return item;
       }
 
+      const colors = item.series.teamColors ?? renderModel.teamColors;
+      const details = entryState.state.data.matches.results.flatMap((result) =>
+        result.status === "resolved" ? [result.detail] : [],
+      );
+      const mapped = this.presentSeriesTeamColors(item.series, details, colors);
+      const detailTeamColors = [...mapped]
+        .sort(([left], [right]) => left - right)
+        .flatMap(([, hex]) => colors.filter((color) => color.hex === hex).slice(0, 1));
       return {
         ...item,
         series: {
           ...item.series,
-          seriesOverview: this.presentViewerSeriesOverview(item.series, entryState.state.data, renderModel.teamColors),
+          detailTeamColors:
+            item.series.teamColors != null && detailTeamColors.length === 2 ? detailTeamColors : undefined,
+          seriesOverview: this.presentViewerSeriesOverview(item.series, entryState.state.data, colors),
         },
       };
     });

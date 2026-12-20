@@ -12,7 +12,7 @@ import {
 import type { ViewerEntryState, ViewerSeriesTab } from "../types";
 import { aFakeViewerSeriesDetailWith, aFakeViewerSeriesMatchWith } from "../fakes/series-detail.fake";
 
-function presentOverview(view: TrackerViewState, data: SeriesDetailResponse): ViewerSeriesTab["seriesOverview"] {
+function presentSeries(view: TrackerViewState, data: SeriesDetailResponse): ViewerSeriesTab {
   const snapshot: IndividualTrackerViewerSnapshot = {
     status: ComponentLoaderStatus.LOADED,
     errorMessage: null,
@@ -34,7 +34,11 @@ function presentOverview(view: TrackerViewState, data: SeriesDetailResponse): Vi
   if (item?.type !== "series") {
     throw new Error("Expected a series timeline item");
   }
-  return item.series.seriesOverview;
+  return item.series;
+}
+
+function presentOverview(view: TrackerViewState, data: SeriesDetailResponse): ViewerSeriesTab["seriesOverview"] {
+  return presentSeries(view, data).seriesOverview;
 }
 
 describe("IndividualTrackerViewerPresenter", () => {
@@ -98,6 +102,24 @@ describe("IndividualTrackerViewerPresenter", () => {
     const overview = presentOverview(view, data);
     expect(overview.teams.map((team) => team.teamColorHex)).toEqual(["#23ED7D", "#FCF55C"]);
     expect(overview.matches.map((match) => match.teamColorHex)).toEqual(["#FCF55C", "#23ED7D"]);
+    const customized = presentSeries(
+      {
+        ...view,
+        series: [
+          {
+            ...view.series[0],
+            teams: [
+              { ...teams[0], color: "jade" },
+              { ...teams[1], color: "cerise" },
+            ],
+          },
+        ],
+      },
+      data,
+    );
+    expect(customized.seriesOverview.teams.map((team) => team.teamColorHex)).toEqual(["#8AFFBE", "#C43AAC"]);
+    expect(customized.seriesOverview.matches.map((match) => match.teamColorHex)).toEqual(["#C43AAC", "#8AFFBE"]);
+    expect(customized.detailTeamColors?.map((color) => color.hex)).toEqual(["#C43AAC", "#8AFFBE"]);
   });
 
   it("keeps ties, unmapped sides, unavailable matches, and unmatched configured rosters neutral", () => {

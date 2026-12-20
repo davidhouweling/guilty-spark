@@ -820,6 +820,35 @@ describe("individual-tracker-overlay-presenter", () => {
     expect(model.teamColors[1]?.hex).toBe("#00AA11");
   });
 
+  it("applies a local team color without changing the other team's player-perspective default", () => {
+    const model = presenter.present({
+      renderModel: aRenderModelWith({
+        gamertag: "TrackedPlayer",
+        timeline: [
+          {
+            type: "series",
+            series: aSeriesWith({
+              isActive: true,
+              teams: [
+                { id: 8, name: "Alpha", color: "jade", players: [] },
+                { id: 4, name: "Beta", players: [{ discordName: null, gamertag: "TrackedPlayer" }] },
+              ],
+            }),
+          },
+        ],
+        teamColors: [
+          { id: "tracked", name: "Tracked", hex: "#00AA11" },
+          { id: "enemy", name: "Enemy", hex: "#AA0011" },
+        ],
+      }),
+      streamerSettings: undefined,
+      matchStatsByMatchId: new Map(),
+      selectedMatchId: null,
+    });
+
+    expect(model.teamColors.map((color) => color.hex)).toEqual(["#8AFFBE", "#00AA11"]);
+  });
+
   it("does not match an identity-free tracker to a player with no gamertag", () => {
     const model = presenter.present({
       renderModel: aRenderModelWith({

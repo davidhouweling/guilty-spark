@@ -2,7 +2,7 @@ import { z } from "zod";
 import { liveTrackerMapSchema } from "../durable-objects/live-tracker/maps";
 import { streamerViewSettingsSchema } from "../../individual-tracker/streamer-view-settings";
 import { defineContract, defineMessageContract } from "../base";
-import { trackerStatusSchema } from "./tracker";
+import { seriesTeamColorSchema, trackerStatusSchema } from "./tracker";
 
 export const trackerMatchOutcomeSchema = z.enum(["Win", "Loss", "Tie", "DNF", "Unknown"]);
 export type TrackerMatchOutcome = z.infer<typeof trackerMatchOutcomeSchema>;
@@ -47,6 +47,7 @@ export const trackerSeriesTeamSchema = z.object({
   id: z.number().int().min(0),
   name: z.string(),
   players: z.array(trackerSeriesPlayerSchema),
+  color: seriesTeamColorSchema.optional(),
 });
 export type TrackerSeriesTeam = z.infer<typeof trackerSeriesTeamSchema>;
 

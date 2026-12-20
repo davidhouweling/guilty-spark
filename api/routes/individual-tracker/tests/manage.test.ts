@@ -1157,7 +1157,7 @@ describe("/api/individual-tracker manage routes", () => {
     expect(res.status).toBe(409);
   });
 
-  it("forwards followed team names and returns a rejected edit as a client error", async () => {
+  it("forwards followed team names and colors and returns a rejected edit as a client error", async () => {
     const doStub = aFakeIndividualTrackerDOWith();
     const fetchSpy = vi.spyOn(doStub, "fetch").mockResolvedValue(new Response("Unknown source team", { status: 400 }));
     const localEnv = aFakeEnvWith({ INDIVIDUAL_TRACKER_DO: aFakeDurableObjectNamespaceWith(doStub) });
@@ -1173,7 +1173,7 @@ describe("/api/individual-tracker manage routes", () => {
     const req = new Request("http://localhost/api/individual-tracker/manage/t1/series", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ teamNames: [{ id: 1, name: null }] }),
+      body: JSON.stringify({ teamNames: [{ id: 1, name: null }], teamColors: [{ id: 1, color: "mint" }] }),
     });
 
     const res = (await router.fetch(req, localEnv)) as Response;
@@ -1182,8 +1182,29 @@ describe("/api/individual-tracker manage routes", () => {
     expect(await res.json()).toEqual({ error: "Unknown source team" });
     expect(fetchSpy).toHaveBeenCalledWith(
       "http://do/edit-series",
-      expect.objectContaining({ body: JSON.stringify({ teamNames: [{ id: 1, name: null }] }) }),
+      expect.objectContaining({
+        body: JSON.stringify({ teamNames: [{ id: 1, name: null }], teamColors: [{ id: 1, color: "mint" }] }),
+      }),
     );
+  });
+
+  it("rejects invalid team colors before forwarding an edit", async () => {
+    const doStub = aFakeIndividualTrackerDOWith();
+    const fetchSpy = vi.spyOn(doStub, "fetch");
+    const localEnv = aFakeEnvWith({ INDIVIDUAL_TRACKER_DO: aFakeDurableObjectNamespaceWith(doStub) });
+    const localInstallServices = vi.fn<typeof installFakeServicesWith>(() => {
+      const services = installFakeServicesWith({ env: localEnv });
+      vi.spyOn(services.authService, "validateSession").mockResolvedValue(aFakeAuthSessionWith({ userId: "user-123" }));
+      return services;
+    });
+    individualTrackerRoutesRegisterHandler(router, localInstallServices);
+    const request = new Request("http://localhost/api/individual-tracker/manage/t1/series", {
+      method: "PATCH",
+      body: JSON.stringify({ teamColors: [{ id: 1, color: "invalid" }] }),
+    });
+
+    expect(((await router.fetch(request, localEnv)) as Response).status).toBe(400);
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it("returns 401 on resume-series when not authenticated", async () => {
