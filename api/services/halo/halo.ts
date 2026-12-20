@@ -1713,7 +1713,13 @@ export class HaloService {
       return;
     }
 
-    const { xboxGamertags, xboxGamertagMap } = await this.getXboxGamertagMap(xboxXuids);
+    const unassociatedXboxXuids = this.getUnassociatedXboxXuids(discordTeam, unassociatedUsers, xboxXuids);
+    if (unassociatedXboxXuids.length === 0) {
+      this.logService.debug("HaloService: No unassociated Xbox users found for this team, skipping fuzzy matching");
+      return;
+    }
+
+    const { xboxGamertags, xboxGamertagMap } = await this.getXboxGamertagMap(unassociatedXboxXuids);
     this.logService.debug(
       `HaloService: Resolved ${xboxGamertags.length.toString()} Xbox gamertags for ${unassociatedUsers.length.toString()} unassociated Discord users`,
     );
@@ -1757,7 +1763,22 @@ export class HaloService {
     }
 
     // Handle low confidence assignments - if only 1 unassociated user remains, assign to remaining Xbox player
-    this.handleLowConfidenceAssignments(unassociatedUsers, xboxXuids, assignments, xboxGamertagMap);
+    this.handleLowConfidenceAssignments(unassociatedUsers, unassociatedXboxXuids, assignments, xboxGamertagMap);
+  }
+
+  private getUnassociatedXboxXuids(
+    discordTeam: MatchPlayer[],
+    unassociatedUsers: MatchPlayer[],
+    xboxXuids: string[],
+  ): string[] {
+    const unassociatedUserIds = new Set(unassociatedUsers.map((user) => user.id));
+    const associatedXuids = new Set(
+      discordTeam
+        .filter((user) => !unassociatedUserIds.has(user.id))
+        .map((user) => this.userCache.get(user.id)?.XboxId)
+        .filter((xuid): xuid is string => xuid != null && xuid !== ""),
+    );
+    return xboxXuids.filter((xuid) => !associatedXuids.has(xuid));
   }
 
   /**
