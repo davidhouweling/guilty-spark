@@ -1,0 +1,147 @@
+name: Deploy Staging Preview
+
+on:
+  workflow_dispatch:
+    inputs:
+      preview_pr:
+        description: "Open same-repository PR to deploy to the shared staging preview"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: deploy-staging-preview
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 15
+    steps:
+      - name: Validate preview target
+        id: preview-target
+        uses: actions/github-script@v9
+        env:
+          PREVIEW_PR: ${{ inputs.preview_pr }}
+        with:
+          script: |
+            if (context.actor !== "davidhouweling") {
+              throw new Error("Only the repository owner can update the shared staging preview.");
+            }
+
+            const input = process.env.PREVIEW_PR ?? "";
+            const prNumber = Number(input);
+            if (!/^[1-9]\d*$/.test(input) || !Number.isSafeInteger(prNumber)) {
+              throw new Error("preview_pr must be a positive PR number.");
+            }
+
+            const { owner, repo } = context.repo;
+            const { data: pull } = await github.rest.pulls.get({
+              owner,
+              repo,
+              pull_number: prNumber,
+            });
+            const repository = `${owner}/${repo}`;
+            if (
+              pull.state !== "open" ||
+              pull.base.repo.full_name !== repository ||
+              pull.head.repo?.full_name !== repository
+            ) {
+              throw new Error("The shared preview requires an open same-repository PR.");
+            }
+
+            core.setOutput("sha", pull.head.sha);
+            core.setOutput("pr-number", prNumber);
+
+      - name: Check out selected PR
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.preview-target.outputs.sha }}
+          fetch-depth: 0
+
+      - name: Include latest main configuration
+        run: |
+          git fetch origin main --no-tags
+          git merge --no-commit --no-ff FETCH_HEAD
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - name: Install Node.js dependencies
+        run: npm ci
+
+      - name: Build API preview
+        working-directory: ./api
+        run: npx wrangler deploy --env=preview --dry-run --outdir=./.wrangler/build
+
+      - name: Build Pages preview
+        run: npm run build:pages
+        env:
+          CLOUDFLARE_ENV: preview
+          PUBLIC_API_HOST: https://api.preview.guilty-spark.app
+
+      - name: Deploy API preview
+        uses: cloudflare/wrangler-action@v4
+        with:
+          workingDirectory: api
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          environment: preview
+          command: deploy --upload-source-maps
+          vars: |
+            DISCORD_APP_ID
+            DISCORD_PUBLIC_KEY
+            XBOX_USERNAME
+            MICROSOFT_CLIENT_ID
+            MICROSOFT_TENANT
+            MICROSOFT_REDIRECT_URI
+            MICROSOFT_SCOPES
+          secrets: |
+            DISCORD_TOKEN
+            XBOX_PASSWORD
+            MICROSOFT_CLIENT_SECRET
+            SESSION_SECRET
+            TOKEN_ENCRYPTION_SECRET
+        env:
+          DISCORD_APP_ID: ${{ vars.DISCORD_APP_ID }}
+          DISCORD_PUBLIC_KEY: ${{ vars.DISCORD_PUBLIC_KEY }}
+          XBOX_USERNAME: ${{ vars.XBOX_USERNAME }}
+          MICROSOFT_CLIENT_ID: ${{ vars.MICROSOFT_CLIENT_ID }}
+          MICROSOFT_TENANT: ${{ vars.MICROSOFT_TENANT }}
+          MICROSOFT_REDIRECT_URI: https://api.preview.guilty-spark.app/auth/microsoft/callback
+          MICROSOFT_SCOPES: ${{ vars.MICROSOFT_SCOPES }}
+          DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
+          XBOX_PASSWORD: ${{ secrets.XBOX_PASSWORD }}
+          MICROSOFT_CLIENT_SECRET: ${{ secrets.MICROSOFT_CLIENT_SECRET }}
+          SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
+          TOKEN_ENCRYPTION_SECRET: ${{ secrets.TOKEN_ENCRYPTION_SECRET }}
+
+      - name: Deploy Pages preview
+        uses: cloudflare/wrangler-action@v4
+        with:
+          workingDirectory: pages
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: deploy
+
+      - name: Summarize preview deployment
+        env:
+          PR_NUMBER: ${{ steps.preview-target.outputs.pr-number }}
+        run: |
+          {
+            echo "## Staging preview deployed"
+            echo
+            echo "- PR: #$PR_NUMBER"
+            echo "- Pages: https://preview.guilty-spark.app"
+            echo "- API: https://api.preview.guilty-spark.app"
+            echo "- Staging D1/KV are shared; this workflow does not apply D1 schema migrations."
+            echo
+            echo "Microsoft sign-in requires the preview API callback URI to be registered in the staging app registration."
+          } >> "$GITHUB_STEP_SUMMARY"

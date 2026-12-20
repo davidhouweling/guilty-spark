@@ -18,4 +18,12 @@
     "enabled": true,
   },
   "upload_source_maps": true,
+  "env": {
+    "preview": {
+      "name": "guilty-spark-web-preview",
+      "routes": [{ "pattern": "preview.guilty-spark.app", "custom_domain": true }],
+      // Wrangler auto-provisions a separate session namespace for this Worker.
+      "kv_namespaces": [{ "binding": "SESSION" }],
+    },
+  },
 }

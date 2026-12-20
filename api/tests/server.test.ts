@@ -70,6 +70,28 @@ describe("Server", () => {
       expect(res.headers.get("Access-Control-Allow-Origin")).toBe(env.PAGES_URL);
       expect(res.headers.get("Access-Control-Allow-Credentials")).toBe("true");
     });
+
+    it("allows the configured preview Pages origin without allowing it on production", async () => {
+      const previewOrigin = "https://preview.guilty-spark.app";
+      const previewEnv = aFakeEnvWith({ PAGES_URL: previewOrigin });
+      const previewRequest = new Request("http://localhost/auth/session", {
+        method: "OPTIONS",
+        headers: { Origin: previewOrigin },
+      });
+      const previewResponse = await server.router.fetch(previewRequest, previewEnv);
+
+      expect(previewResponse.headers.get("Access-Control-Allow-Origin")).toBe(previewOrigin);
+      expect(previewResponse.headers.get("Access-Control-Allow-Credentials")).toBe("true");
+
+      const productionEnv = aFakeEnvWith({ PAGES_URL: "https://guilty-spark.app" });
+      const productionRequest = new Request("http://localhost/auth/session", {
+        method: "OPTIONS",
+        headers: { Origin: previewOrigin },
+      });
+      const productionResponse = await server.router.fetch(productionRequest, productionEnv);
+
+      expect(productionResponse.headers.get("Access-Control-Allow-Origin")).toBeNull();
+    });
   });
 
   describe.each([

@@ -155,6 +155,55 @@
       },
     },
 
+    // Manually deployed shared preview; it shares staging data, not production data.
+    "preview": {
+      "name": "guilty-spark-preview",
+      "routes": [{ "pattern": "api.preview.guilty-spark.app", "custom_domain": true }],
+      "kv_namespaces": [
+        {
+          "binding": "APP_DATA",
+          "id": "15f902ee57834484a4809a839a5c0a71",
+        },
+      ],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "staging-db-guilty-spark",
+          "database_id": "f36b6b07-dc66-43d8-8653-571b473c6cd5",
+        },
+      ],
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "LIVE_TRACKER_DO",
+            "class_name": "LiveTrackerDO",
+          },
+          {
+            "name": "INDIVIDUAL_TRACKER_DO",
+            "class_name": "IndividualTrackerDO",
+          },
+          {
+            "name": "USER_TRACKER_DO",
+            "class_name": "UserTrackerDO",
+          },
+        ],
+      },
+      // Preview can enqueue staging analytics but must not consume the shared queue.
+      "queues": {
+        "producers": [{ "queue": "guilty-spark-staging-film-analytics", "binding": "FILM_ANALYTICS_QUEUE" }],
+      },
+      // Do not run scheduled cleanup or leaderboard jobs from the shared preview.
+      "triggers": {
+        "crons": [],
+      },
+      "vars": {
+        "HOST_URL": "https://api.preview.guilty-spark.app",
+        "PAGES_URL": "https://preview.guilty-spark.app",
+        "COOKIE_DOMAIN": "preview.guilty-spark.app",
+        "MODE": "production",
+      },
+    },
+
     // Production environment
     "production": {
       "name": "guilty-spark",
