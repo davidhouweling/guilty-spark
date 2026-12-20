@@ -5,6 +5,7 @@ import type { IndividualTrackerViewService } from "../../../services/individual-
 import { createAddTrackerDialogSection } from "../../individual-tracker/add-tracker-dialog/create";
 import { createMatchSelectionDialogSection } from "../../individual-tracker/match-selection-dialog/create";
 import { createManualSeriesDialogSection } from "../../individual-tracker/manual-series-dialog/create";
+import { createNeatQueueDiscoverySection } from "../neatqueue-discovery/create";
 import { LiveTrackersPresenter } from "./live-trackers-presenter";
 import { LiveTrackersStore } from "./live-trackers-store";
 import type { LiveTrackersController, LiveTrackersSectionController } from "./types";
@@ -44,6 +45,15 @@ function LiveTrackersSectionInternal({
       }),
     [individualTrackerService, individualTrackerViewService],
   );
+  const neatQueueDiscovery = useMemo(
+    () =>
+      createNeatQueueDiscoverySection({
+        individualTrackerService,
+        onFollowed: async () => controller.refresh(),
+      }),
+    [controller, individualTrackerService],
+  );
+  const NeatQueueDiscoveryDialogSection = neatQueueDiscovery.Component;
 
   useEffect(() => {
     controller.start();
@@ -51,6 +61,13 @@ function LiveTrackersSectionInternal({
       controller.dispose();
     };
   }, [controller]);
+
+  useEffect(() => {
+    neatQueueDiscovery.controller.start();
+    return (): void => {
+      neatQueueDiscovery.controller.dispose();
+    };
+  }, [neatQueueDiscovery]);
 
   const snapshot = useSyncExternalStore(
     (listener) => controller.subscribe(listener),
@@ -67,6 +84,9 @@ function LiveTrackersSectionInternal({
       getActions={(item) => controller.getActions(item)}
       onAddTracker={(): void => {
         controller.openAddDialog();
+      }}
+      onBrowseNeatQueue={(): void => {
+        neatQueueDiscovery.controller.open();
       }}
       dialogs={
         <>
@@ -157,6 +177,7 @@ function LiveTrackersSectionInternal({
               }}
             />
           )}
+          <NeatQueueDiscoveryDialogSection />
         </>
       }
     />

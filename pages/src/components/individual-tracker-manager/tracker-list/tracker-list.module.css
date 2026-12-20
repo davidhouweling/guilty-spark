@@ -10,6 +10,12 @@
   justify-content: space-between;
 }
 
+.listHeaderActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
 .listTitle {
   color: var(--halo-white);
   font-family: var(--font-heading);

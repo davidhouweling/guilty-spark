@@ -37,6 +37,7 @@ interface TrackerRowProps {
 interface TrackerListProps {
   readonly items: readonly TrackerListItem[];
   readonly onAddTracker?: () => void;
+  readonly onBrowseNeatQueue?: () => void;
   readonly getActions: (item: TrackerListItem) => readonly TrackerRowAction[];
 }
 
@@ -168,7 +169,12 @@ function EmptyInfoPanel(): React.ReactElement {
   );
 }
 
-export function TrackerList({ items, onAddTracker, getActions }: TrackerListProps): React.ReactElement {
+export function TrackerList({
+  items,
+  onAddTracker,
+  onBrowseNeatQueue,
+  getActions,
+}: TrackerListProps): React.ReactElement {
   const hasItems = items.length > 0;
 
   return (
@@ -177,9 +183,14 @@ export function TrackerList({ items, onAddTracker, getActions }: TrackerListProp
         <Heading tagName="h2" className={styles.listTitle}>
           Live Trackers
         </Heading>
-        <Button type="button" size="small" variant="secondary" onClick={onAddTracker}>
-          Add tracker
-        </Button>
+        <div className={styles.listHeaderActions}>
+          <Button type="button" size="small" variant="secondary" onClick={onBrowseNeatQueue}>
+            Browse NeatQueue
+          </Button>
+          <Button type="button" size="small" variant="secondary" onClick={onAddTracker}>
+            Add tracker
+          </Button>
+        </div>
       </div>
 
       {!hasItems ? (
