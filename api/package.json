@@ -24,7 +24,7 @@
     "@guilty-spark/shared": "file:../shared",
     "@xboxreplay/xboxlive-auth": "^5.1.0",
     "date-fns": "^4.4.0",
-    "discord-api-types": "^0.38.62",
+    "discord-api-types": "^0.38.64",
     "discord-interactions": "^4.4.0",
     "halo-infinite-api": "^15.0.2",
     "itty-router": "^5.0.24",
@@ -34,9 +34,9 @@
   },
   "devDependencies": {
     "@sentry/cli": "^4.8.0",
-    "@sentry/cloudflare": "^11.24.0",
+    "@sentry/cloudflare": "^11.27.0",
     "@types/luxon": "^3.7.6",
     "dotenv": "^18.0.10",
-    "wrangler": "^4.172.1"
+    "wrangler": "^4.173.1"
   }
 }
