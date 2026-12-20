@@ -84,7 +84,7 @@ function createSeriesDetailRequest(message: LiveTrackerStateMessage): SeriesDeta
     playersAssociationData: Object.fromEntries(
       Object.entries(data.playersAssociationData ?? {}).map(([playerId, association]) => [
         playerId,
-        { xboxId: association.xboxId },
+        { xboxId: association.xboxId === "" ? null : association.xboxId },
       ]),
     ),
     substitutions: data.substitutions.map(({ playerOutId, playerInId, teamIndex, timestamp }) => ({

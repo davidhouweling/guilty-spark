@@ -396,6 +396,50 @@ describe("LiveTrackerPresenter captured pre-series data", () => {
     presenter.dispose();
   });
 
+  it("passes an empty Xbox identity to series stats as unresolved", async () => {
+    const store = new MockLiveTrackerStore();
+    const connection = new MockLiveTrackerConnection();
+    const liveTrackerService = new MockLiveTrackerService();
+    vi.spyOn(liveTrackerService, "connect").mockResolvedValue(connection);
+    const seriesMatchesService = aFakeSeriesMatchesServiceWith();
+    const getSeriesDetail = vi.spyOn(seriesMatchesService, "getSeriesDetail");
+    const presenter = createPresenter({
+      getUrl: () => new URL("http://localhost/tracker?server=1&queue=3"),
+      liveTrackerService,
+      store,
+      seriesMatchesService,
+    });
+    const { data } = sampleLiveTrackerStateMessage;
+    const playerId = Preconditions.checkExists(Object.keys(data.playersAssociationData ?? {})[0]);
+    const player = Preconditions.checkExists(data.playersAssociationData?.[playerId]);
+
+    presenter.start();
+    await vi.runAllTimersAsync();
+    connection.emitMessage({
+      ...sampleLiveTrackerStateMessage,
+      data: {
+        ...data,
+        playersAssociationData: {
+          ...data.playersAssociationData,
+          [playerId]: { ...player, xboxId: "" },
+        },
+      },
+    });
+    await vi.runAllTimersAsync();
+
+    expect(getSeriesDetail).toHaveBeenCalledWith(
+      `guild:${data.guildId}/queue/${data.queueNumber.toString()}`,
+      expect.any(Array),
+      undefined,
+      undefined,
+      expect.objectContaining({
+        playersAssociationData: expect.objectContaining({ [playerId]: { xboxId: null } }),
+      }),
+    );
+    expect(store.getSnapshot().seriesDetailStatus).toBe(ComponentLoaderStatus.LOADED);
+    presenter.dispose();
+  });
+
   afterEach((): void => {
     vi.restoreAllMocks();
     vi.useRealTimers();

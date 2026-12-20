@@ -3317,7 +3317,7 @@ describe("IndividualTrackerDO", () => {
       expect(summary?.isMatchmaking).toBe(false);
     });
 
-    it("attaches a discovered match to the active series when team rosters match by identity", async () => {
+    it("attaches a discovered match when the active roster contains an unresolved Xbox identity", async () => {
       ownerClient.getPlayerMatches
         .mockResolvedValueOnce([aFakePlayerMatch("match-new", "2024-11-26T11:30:00.000Z", 2)])
         .mockResolvedValueOnce([]);
@@ -3331,7 +3331,7 @@ describe("IndividualTrackerDO", () => {
             name: "Eagle",
             players: [
               { discordId: null, discordName: null, gamertag: "Alpha", xboxId: "1111111111" },
-              { discordId: null, discordName: null, gamertag: "Bravo", xboxId: "2222222222" },
+              { discordId: null, discordName: null, gamertag: "Bravo", xboxId: "" },
             ],
           },
           {
