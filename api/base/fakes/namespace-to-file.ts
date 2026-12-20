@@ -132,7 +132,7 @@ export class FileBackedKVNamespace implements KVNamespace {
       case "arrayBuffer":
         if (typeof value === "string") {
           const buf = new TextEncoder().encode(value);
-          return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
+          return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
         }
         return null;
       case "stream": {
