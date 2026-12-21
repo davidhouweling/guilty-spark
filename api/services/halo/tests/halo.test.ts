@@ -1105,6 +1105,7 @@ describe("Halo service", () => {
             savedXboxId: "1400000000000000",
             candidateGamertag: "QzxVw1",
             expectedXboxId: "1400000000000000",
+            lookupReturnsUnknown: true,
           },
           {
             scenario: "existing link with matching name",
@@ -1114,7 +1115,7 @@ describe("Halo service", () => {
           },
         ])(
           "handles a single candidate correctly for $scenario",
-          async ({ savedXboxId, candidateGamertag, expectedXboxId }) => {
+          async ({ savedXboxId, candidateGamertag, expectedXboxId, lookupReturnsUnknown }) => {
             const knownXboxIds = new Map([
               ["000000000000000001", "0100000000000000"],
               ["000000000000000002", "0200000000000000"],
@@ -1153,7 +1154,13 @@ describe("Halo service", () => {
               const matches = start === 0 || start == null ? getPlayerMatches() : [];
               return await Promise.resolve(matches);
             });
-            getUserSpy.mockRejectedValue(new Error("Display-name lookup failed"));
+            getUserSpy.mockImplementation(async () => {
+              const response =
+                lookupReturnsUnknown === true
+                  ? Promise.resolve(createXboxUser("1500000000000000", "Unknown"))
+                  : Promise.reject(new Error("Display-name lookup failed"));
+              return await response;
+            });
             const queueData = getNeatQueueSeriesData();
             const unresolvedDiscordUser = Preconditions.checkExists(queueData.teams[0]?.[3]);
             unresolvedDiscordUser.globalName = "newDisplayName";

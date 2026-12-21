@@ -1240,7 +1240,11 @@ export class HaloService {
             ? Preconditions.checkExists(this.userCache.get(discordId)).DiscordDisplayNameSearched
             : null;
       const cachedUser = this.userCache.get(discordId);
-      const resolvedXboxId = result.status === "fulfilled" && result.value.xuid !== "" ? result.value.xuid : null;
+      const hasResolvedGamertag =
+        associationReason === AssociationReason.GAME_SIMILARITY ||
+        (result.status === "fulfilled" && isResolvedGamertag(result.value.gamertag));
+      const resolvedXboxId =
+        result.status === "fulfilled" && result.value.xuid !== "" && hasResolvedGamertag ? result.value.xuid : null;
       const preserveCachedLink =
         associationReason === AssociationReason.DISPLAY_NAME_SEARCH &&
         resolvedXboxId == null &&
