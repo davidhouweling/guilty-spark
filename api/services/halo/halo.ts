@@ -1299,7 +1299,8 @@ export class HaloService {
       const cachedUser = this.userCache.get(user.id);
       return (
         cachedUser == null ||
-        (cachedUser.AssociationReason !== AssociationReason.GAME_SIMILARITY &&
+        (!this.hasConfirmedXboxId(cachedUser) &&
+          cachedUser.AssociationReason !== AssociationReason.GAME_SIMILARITY &&
           cachedUser.GamesRetrievable !== GamesRetrievable.YES &&
           user.globalName != null &&
           user.globalName !== "" &&
@@ -1322,6 +1323,15 @@ export class HaloService {
 
     this.logService.debug(
       `HaloService: Searched for ${unresolvedUsersByDiscordGlobalNameResult.length.toString()} discord global names to put into user cache: ${unresolvedUsersByDiscordGlobalName.map((user) => user.id).join(", ")}`,
+    );
+  }
+
+  private hasConfirmedXboxId(cachedUser: DiscordAssociationsRow | undefined): boolean {
+    return (
+      cachedUser != null &&
+      (cachedUser.AssociationReason === AssociationReason.MANUAL ||
+        cachedUser.AssociationReason === AssociationReason.CONNECTED) &&
+      cachedUser.XboxId !== ""
     );
   }
 
@@ -1701,13 +1711,8 @@ export class HaloService {
     // Get unassociated Discord users (those with NO or UNKNOWN games retrievable)
     const unassociatedUsers = discordTeam.filter((player) => {
       const cachedUser = this.userCache.get(player.id);
-      const hasConfirmedXboxId =
-        cachedUser != null &&
-        (cachedUser.AssociationReason === AssociationReason.MANUAL ||
-          cachedUser.AssociationReason === AssociationReason.CONNECTED) &&
-        cachedUser.XboxId !== "";
       return (
-        !hasConfirmedXboxId &&
+        !this.hasConfirmedXboxId(cachedUser) &&
         (cachedUser == null ||
           cachedUser.GamesRetrievable === GamesRetrievable.NO ||
           cachedUser.GamesRetrievable === GamesRetrievable.UNKNOWN)

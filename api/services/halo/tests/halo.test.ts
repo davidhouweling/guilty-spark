@@ -1232,6 +1232,7 @@ describe("Halo service", () => {
           const getDiscordAssociationsSpy = vi.spyOn(databaseService, "getDiscordAssociations");
           const getPlayerMatchesSpy = vi.spyOn(infiniteClient, "getPlayerMatches");
           const getUsersSpy = vi.spyOn(infiniteClient, "getUsers");
+          const getUserSpy = vi.spyOn(infiniteClient, "getUser");
           const upsertDiscordAssociationsSpy = vi.spyOn(databaseService, "upsertDiscordAssociations");
           getDiscordAssociationsSpy.mockResolvedValue([
             ...Array.from(knownXboxIds, ([discordId, xboxId]) =>
@@ -1256,12 +1257,14 @@ describe("Halo service", () => {
           getUsersSpy.mockImplementation(
             async (xuids) => await Promise.resolve(xuids.map((xuid) => createXboxUser(xuid, "QzxVw1"))),
           );
+          getUserSpy.mockRejectedValue(new Error("Display-name lookup failed"));
           const queueData = getNeatQueueSeriesData();
-          Preconditions.checkExists(queueData.teams[0]?.[3]).globalName = null;
+          Preconditions.checkExists(queueData.teams[0]?.[3]).globalName = "newDisplayName";
 
           await haloService.getSeriesFromDiscordQueue(queueData);
           await haloService.updateDiscordAssociations();
 
+          expect(getUserSpy).not.toHaveBeenCalledWith("newDisplayName", expect.anything());
           expect(upsertDiscordAssociationsSpy).toHaveBeenCalledWith(
             expect.arrayContaining([
               expect.objectContaining({
