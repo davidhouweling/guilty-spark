@@ -1127,6 +1127,7 @@ describe("Halo service", () => {
             const getDiscordAssociationsSpy = vi.spyOn(databaseService, "getDiscordAssociations");
             const getPlayerMatchesSpy = vi.spyOn(infiniteClient, "getPlayerMatches");
             const getUsersSpy = vi.spyOn(infiniteClient, "getUsers");
+            const getUserSpy = vi.spyOn(infiniteClient, "getUser");
             const upsertDiscordAssociationsSpy = vi.spyOn(databaseService, "upsertDiscordAssociations");
             getDiscordAssociationsSpy.mockResolvedValue([
               ...Array.from(knownXboxIds, ([discordId, xboxId]) =>
@@ -1144,13 +1145,17 @@ describe("Halo service", () => {
                 AssociationReason: AssociationReason.DISPLAY_NAME_SEARCH,
               }),
             ]);
-            getPlayerMatchesSpy.mockImplementation(async (_xuid, _matchType, _count, start) => {
+            getPlayerMatchesSpy.mockImplementation(async (xuid, _matchType, _count, start) => {
+              if (savedXboxId !== "" && xuid === savedXboxId) {
+                return await Promise.resolve([]);
+              }
               const matches = start === 0 || start == null ? getPlayerMatches() : [];
               return await Promise.resolve(matches);
             });
+            getUserSpy.mockRejectedValue(new Error("Display-name lookup failed"));
             const queueData = getNeatQueueSeriesData();
             const unresolvedDiscordUser = Preconditions.checkExists(queueData.teams[0]?.[3]);
-            unresolvedDiscordUser.globalName = null;
+            unresolvedDiscordUser.globalName = "newDisplayName";
             getUsersSpy.mockImplementation(
               async (xuids) =>
                 await Promise.resolve(
@@ -1170,6 +1175,7 @@ describe("Halo service", () => {
             await haloService.getSeriesFromDiscordQueue(queueData);
             await haloService.updateDiscordAssociations();
 
+            expect(getUserSpy).toHaveBeenCalledWith("newDisplayName", expect.anything());
             expect(upsertDiscordAssociationsSpy).toHaveBeenCalledWith(
               expect.arrayContaining([
                 expect.objectContaining({
@@ -1180,6 +1186,50 @@ describe("Halo service", () => {
             );
           },
         );
+
+        it("refreshes shared confirmed Xbox history once", async () => {
+          const sharedXboxId = "1400000000000000";
+          const knownXboxIds = new Map([
+            ["000000000000000001", sharedXboxId],
+            ["000000000000000002", sharedXboxId],
+            ["000000000000000003", "0500000000000000"],
+            ["000000000000000004", "0900000000000000"],
+            ["000000000000000005", "0400000000000000"],
+            ["000000000000000006", "0800000000000000"],
+            ["000000000000000007", "1100000000000000"],
+            ["000000000000000008", "1200000000000000"],
+          ]);
+          const getDiscordAssociationsSpy = vi.spyOn(databaseService, "getDiscordAssociations");
+          const getPlayerMatchesSpy = vi.spyOn(infiniteClient, "getPlayerMatches");
+          getDiscordAssociationsSpy.mockResolvedValue(
+            Array.from(knownXboxIds, ([discordId, xboxId]) =>
+              aFakeDiscordAssociationsRow({
+                DiscordId: discordId,
+                XboxId: xboxId,
+                GamesRetrievable:
+                  discordId === "000000000000000001" || discordId === "000000000000000002"
+                    ? GamesRetrievable.NO
+                    : GamesRetrievable.YES,
+                AssociationReason:
+                  discordId === "000000000000000001" || discordId === "000000000000000002"
+                    ? AssociationReason.MANUAL
+                    : AssociationReason.USERNAME_SEARCH,
+                DiscordDisplayNameSearched: "oldDisplayName",
+              }),
+            ),
+          );
+          getPlayerMatchesSpy.mockImplementation(async (_xuid, _matchType, _count, start) => {
+            return await Promise.resolve(start === 0 || start == null ? getPlayerMatches() : []);
+          });
+          const queueData = getNeatQueueSeriesData();
+          Preconditions.checkExists(queueData.teams[0]?.[0]).globalName = "newDisplayNameOne";
+          Preconditions.checkExists(queueData.teams[0]?.[1]).globalName = "newDisplayNameTwo";
+
+          await haloService.getSeriesFromDiscordQueue(queueData);
+
+          const sharedXboxHistoryRequests = getPlayerMatchesSpy.mock.calls.filter(([xuid]) => xuid === sharedXboxId);
+          expect(sharedXboxHistoryRequests.filter(([, , , start]) => start === 0)).toHaveLength(1);
+        });
 
         it("does not directly assign when only one gamertag resolves for multiple remaining Xbox identities", async () => {
           const knownXboxIds = new Map([
@@ -3844,11 +3894,11 @@ describe("Halo service", () => {
             },
             {
               "AssociationDate": 1732622400000,
-              "AssociationReason": "D",
+              "AssociationReason": "U",
               "DiscordDisplayNameSearched": "DiscordUser02",
               "DiscordId": "000000000000000002",
               "GamesRetrievable": "N",
-              "XboxId": "",
+              "XboxId": "0000000000002",
             },
             {
               "AssociationDate": 1732622400000,
@@ -3860,11 +3910,11 @@ describe("Halo service", () => {
             },
             {
               "AssociationDate": 1732622400000,
-              "AssociationReason": "D",
+              "AssociationReason": "U",
               "DiscordDisplayNameSearched": "DiscordUser05",
               "DiscordId": "000000000000000005",
               "GamesRetrievable": "N",
-              "XboxId": "",
+              "XboxId": "0000000000005",
             },
             {
               "AssociationDate": 1732622400000,
@@ -3876,19 +3926,19 @@ describe("Halo service", () => {
             },
             {
               "AssociationDate": 1732622400000,
-              "AssociationReason": "D",
+              "AssociationReason": "U",
               "DiscordDisplayNameSearched": "DiscordUser07",
               "DiscordId": "000000000000000007",
               "GamesRetrievable": "N",
-              "XboxId": "",
+              "XboxId": "0000000000007",
             },
             {
               "AssociationDate": 1732622400000,
-              "AssociationReason": "D",
+              "AssociationReason": "U",
               "DiscordDisplayNameSearched": "DiscordUser08",
               "DiscordId": "000000000000000008",
               "GamesRetrievable": "N",
-              "XboxId": "",
+              "XboxId": "0000000000008",
             },
             {
               "AssociationDate": 1732622400000,

@@ -1232,7 +1232,6 @@ export class HaloService {
       index: number,
       result: PromiseSettledResult<UserInfo>,
     ): Promise<void> => {
-      const fulfilled = result.status === "fulfilled";
       const { id: discordId, globalName } = Preconditions.checkExists(processedUsers[index]);
       const gamertag =
         associationReason === AssociationReason.DISPLAY_NAME_SEARCH
@@ -1240,15 +1239,20 @@ export class HaloService {
           : associationReason === AssociationReason.GAME_SIMILARITY
             ? Preconditions.checkExists(this.userCache.get(discordId)).DiscordDisplayNameSearched
             : null;
-      const xboxId = fulfilled && result.value.xuid ? result.value.xuid : "";
+      const cachedUser = this.userCache.get(discordId);
+      const resolvedXboxId = result.status === "fulfilled" && result.value.xuid !== "" ? result.value.xuid : null;
+      const preserveCachedLink = associationReason === AssociationReason.DISPLAY_NAME_SEARCH && resolvedXboxId == null;
+      const xboxId = resolvedXboxId ?? (preserveCachedLink ? cachedUser?.XboxId : "") ?? "";
       const playerMatches =
         xboxId != "" ? await this.getPlayerMatchesByRange(xboxId, startDate, endDate, bypassHistoryCache) : [];
 
       this.userCache.set(discordId, {
         DiscordId: discordId,
         XboxId: xboxId,
-        AssociationReason: associationReason,
-        AssociationDate: Date.now(),
+        AssociationReason: preserveCachedLink
+          ? (cachedUser?.AssociationReason ?? associationReason)
+          : associationReason,
+        AssociationDate: preserveCachedLink ? (cachedUser?.AssociationDate ?? Date.now()) : Date.now(),
         GamesRetrievable: playerMatches.length ? GamesRetrievable.YES : GamesRetrievable.NO,
         DiscordDisplayNameSearched: gamertag,
       });
@@ -1378,14 +1382,22 @@ export class HaloService {
         this.hasUnsearchedGlobalName(user, cachedUser)
       );
     });
-    const refreshedUserIds = await Promise.all(
-      usersToRefresh.map(async (user) => {
-        const cachedUser = Preconditions.checkExists(this.userCache.get(user.id));
-        const matches = await this.getPlayerMatchesByRange(cachedUser.XboxId, startDate, endDate, bypassHistoryCache);
-        return matches.length > 0 ? user.id : null;
-      }),
+    const refreshedXboxIds = await Promise.all(
+      Array.from(
+        new Set(usersToRefresh.map((user) => Preconditions.checkExists(this.userCache.get(user.id)).XboxId)),
+      ).map(async (xboxId) => ({
+        xboxId,
+        matches: await this.getPlayerMatchesByRange(xboxId, startDate, endDate, bypassHistoryCache),
+      })),
     );
-    return new Set(refreshedUserIds.filter((userId): userId is string => userId != null));
+    const xboxIdsWithMatches = new Set(
+      refreshedXboxIds.filter(({ matches }) => matches.length > 0).map(({ xboxId }) => xboxId),
+    );
+    return new Set(
+      usersToRefresh
+        .filter((user) => xboxIdsWithMatches.has(Preconditions.checkExists(this.userCache.get(user.id)).XboxId))
+        .map((user) => user.id),
+    );
   }
 
   private getGamertagKVCacheKey(gamertag: string): string {
