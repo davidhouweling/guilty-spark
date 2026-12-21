@@ -435,7 +435,7 @@ export class HaloService {
 
     for (const [index, cachedUser] of kvCachedUsers.entries()) {
       const xuid = Preconditions.checkExists(xuids[index]);
-      if (cachedUser == null) {
+      if (cachedUser == null || !isResolvedGamertag(cachedUser.gamertag)) {
         missingXuids.push(xuid);
         continue;
       }
@@ -495,8 +495,9 @@ export class HaloService {
       true,
     );
 
-    await Promise.all(fetchedUsers.map(async (user) => this.updateUserKVCache(user)));
-    return fetchedUsers;
+    const resolvedUsers = fetchedUsers.filter((user) => isResolvedGamertag(user.gamertag));
+    await Promise.all(resolvedUsers.map(async (user) => this.updateUserKVCache(user)));
+    return resolvedUsers;
   }
 
   private async getLeaderboardSnapshotUsers(
@@ -1461,6 +1462,10 @@ export class HaloService {
   }
 
   private async updateUserKVCache(user: UserInfo): Promise<void> {
+    if (!isResolvedGamertag(user.gamertag)) {
+      return;
+    }
+
     const cachedUserInfo: CachedUserInfo = { xuid: user.xuid, gamertag: user.gamertag, fetchedAt: Date.now() };
     const serializedUser = JSON.stringify(cachedUserInfo);
     const opts = {
@@ -1826,16 +1831,18 @@ export class HaloService {
       const xboxGamertag = Preconditions.checkExists(xboxGamertags[0]);
       const xuid = this.getXuidFromGamertag(xboxGamertag, xboxGamertagMap);
 
-      const { bestScore, bestMatchingDiscordName, nameScores } = this.findBestMatchingDiscordName(
-        discordUser,
-        xboxGamertag,
-      );
+      if (this.canAssignWithoutNameMatch(discordUser.id, xuid)) {
+        const { bestScore, bestMatchingDiscordName, nameScores } = this.findBestMatchingDiscordName(
+          discordUser,
+          xboxGamertag,
+        );
 
-      this.updateUserCacheWithFuzzyMatch(discordUser.id, xuid, bestMatchingDiscordName);
-      this.logService.debug(
-        `HaloService: Direct assignment: Discord user ${discordUser.username} (${discordUser.globalName ?? "N/A"} | ${discordUser.guildNickname ?? "N/A"}) → Xbox ${xboxGamertag} (${xuid}) with score ${bestScore.toFixed(2)} | Name scores: ${nameScores.join(", ")}`,
-      );
-      return;
+        this.updateUserCacheWithFuzzyMatch(discordUser.id, xuid, bestMatchingDiscordName);
+        this.logService.debug(
+          `HaloService: Direct assignment: Discord user ${discordUser.username} (${discordUser.globalName ?? "N/A"} | ${discordUser.guildNickname ?? "N/A"}) → Xbox ${xboxGamertag} (${xuid}) with score ${bestScore.toFixed(2)} | Name scores: ${nameScores.join(", ")}`,
+        );
+        return;
+      }
     }
 
     // Perform fuzzy matching for multiple candidates
@@ -1976,6 +1983,10 @@ export class HaloService {
     if (remainingDiscordUsers.length === 1 && remainingXuids.length === 1) {
       const discordUser = Preconditions.checkExists(remainingDiscordUsers[0]);
       const xuid = Preconditions.checkExists(remainingXuids[0]);
+      if (!this.canAssignWithoutNameMatch(discordUser.id, xuid)) {
+        return;
+      }
+
       const gamertag = xboxGamertagMap.get(xuid);
       if (gamertag == null) {
         return;
@@ -1991,6 +2002,11 @@ export class HaloService {
         `HaloService: Fuzzy match - Low confidence assignment: Discord user ${discordUser.username} (${discordUser.globalName ?? "N/A"} | ${discordUser.guildNickname ?? "N/A"}) → Xbox ${gamertag} (${xuid}) with score ${bestScore.toFixed(2)} | Name scores: ${nameScores.join(", ")} | Reason: Only remaining player`,
       );
     }
+  }
+
+  private canAssignWithoutNameMatch(discordUserId: string, xuid: string): boolean {
+    const savedXboxId = this.userCache.get(discordUserId)?.XboxId;
+    return savedXboxId == null || savedXboxId === "" || savedXboxId === xuid;
   }
 
   private calculateFuzzyMatchScores(
