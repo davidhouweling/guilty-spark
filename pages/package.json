@@ -21,7 +21,7 @@
     "stylelint:fix": "stylelint 'src/**/*.css' 'src/**/*.astro' --fix"
   },
   "dependencies": {
-    "@astrojs/cloudflare": "^14.4.10",
+    "@astrojs/cloudflare": "^15.0.0",
     "@astrojs/react": "^7.1.10",
     "@astrojs/sitemap": "^3.7.8",
     "@guilty-spark/shared": "file:../shared",
