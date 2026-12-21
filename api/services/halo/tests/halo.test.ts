@@ -1265,13 +1265,76 @@ describe("Halo service", () => {
           await haloService.updateDiscordAssociations();
 
           expect(getUserSpy).not.toHaveBeenCalledWith("newDisplayName", expect.anything());
+          expect(getPlayerMatchesSpy).toHaveBeenCalledWith(
+            "1400000000000000",
+            MatchType.Custom,
+            25,
+            0,
+            expect.anything(),
+          );
           expect(upsertDiscordAssociationsSpy).toHaveBeenCalledWith(
             expect.arrayContaining([
               expect.objectContaining({
                 DiscordId: "000000000000000004",
                 XboxId: "1400000000000000",
                 AssociationReason: associationReason,
-                GamesRetrievable: GamesRetrievable.NO,
+                GamesRetrievable: GamesRetrievable.YES,
+              }),
+            ]),
+          );
+        });
+
+        it("does not assign a cached unknown Xbox profile", async () => {
+          const knownXboxIds = new Map([
+            ["000000000000000001", "0100000000000000"],
+            ["000000000000000002", "0200000000000000"],
+            ["000000000000000003", "0500000000000000"],
+            ["000000000000000005", "0400000000000000"],
+            ["000000000000000006", "0800000000000000"],
+            ["000000000000000007", "1100000000000000"],
+            ["000000000000000008", "1200000000000000"],
+          ]);
+          const getDiscordAssociationsSpy = vi.spyOn(databaseService, "getDiscordAssociations");
+          const getPlayerMatchesSpy = vi.spyOn(infiniteClient, "getPlayerMatches");
+          const getUsersSpy = vi.spyOn(infiniteClient, "getUsers");
+          const upsertDiscordAssociationsSpy = vi.spyOn(databaseService, "upsertDiscordAssociations");
+          getDiscordAssociationsSpy.mockResolvedValue([
+            ...Array.from(knownXboxIds, ([discordId, xboxId]) =>
+              aFakeDiscordAssociationsRow({
+                DiscordId: discordId,
+                XboxId: xboxId,
+                GamesRetrievable: GamesRetrievable.YES,
+                AssociationReason: AssociationReason.USERNAME_SEARCH,
+              }),
+            ),
+            aFakeDiscordAssociationsRow({
+              DiscordId: "000000000000000004",
+              XboxId: "",
+              GamesRetrievable: GamesRetrievable.NO,
+              AssociationReason: AssociationReason.DISPLAY_NAME_SEARCH,
+            }),
+          ]);
+          getPlayerMatchesSpy.mockImplementation(async (_xuid, _matchType, _count, start) => {
+            const matches = start === 0 || start == null ? getPlayerMatches() : [];
+            return await Promise.resolve(matches);
+          });
+          getUsersSpy.mockResolvedValue([]);
+
+          await haloService.getPlayerXuidsToGametags(
+            Preconditions.checkExists(getMatchStats("d81554d7-ddfe-44da-a6cb-000000000ctf")),
+          );
+          const queueData = getNeatQueueSeriesData();
+          Preconditions.checkExists(queueData.teams[0]?.[3]).globalName = null;
+
+          await haloService.getSeriesFromDiscordQueue(queueData);
+          await haloService.updateDiscordAssociations();
+
+          expect(getUsersSpy.mock.calls[1]?.[0]).toEqual(["0900000000000000"]);
+          expect(upsertDiscordAssociationsSpy).not.toHaveBeenCalledWith(
+            expect.arrayContaining([
+              expect.objectContaining({
+                DiscordId: "000000000000000004",
+                XboxId: "0900000000000000",
               }),
             ]),
           );

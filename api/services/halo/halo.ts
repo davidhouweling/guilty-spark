@@ -1295,6 +1295,8 @@ export class HaloService {
       `HaloService: Searched for ${xboxUsersByDiscordUsernameResult.length.toString()} discord usernames to put into user cache: ${unresolvedUsersByDiscordUsername.map((user) => user.id).join(", ")}`,
     );
 
+    await this.refreshConfirmedAssociationHistory(users, startDate, endDate, bypassHistoryCache);
+
     const unresolvedUsersByDiscordGlobalName = users.filter((user) => {
       const cachedUser = this.userCache.get(user.id);
       return (
@@ -1302,10 +1304,7 @@ export class HaloService {
         (!this.hasConfirmedXboxId(cachedUser) &&
           cachedUser.AssociationReason !== AssociationReason.GAME_SIMILARITY &&
           cachedUser.GamesRetrievable !== GamesRetrievable.YES &&
-          user.globalName != null &&
-          user.globalName !== "" &&
-          user.username.toLowerCase() !== user.globalName.toLowerCase() &&
-          user.globalName.toLowerCase() !== cachedUser.DiscordDisplayNameSearched?.toLowerCase())
+          this.hasUnsearchedGlobalName(user, cachedUser))
       );
     });
     const unresolvedUsersByDiscordGlobalNameResult = await Promise.allSettled(
@@ -1332,6 +1331,42 @@ export class HaloService {
       (cachedUser.AssociationReason === AssociationReason.MANUAL ||
         cachedUser.AssociationReason === AssociationReason.CONNECTED) &&
       cachedUser.XboxId !== ""
+    );
+  }
+
+  private hasUnsearchedGlobalName(user: MatchPlayer, cachedUser: DiscordAssociationsRow): boolean {
+    return (
+      user.globalName != null &&
+      user.globalName !== "" &&
+      user.username.toLowerCase() !== user.globalName.toLowerCase() &&
+      user.globalName.toLowerCase() !== cachedUser.DiscordDisplayNameSearched?.toLowerCase()
+    );
+  }
+
+  private async refreshConfirmedAssociationHistory(
+    users: MatchPlayer[],
+    startDate: Date,
+    endDate: Date,
+    bypassHistoryCache: boolean,
+  ): Promise<void> {
+    const usersToRefresh = users.filter((user) => {
+      const cachedUser = this.userCache.get(user.id);
+      return (
+        cachedUser != null &&
+        this.hasConfirmedXboxId(cachedUser) &&
+        cachedUser.GamesRetrievable !== GamesRetrievable.YES &&
+        this.hasUnsearchedGlobalName(user, cachedUser)
+      );
+    });
+    await Promise.all(
+      usersToRefresh.map(async (user) => {
+        const cachedUser = Preconditions.checkExists(this.userCache.get(user.id));
+        const matches = await this.getPlayerMatchesByRange(cachedUser.XboxId, startDate, endDate, bypassHistoryCache);
+        this.userCache.set(user.id, {
+          ...cachedUser,
+          GamesRetrievable: matches.length > 0 ? GamesRetrievable.YES : GamesRetrievable.NO,
+        });
+      }),
     );
   }
 
@@ -1809,21 +1844,21 @@ export class HaloService {
   }> {
     // Create a map of xuid to gamertag
     const xboxGamertagMap = new Map<string, string>();
-
-    // Get Xbox gamertags for the xuids
     const xboxGamertags: string[] = [];
+    const xuidsToFetch: string[] = [];
     for (const xuid of xboxXuids) {
       const gamertag = this.xuidToGamerTagCache.get(xuid);
-      if (gamertag != null) {
+      if (gamertag != null && gamertag !== "*Unknown*") {
         xboxGamertags.push(gamertag);
         xboxGamertagMap.set(xuid, gamertag);
+      } else {
+        xuidsToFetch.push(xuid);
       }
     }
 
-    // If no cached gamertags, fetch them
-    if (xboxGamertags.length === 0) {
+    if (xuidsToFetch.length > 0) {
       try {
-        const users = await this.getUsersByXuids(xboxXuids);
+        const users = await this.getUsersByXuids(xuidsToFetch);
         for (const user of users) {
           this.xuidToGamerTagCache.set(user.xuid, user.gamertag);
           xboxGamertags.push(user.gamertag);
