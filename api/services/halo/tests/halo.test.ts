@@ -1129,6 +1129,7 @@ describe("Halo service", () => {
             const getUsersSpy = vi.spyOn(infiniteClient, "getUsers");
             const getUserSpy = vi.spyOn(infiniteClient, "getUser");
             const upsertDiscordAssociationsSpy = vi.spyOn(databaseService, "upsertDiscordAssociations");
+            const unrelatedMatches = getPlayerMatches().map((match) => ({ ...match, MatchId: "unrelated-match" }));
             getDiscordAssociationsSpy.mockResolvedValue([
               ...Array.from(knownXboxIds, ([discordId, xboxId]) =>
                 aFakeDiscordAssociationsRow({
@@ -1147,7 +1148,7 @@ describe("Halo service", () => {
             ]);
             getPlayerMatchesSpy.mockImplementation(async (xuid, _matchType, _count, start) => {
               if (savedXboxId !== "" && xuid === savedXboxId) {
-                return await Promise.resolve([]);
+                return await Promise.resolve(start === 0 || start == null ? unrelatedMatches : []);
               }
               const matches = start === 0 || start == null ? getPlayerMatches() : [];
               return await Promise.resolve(matches);
@@ -1176,6 +1177,7 @@ describe("Halo service", () => {
             await haloService.updateDiscordAssociations();
 
             expect(getUserSpy).toHaveBeenCalledWith("newDisplayName", expect.anything());
+            expect(getPlayerMatchesSpy.mock.calls.some(([xuid]) => xuid === savedXboxId)).toBe(false);
             expect(upsertDiscordAssociationsSpy).toHaveBeenCalledWith(
               expect.arrayContaining([
                 expect.objectContaining({
@@ -1184,6 +1186,12 @@ describe("Halo service", () => {
                 }),
               ]),
             );
+            if (savedXboxId !== "" && expectedXboxId === savedXboxId) {
+              const savedAssociation = upsertDiscordAssociationsSpy.mock.lastCall?.[0].find(
+                ({ DiscordId }) => DiscordId === "000000000000000004",
+              );
+              expect(savedAssociation?.GamesRetrievable).toBe(GamesRetrievable.NO);
+            }
           },
         );
 
@@ -3648,6 +3656,38 @@ describe("Halo service", () => {
 
       expect(result).toEqual(cachedUser);
       expect(getUserSpy).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { scenario: "fresh", ageDays: 0 },
+      { scenario: "stale", ageDays: 2 },
+    ])("treats a cached Unknown profile as a miss when $scenario", async ({ ageDays }) => {
+      const gamertag = "Unknown";
+      const cachedUser: CachedUserInfo = {
+        xuid: "cachedUnknown",
+        gamertag,
+        fetchedAt: Date.now() - ageDays * 86400000,
+      };
+      const kvGetSpy: MockInstance = vi.spyOn(env.APP_DATA, "get");
+      kvGetSpy.mockImplementation((key, type) =>
+        type === "json" && key === "cache.halo.gamertag.Unknown" ? cachedUser : null,
+      );
+
+      if (ageDays === 0) {
+        const recoveredUser: UserInfo = {
+          xuid: "recoveredXuid",
+          gamertag: "RecoveredGamertag",
+          gamerpic: { small: "small.png", medium: "medium.png", large: "large.png", xlarge: "xlarge.png" },
+        };
+        infiniteClient.getUser.mockResolvedValueOnce(recoveredUser);
+        await expect(haloService.getUserByGamertag(gamertag)).resolves.toEqual(recoveredUser);
+      } else {
+        infiniteClient.getUser.mockRejectedValueOnce(
+          new RequestError(new URL("https://example.com"), new Response("", { status: 500 })),
+        );
+        vi.spyOn(xboxService, "getUserByGamertag").mockRejectedValueOnce(new Error("Xbox API also failed"));
+        await expect(haloService.getUserByGamertag(gamertag)).rejects.toThrow(RequestError);
+      }
     });
 
     it("throws error when no gamertag provided", async () => {

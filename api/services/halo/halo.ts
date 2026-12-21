@@ -1241,18 +1241,25 @@ export class HaloService {
             : null;
       const cachedUser = this.userCache.get(discordId);
       const resolvedXboxId = result.status === "fulfilled" && result.value.xuid !== "" ? result.value.xuid : null;
-      const preserveCachedLink = associationReason === AssociationReason.DISPLAY_NAME_SEARCH && resolvedXboxId == null;
-      const xboxId = resolvedXboxId ?? (preserveCachedLink ? cachedUser?.XboxId : "") ?? "";
+      const preserveCachedLink =
+        associationReason === AssociationReason.DISPLAY_NAME_SEARCH &&
+        resolvedXboxId == null &&
+        cachedUser != null &&
+        cachedUser.XboxId !== "";
+      if (preserveCachedLink) {
+        this.userCache.set(discordId, { ...cachedUser, DiscordDisplayNameSearched: gamertag });
+        return;
+      }
+
+      const xboxId = resolvedXboxId ?? "";
       const playerMatches =
         xboxId != "" ? await this.getPlayerMatchesByRange(xboxId, startDate, endDate, bypassHistoryCache) : [];
 
       this.userCache.set(discordId, {
         DiscordId: discordId,
         XboxId: xboxId,
-        AssociationReason: preserveCachedLink
-          ? (cachedUser?.AssociationReason ?? associationReason)
-          : associationReason,
-        AssociationDate: preserveCachedLink ? (cachedUser?.AssociationDate ?? Date.now()) : Date.now(),
+        AssociationReason: associationReason,
+        AssociationDate: Date.now(),
         GamesRetrievable: playerMatches.length ? GamesRetrievable.YES : GamesRetrievable.NO,
         DiscordDisplayNameSearched: gamertag,
       });
@@ -1409,7 +1416,8 @@ export class HaloService {
   }
 
   private async getUserByGamertagFromKVCache(gamertag: string): Promise<CachedUserInfo | null> {
-    return this.env.APP_DATA.get<CachedUserInfo>(this.getGamertagKVCacheKey(gamertag), "json");
+    const cachedUser = await this.env.APP_DATA.get<CachedUserInfo>(this.getGamertagKVCacheKey(gamertag), "json");
+    return cachedUser != null && isResolvedGamertag(cachedUser.gamertag) ? cachedUser : null;
   }
 
   private async getUserByXuidFromKVCache(xuid: string): Promise<CachedUserInfo | null> {
