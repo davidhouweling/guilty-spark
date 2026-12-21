@@ -1305,7 +1305,7 @@ describe("Halo service", () => {
           },
         );
 
-        it("does not assign a cached unknown Xbox profile", async () => {
+        it("does not assign an Xbox profile with an unknown gamertag", async () => {
           const knownXboxIds = new Map([
             ["000000000000000001", "0100000000000000"],
             ["000000000000000002", "0200000000000000"],
@@ -1349,8 +1349,8 @@ describe("Halo service", () => {
             async (xuids) =>
               await Promise.resolve(
                 xuids
-                  .filter((xuid) => xuid === "0900000000000000")
-                  .map((xuid) => createXboxUser(xuid, "discord_user_04")),
+                  .filter((xuid) => xuid === "0500000000000000" || xuid === "0900000000000000")
+                  .map((xuid) => createXboxUser(xuid, xuid === "0900000000000000" ? "discord_user_04" : "Unknown")),
               ),
           );
 

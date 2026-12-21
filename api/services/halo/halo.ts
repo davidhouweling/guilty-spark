@@ -55,6 +55,10 @@ import { noMatchError, noMatchesInDateRangeError, TimeInSeconds, FetchablePlayli
 
 const XBOX_FALLBACK_STATUSES = new Set([500, 502, 503, 504]);
 
+function isResolvedGamertag(gamertag: string | undefined): gamertag is string {
+  return gamertag != null && gamertag !== "Unknown" && gamertag !== "*Unknown*";
+}
+
 export interface HaloServiceOpts {
   env: Env;
   logService: LogService;
@@ -360,7 +364,7 @@ export class HaloService {
       const users = await this.getUsersByXuids(usersArray, opts);
       for (const user of usersArray) {
         const userInfo = users.find((u) => u.xuid === user);
-        this.xuidToGamerTagCache.set(user, userInfo?.gamertag ?? "*Unknown*");
+        this.xuidToGamerTagCache.set(user, isResolvedGamertag(userInfo?.gamertag) ? userInfo.gamertag : "*Unknown*");
       }
     }
 
@@ -1883,7 +1887,7 @@ export class HaloService {
     const xuidsToFetch: string[] = [];
     for (const xuid of xboxXuids) {
       const gamertag = this.xuidToGamerTagCache.get(xuid);
-      if (gamertag != null && gamertag !== "*Unknown*") {
+      if (isResolvedGamertag(gamertag)) {
         xboxGamertags.push(gamertag);
         xboxGamertagMap.set(xuid, gamertag);
       } else {
@@ -1894,10 +1898,12 @@ export class HaloService {
     if (xuidsToFetch.length > 0) {
       try {
         const users = await this.getUsersByXuids(xuidsToFetch);
-        for (const user of users) {
-          this.xuidToGamerTagCache.set(user.xuid, user.gamertag);
-          xboxGamertags.push(user.gamertag);
-          xboxGamertagMap.set(user.xuid, user.gamertag);
+        for (const { xuid, gamertag } of users) {
+          this.xuidToGamerTagCache.set(xuid, isResolvedGamertag(gamertag) ? gamertag : "*Unknown*");
+          if (isResolvedGamertag(gamertag)) {
+            xboxGamertags.push(gamertag);
+            xboxGamertagMap.set(xuid, gamertag);
+          }
         }
       } catch (error) {
         this.logService.warn(error, new Map([["context", "Failed to fetch Xbox gamertags for fuzzy matching"]]));
