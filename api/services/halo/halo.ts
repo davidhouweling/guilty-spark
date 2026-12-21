@@ -125,16 +125,25 @@ export class HaloService {
     const shouldUpdateDiscordAssociations =
       !doNotUpdateDiscordAssociations && differenceInMinutes(queueData.endDateTime, queueData.startDateTime) > 10;
     const users = queueData.teams.flat();
-    await this.populateUserCache(users, queueData.startDateTime, queueData.endDateTime, options?.bypassHistoryCache);
+    const refreshedHistoryUserIds = await this.populateUserCache(
+      users,
+      queueData.startDateTime,
+      queueData.endDateTime,
+      options?.bypassHistoryCache,
+    );
 
     const usersToSearch = Array.from(this.userCache.values()).filter(
-      (user) => user.GamesRetrievable === GamesRetrievable.YES,
+      (user) => user.GamesRetrievable === GamesRetrievable.YES && !refreshedHistoryUserIds.has(user.DiscordId),
     );
+    const fallbackUsersToSearch = Array.from(this.userCache.values()).filter(
+      (user) => user.GamesRetrievable === GamesRetrievable.YES && refreshedHistoryUserIds.has(user.DiscordId),
+    );
+    const usersToSearchForSeries = [...usersToSearch, ...fallbackUsersToSearch];
     this.logService.debug(
-      `Found ${usersToSearch.length.toString()} users to search for matches in the series: ${usersToSearch.map((user) => user.DiscordId).join(", ")}`,
+      `Found ${usersToSearchForSeries.length.toString()} users to search for matches in the series: ${usersToSearchForSeries.map((user) => user.DiscordId).join(", ")}`,
     );
 
-    if (!usersToSearch.length) {
+    if (!usersToSearch.length && !fallbackUsersToSearch.length) {
       if (shouldUpdateDiscordAssociations) {
         await this.updateDiscordAssociations();
       }
@@ -142,8 +151,9 @@ export class HaloService {
       throw noMatchError;
     }
 
-    const matchesForUsers = await this.getMatchesForUsers(
+    const matchesForUsers = await this.getMatchesForUsersWithFallback(
       usersToSearch,
+      fallbackUsersToSearch,
       queueData.startDateTime,
       queueData.endDateTime,
       options?.bypassHistoryCache,
@@ -1211,7 +1221,7 @@ export class HaloService {
     startDate: Date,
     endDate: Date,
     bypassHistoryCache = false,
-  ): Promise<void> {
+  ): Promise<Set<string>> {
     const processResult = async (
       processedUsers: MatchPlayer[],
       associationReason: AssociationReason,
@@ -1295,7 +1305,12 @@ export class HaloService {
       `HaloService: Searched for ${xboxUsersByDiscordUsernameResult.length.toString()} discord usernames to put into user cache: ${unresolvedUsersByDiscordUsername.map((user) => user.id).join(", ")}`,
     );
 
-    await this.refreshConfirmedAssociationHistory(users, startDate, endDate, bypassHistoryCache);
+    const refreshedHistoryUserIds = await this.refreshConfirmedAssociationHistory(
+      users,
+      startDate,
+      endDate,
+      bypassHistoryCache,
+    );
 
     const unresolvedUsersByDiscordGlobalName = users.filter((user) => {
       const cachedUser = this.userCache.get(user.id);
@@ -1323,6 +1338,7 @@ export class HaloService {
     this.logService.debug(
       `HaloService: Searched for ${unresolvedUsersByDiscordGlobalNameResult.length.toString()} discord global names to put into user cache: ${unresolvedUsersByDiscordGlobalName.map((user) => user.id).join(", ")}`,
     );
+    return refreshedHistoryUserIds;
   }
 
   private hasConfirmedXboxId(cachedUser: DiscordAssociationsRow | undefined): boolean {
@@ -1348,7 +1364,7 @@ export class HaloService {
     startDate: Date,
     endDate: Date,
     bypassHistoryCache: boolean,
-  ): Promise<void> {
+  ): Promise<Set<string>> {
     const usersToRefresh = users.filter((user) => {
       const cachedUser = this.userCache.get(user.id);
       return (
@@ -1358,7 +1374,7 @@ export class HaloService {
         this.hasUnsearchedGlobalName(user, cachedUser)
       );
     });
-    await Promise.all(
+    const refreshedUserIds = await Promise.all(
       usersToRefresh.map(async (user) => {
         const cachedUser = Preconditions.checkExists(this.userCache.get(user.id));
         const matches = await this.getPlayerMatchesByRange(cachedUser.XboxId, startDate, endDate, bypassHistoryCache);
@@ -1366,8 +1382,10 @@ export class HaloService {
           ...cachedUser,
           GamesRetrievable: matches.length > 0 ? GamesRetrievable.YES : GamesRetrievable.NO,
         });
+        return matches.length > 0 ? user.id : null;
       }),
     );
+    return new Set(refreshedUserIds.filter((userId): userId is string => userId != null));
   }
 
   private getGamertagKVCacheKey(gamertag: string): string {
@@ -1592,6 +1610,31 @@ export class HaloService {
     }
 
     return Array.from(seriesMatches);
+  }
+
+  private async getMatchesForUsersWithFallback(
+    users: DiscordAssociationsRow[],
+    fallbackUsers: DiscordAssociationsRow[],
+    startDate: Date,
+    endDate: Date,
+    bypassHistoryCache = false,
+  ): Promise<string[]> {
+    if (users.length === 0) {
+      return await this.getMatchesForUsers(fallbackUsers, startDate, endDate, bypassHistoryCache);
+    }
+
+    try {
+      const matches = await this.getMatchesForUsers(users, startDate, endDate, bypassHistoryCache);
+      if (matches.length > 0 || fallbackUsers.length === 0) {
+        return matches;
+      }
+    } catch (error) {
+      if (fallbackUsers.length === 0 || (error !== noMatchError && error !== noMatchesInDateRangeError)) {
+        throw error;
+      }
+    }
+
+    return await this.getMatchesForUsers(fallbackUsers, startDate, endDate, bypassHistoryCache);
   }
 
   private hasTwoHumanTeams(match: MatchStats): boolean {
@@ -1935,7 +1978,10 @@ export class HaloService {
     if (remainingDiscordUsers.length === 1 && remainingXuids.length === 1) {
       const discordUser = Preconditions.checkExists(remainingDiscordUsers[0]);
       const xuid = Preconditions.checkExists(remainingXuids[0]);
-      const gamertag = xboxGamertagMap.get(xuid) ?? "Unknown";
+      const gamertag = xboxGamertagMap.get(xuid);
+      if (gamertag == null) {
+        return;
+      }
 
       const { bestScore, bestMatchingDiscordName, nameScores } = this.findBestMatchingDiscordName(
         discordUser,
