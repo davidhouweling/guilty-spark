@@ -1701,10 +1701,13 @@ export class HaloService {
     // Get unassociated Discord users (those with NO or UNKNOWN games retrievable)
     const unassociatedUsers = discordTeam.filter((player) => {
       const cachedUser = this.userCache.get(player.id);
+      const hasManuallyConfirmedXboxId =
+        cachedUser?.AssociationReason === AssociationReason.MANUAL && cachedUser.XboxId !== "";
       return (
-        cachedUser == null ||
-        cachedUser.GamesRetrievable === GamesRetrievable.NO ||
-        cachedUser.GamesRetrievable === GamesRetrievable.UNKNOWN
+        !hasManuallyConfirmedXboxId &&
+        (cachedUser == null ||
+          cachedUser.GamesRetrievable === GamesRetrievable.NO ||
+          cachedUser.GamesRetrievable === GamesRetrievable.UNKNOWN)
       );
     });
 
@@ -1720,6 +1723,7 @@ export class HaloService {
     }
 
     const { xboxGamertags, xboxGamertagMap } = await this.getXboxGamertagMap(unassociatedXboxXuids);
+    const teamRosterSizesMatch = discordTeam.length === xboxXuids.length;
     this.logService.debug(
       `HaloService: Resolved ${xboxGamertags.length.toString()} Xbox gamertags for ${unassociatedUsers.length.toString()} unassociated Discord users`,
     );
@@ -1730,7 +1734,12 @@ export class HaloService {
     }
 
     // If only one unassociated user and one Xbox player, directly assign
-    if (unassociatedUsers.length === 1 && unassociatedXboxXuids.length === 1 && xboxGamertags.length === 1) {
+    if (
+      teamRosterSizesMatch &&
+      unassociatedUsers.length === 1 &&
+      unassociatedXboxXuids.length === 1 &&
+      xboxGamertags.length === 1
+    ) {
       const discordUser = Preconditions.checkExists(unassociatedUsers[0]);
       const xboxGamertag = Preconditions.checkExists(xboxGamertags[0]);
       const xuid = this.getXuidFromGamertag(xboxGamertag, xboxGamertagMap);
@@ -1763,7 +1772,9 @@ export class HaloService {
     }
 
     // Handle low confidence assignments - if only 1 unassociated user remains, assign to remaining Xbox player
-    this.handleLowConfidenceAssignments(unassociatedUsers, unassociatedXboxXuids, assignments, xboxGamertagMap);
+    if (teamRosterSizesMatch) {
+      this.handleLowConfidenceAssignments(unassociatedUsers, unassociatedXboxXuids, assignments, xboxGamertagMap);
+    }
   }
 
   private getUnassociatedXboxXuids(
