@@ -1216,13 +1216,15 @@ describe("Halo service", () => {
           );
         });
 
-        it.each([
-          { associationReason: AssociationReason.MANUAL, useConfirmedHistoryFallback: false },
-          { associationReason: AssociationReason.CONNECTED, useConfirmedHistoryFallback: false },
-          { associationReason: AssociationReason.MANUAL, useConfirmedHistoryFallback: true },
-        ])(
-          "preserves $associationReason Xbox associations (fallback history: $useConfirmedHistoryFallback)",
-          async ({ associationReason, useConfirmedHistoryFallback }) => {
+        const associationHistoryScenarios = [
+          { associationReason: AssociationReason.MANUAL, historyScenario: "primary" },
+          { associationReason: AssociationReason.CONNECTED, historyScenario: "primary" },
+          { associationReason: AssociationReason.MANUAL, historyScenario: "fallback" },
+          { associationReason: AssociationReason.MANUAL, historyScenario: "conflict" },
+        ];
+        it.each(associationHistoryScenarios)(
+          "preserves $associationReason links ($historyScenario)",
+          async ({ associationReason, historyScenario }) => {
             const knownXboxIds = new Map([
               ["000000000000000001", "0100000000000000"],
               ["000000000000000002", "0200000000000000"],
@@ -1255,11 +1257,14 @@ describe("Halo service", () => {
             ]);
             getPlayerMatchesSpy.mockImplementation(async (xuid, _matchType, _count, start) => {
               const matches = start === 0 || start == null ? getPlayerMatches() : [];
-              if (!useConfirmedHistoryFallback && xuid === "1400000000000000") {
+              if (historyScenario === "primary" && xuid === "1400000000000000") {
                 return await Promise.resolve(matches.map((match) => ({ ...match, MatchId: "unrelated-match" })));
               }
-              if (useConfirmedHistoryFallback && xuid !== "1400000000000000") {
+              if (historyScenario === "fallback" && xuid !== "1400000000000000") {
                 return await Promise.resolve([]);
+              }
+              if (historyScenario === "conflict" && xuid === "0100000000000000") {
+                return await Promise.resolve(matches.map((match) => ({ ...match, MatchId: "different-match" })));
               }
               return await Promise.resolve(matches);
             });
@@ -1269,6 +1274,12 @@ describe("Halo service", () => {
             getUserSpy.mockRejectedValue(new Error("Display-name lookup failed"));
             const queueData = getNeatQueueSeriesData();
             Preconditions.checkExists(queueData.teams[0]?.[3]).globalName = "newDisplayName";
+
+            if (historyScenario === "conflict") {
+              return expect(haloService.getSeriesFromDiscordQueue(queueData)).rejects.toThrow(
+                "Unable to match any of the Discord users",
+              );
+            }
 
             await haloService.getSeriesFromDiscordQueue(queueData);
             await haloService.updateDiscordAssociations();

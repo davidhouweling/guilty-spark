@@ -138,9 +138,8 @@ export class HaloService {
     const fallbackUsersToSearch = Array.from(this.userCache.values()).filter(
       (user) => user.GamesRetrievable === GamesRetrievable.YES && refreshedHistoryUserIds.has(user.DiscordId),
     );
-    const usersToSearchForSeries = [...usersToSearch, ...fallbackUsersToSearch];
     this.logService.debug(
-      `Found ${usersToSearchForSeries.length.toString()} users to search for matches in the series: ${usersToSearchForSeries.map((user) => user.DiscordId).join(", ")}`,
+      `Found ${(usersToSearch.length + fallbackUsersToSearch.length).toString()} users to search for matches in the series: ${[...usersToSearch, ...fallbackUsersToSearch].map((user) => user.DiscordId).join(", ")}`,
     );
 
     if (!usersToSearch.length && !fallbackUsersToSearch.length) {
@@ -1624,10 +1623,7 @@ export class HaloService {
     }
 
     try {
-      const matches = await this.getMatchesForUsers(users, startDate, endDate, bypassHistoryCache);
-      if (matches.length > 0 || fallbackUsers.length === 0) {
-        return matches;
-      }
+      return await this.getMatchesForUsers(users, startDate, endDate, bypassHistoryCache);
     } catch (error) {
       if (fallbackUsers.length === 0 || (error !== noMatchError && error !== noMatchesInDateRangeError)) {
         throw error;
