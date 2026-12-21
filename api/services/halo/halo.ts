@@ -1701,10 +1701,13 @@ export class HaloService {
     // Get unassociated Discord users (those with NO or UNKNOWN games retrievable)
     const unassociatedUsers = discordTeam.filter((player) => {
       const cachedUser = this.userCache.get(player.id);
-      const hasManuallyConfirmedXboxId =
-        cachedUser?.AssociationReason === AssociationReason.MANUAL && cachedUser.XboxId !== "";
+      const hasConfirmedXboxId =
+        cachedUser != null &&
+        (cachedUser.AssociationReason === AssociationReason.MANUAL ||
+          cachedUser.AssociationReason === AssociationReason.CONNECTED) &&
+        cachedUser.XboxId !== "";
       return (
-        !hasManuallyConfirmedXboxId &&
+        !hasConfirmedXboxId &&
         (cachedUser == null ||
           cachedUser.GamesRetrievable === GamesRetrievable.NO ||
           cachedUser.GamesRetrievable === GamesRetrievable.UNKNOWN)

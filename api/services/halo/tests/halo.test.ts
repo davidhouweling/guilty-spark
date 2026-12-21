@@ -1216,7 +1216,10 @@ describe("Halo service", () => {
           );
         });
 
-        it("preserves manually confirmed Xbox associations during fuzzy matching", async () => {
+        it.each([
+          { description: "manually confirmed", associationReason: AssociationReason.MANUAL },
+          { description: "connected", associationReason: AssociationReason.CONNECTED },
+        ])("preserves $description Xbox associations during fuzzy matching", async ({ associationReason }) => {
           const knownXboxIds = new Map([
             ["000000000000000001", "0100000000000000"],
             ["000000000000000002", "0200000000000000"],
@@ -1243,7 +1246,7 @@ describe("Halo service", () => {
               DiscordId: "000000000000000004",
               XboxId: "1400000000000000",
               GamesRetrievable: GamesRetrievable.NO,
-              AssociationReason: AssociationReason.MANUAL,
+              AssociationReason: associationReason,
             }),
           ]);
           getPlayerMatchesSpy.mockImplementation(async (_xuid, _matchType, _count, start) => {
@@ -1264,7 +1267,7 @@ describe("Halo service", () => {
               expect.objectContaining({
                 DiscordId: "000000000000000004",
                 XboxId: "1400000000000000",
-                AssociationReason: AssociationReason.MANUAL,
+                AssociationReason: associationReason,
                 GamesRetrievable: GamesRetrievable.NO,
               }),
             ]),
