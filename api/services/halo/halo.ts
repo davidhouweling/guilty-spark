@@ -135,8 +135,8 @@ export class HaloService {
     const usersToSearch = Array.from(this.userCache.values()).filter(
       (user) => user.GamesRetrievable === GamesRetrievable.YES && !refreshedHistoryUserIds.has(user.DiscordId),
     );
-    const fallbackUsersToSearch = Array.from(this.userCache.values()).filter(
-      (user) => user.GamesRetrievable === GamesRetrievable.YES && refreshedHistoryUserIds.has(user.DiscordId),
+    const fallbackUsersToSearch = Array.from(this.userCache.values()).filter((user) =>
+      refreshedHistoryUserIds.has(user.DiscordId),
     );
     this.logService.debug(
       `Found ${(usersToSearch.length + fallbackUsersToSearch.length).toString()} users to search for matches in the series: ${[...usersToSearch, ...fallbackUsersToSearch].map((user) => user.DiscordId).join(", ")}`,
@@ -1377,10 +1377,6 @@ export class HaloService {
       usersToRefresh.map(async (user) => {
         const cachedUser = Preconditions.checkExists(this.userCache.get(user.id));
         const matches = await this.getPlayerMatchesByRange(cachedUser.XboxId, startDate, endDate, bypassHistoryCache);
-        this.userCache.set(user.id, {
-          ...cachedUser,
-          GamesRetrievable: matches.length > 0 ? GamesRetrievable.YES : GamesRetrievable.NO,
-        });
         return matches.length > 0 ? user.id : null;
       }),
     );

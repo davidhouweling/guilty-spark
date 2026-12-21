@@ -1298,7 +1298,7 @@ describe("Halo service", () => {
                   DiscordId: "000000000000000004",
                   XboxId: "1400000000000000",
                   AssociationReason: associationReason,
-                  GamesRetrievable: GamesRetrievable.YES,
+                  GamesRetrievable: GamesRetrievable.NO,
                 }),
               ]),
             );
