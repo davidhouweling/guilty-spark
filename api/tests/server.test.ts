@@ -71,8 +71,40 @@ describe("Server", () => {
       expect(res.headers.get("Access-Control-Allow-Credentials")).toBe("true");
     });
 
+    describe("preview browser origin restrictions", () => {
+      const previewOrigin = "https://guilty-spark-web-preview.howling-dev.workers.dev";
+      const previewEnv = aFakeEnvWith({ PAGES_URL: previewOrigin, BROWSER_ORIGIN_POLICY: "configured-only" });
+
+      it.each(["GET", "POST", "OPTIONS"])("rejects sibling PR preview origins for %s", async (method) => {
+        const request = new Request("https://guilty-spark-preview.howling-dev.workers.dev/", {
+          method,
+          headers: { Origin: "https://pr-guilty-spark-web.howling-dev.workers.dev" },
+        });
+
+        const response = await server.router.fetch(request, previewEnv);
+
+        expect(response.status).toBe(403);
+        expect(response.headers.get("Access-Control-Allow-Origin")).toBeNull();
+      });
+
+      it("permits the fixed website and originless requests", async () => {
+        const preflight = new Request("https://guilty-spark-preview.howling-dev.workers.dev/", {
+          method: "OPTIONS",
+          headers: { Origin: previewOrigin },
+        });
+        const normalRequest = new Request("https://guilty-spark-preview.howling-dev.workers.dev/");
+
+        const preflightResponse = await server.router.fetch(preflight, previewEnv);
+        const normalResponse = await server.router.fetch(normalRequest, previewEnv);
+
+        expect(preflightResponse.status).toBe(204);
+        expect(preflightResponse.headers.get("Access-Control-Allow-Origin")).toBe(previewOrigin);
+        expect(normalResponse.status).toBe(200);
+      });
+    });
+
     it("allows the configured preview Pages origin without allowing it on production", async () => {
-      const previewOrigin = "https://preview.guilty-spark.app";
+      const previewOrigin = "https://guilty-spark-web-preview.howling-dev.workers.dev";
       const previewEnv = aFakeEnvWith({ PAGES_URL: previewOrigin });
       const previewRequest = new Request("http://localhost/auth/session", {
         method: "OPTIONS",

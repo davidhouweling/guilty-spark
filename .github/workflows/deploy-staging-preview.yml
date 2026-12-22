@@ -18,6 +18,7 @@ concurrency:
 
 jobs:
   deploy:
+    if: github.actor == 'davidhouweling' && github.triggering_actor == 'davidhouweling'
     runs-on: ubuntu-latest
     environment: staging
     timeout-minutes: 15
@@ -66,7 +67,7 @@ jobs:
       - name: Include latest main configuration
         run: |
           git fetch origin main --no-tags
-          git merge --no-commit --no-ff FETCH_HEAD
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" merge --no-commit --no-ff FETCH_HEAD
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
@@ -85,7 +86,7 @@ jobs:
         run: npm run build:pages
         env:
           CLOUDFLARE_ENV: preview
-          PUBLIC_API_HOST: https://api.preview.guilty-spark.app
+          PUBLIC_API_HOST: https://guilty-spark-preview.howling-dev.workers.dev
 
       - name: Deploy API preview
         uses: cloudflare/wrangler-action@v4
@@ -115,7 +116,7 @@ jobs:
           XBOX_USERNAME: ${{ vars.XBOX_USERNAME }}
           MICROSOFT_CLIENT_ID: ${{ vars.MICROSOFT_CLIENT_ID }}
           MICROSOFT_TENANT: ${{ vars.MICROSOFT_TENANT }}
-          MICROSOFT_REDIRECT_URI: https://api.preview.guilty-spark.app/auth/microsoft/callback
+          MICROSOFT_REDIRECT_URI: https://guilty-spark-preview.howling-dev.workers.dev/auth/microsoft/callback
           MICROSOFT_SCOPES: ${{ vars.MICROSOFT_SCOPES }}
           DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
           XBOX_PASSWORD: ${{ secrets.XBOX_PASSWORD }}
@@ -139,9 +140,9 @@ jobs:
             echo "## Staging preview deployed"
             echo
             echo "- PR: #$PR_NUMBER"
-            echo "- Pages: https://preview.guilty-spark.app"
-            echo "- API: https://api.preview.guilty-spark.app"
-            echo "- Staging D1/KV are shared; this workflow does not apply D1 schema migrations."
+            echo "- Pages: https://guilty-spark-web-preview.howling-dev.workers.dev"
+            echo "- API: https://guilty-spark-preview.howling-dev.workers.dev"
+            echo "- Staging D1/KV are shared; preview actions can corrupt staging tracker state. This workflow does not apply D1 schema migrations."
             echo
             echo "Microsoft sign-in requires the preview API callback URI to be registered in the staging app registration."
           } >> "$GITHUB_STEP_SUMMARY"

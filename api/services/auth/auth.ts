@@ -73,6 +73,7 @@ export class AuthService {
     sessionSecret: string;
     tokenEncryptionSecret: string;
     cookieDomain?: string;
+    sessionCookieHostOnly?: boolean;
     databaseService: DatabaseService;
   }) {
     this.microsoftAuth = new MicrosoftAuthService({
@@ -86,6 +87,7 @@ export class AuthService {
     this.sessionManager = new SessionManager(
       Preconditions.checkExists(config.sessionSecret, "sessionSecret"),
       config.cookieDomain,
+      config.sessionCookieHostOnly,
     );
     this.tokenEncryptor = new TokenEncryptor(
       Preconditions.checkExists(config.tokenEncryptionSecret, "tokenEncryptionSecret"),

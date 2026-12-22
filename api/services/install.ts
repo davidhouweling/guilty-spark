@@ -56,6 +56,7 @@ export function installServices({ env }: InstallServicesOpts): Services {
     sessionSecret: env.SESSION_SECRET,
     tokenEncryptionSecret: env.TOKEN_ENCRYPTION_SECRET,
     cookieDomain: env.COOKIE_DOMAIN,
+    sessionCookieHostOnly: env.SESSION_COOKIE_HOST_ONLY === "true",
     databaseService,
   });
   const discordService = new DiscordService({ env, logService, fetch, verifyKey });

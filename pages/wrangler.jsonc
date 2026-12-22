@@ -21,7 +21,7 @@
   "env": {
     "preview": {
       "name": "guilty-spark-web-preview",
-      "routes": [{ "pattern": "preview.guilty-spark.app", "custom_domain": true }],
+      "workers_dev": true,
       // Wrangler auto-provisions a separate session namespace for this Worker.
       "kv_namespaces": [{ "binding": "SESSION" }],
     },

@@ -120,6 +120,54 @@ describe("SessionManager", () => {
     expect(presenceCookie).not.toContain("Domain=");
   });
 
+  it("isolates a host-only session from sibling workers while sharing the presence hint", () => {
+    const manager = new SessionManager("e".repeat(64), "howling-dev.workers.dev", true);
+    const response = new Response();
+
+    manager.setSessionCookie(response, "preview-token");
+
+    const cookies = response.headers.getSetCookie();
+    const sessionCookie = Preconditions.checkExists(
+      cookies.find((cookie) => cookie.startsWith("__Host-auth-session=")),
+      "preview session cookie",
+    );
+    const presenceCookie = Preconditions.checkExists(
+      cookies.find((cookie) => cookie.startsWith("auth-presence=1")),
+      "preview presence cookie",
+    );
+    expect(sessionCookie).toContain("__Host-auth-session=preview-token");
+    expect(sessionCookie).toContain("Path=/");
+    expect(sessionCookie).toContain("Secure");
+    expect(sessionCookie).toContain("HttpOnly");
+    expect(sessionCookie).not.toContain("Domain=");
+    expect(cookies.filter((cookie) => cookie.startsWith("__Host-auth-session="))).toHaveLength(1);
+    expect(presenceCookie).toContain("Domain=howling-dev.workers.dev");
+
+    const request = new Request("https://guilty-spark-preview.howling-dev.workers.dev", {
+      headers: { Cookie: "auth-session=sibling-token; __Host-auth-session=preview-token" },
+    });
+    expect(manager.extractSessionToken(request)).toBe("preview-token");
+  });
+
+  it("clears the host-only preview session and shared presence hint", () => {
+    const manager = new SessionManager("e".repeat(64), "howling-dev.workers.dev", true);
+    const response = new Response();
+
+    manager.clearSessionCookie(response);
+
+    const cookies = response.headers.getSetCookie();
+    const sessionCookies = cookies.filter((cookie) => cookie.startsWith("__Host-auth-session="));
+    const presenceCookies = cookies.filter((cookie) => cookie.startsWith("auth-presence="));
+    expect(sessionCookies).toHaveLength(1);
+    expect(sessionCookies[0]).toContain("Max-Age=0");
+    expect(sessionCookies[0]).not.toContain("Domain=");
+    expect(
+      presenceCookies.some(
+        (cookie) => cookie.includes("Domain=howling-dev.workers.dev") && cookie.includes("Max-Age=0"),
+      ),
+    ).toBe(true);
+  });
+
   it("clears session cookie with a matching Domain attribute when cookieDomain is configured", () => {
     const sessionSecret = "8".repeat(64);
     const manager = new SessionManager(sessionSecret, "guilty-spark.app");

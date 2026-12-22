@@ -89,6 +89,9 @@
     "PAGES_URL": "http://localhost:4321",
     "COOKIE_DOMAIN": "",
     "MODE": "development",
+    "SESSION_COOKIE_HOST_ONLY": "false",
+    "SENTRY_ENVIRONMENT": "development",
+    "BROWSER_ORIGIN_POLICY": "standard",
   },
 
   // Observability configuration
@@ -152,13 +155,16 @@
         "PAGES_URL": "https://staging.guilty-spark.app",
         "COOKIE_DOMAIN": "guilty-spark.app",
         "MODE": "production",
+        "SESSION_COOKIE_HOST_ONLY": "false",
+        "SENTRY_ENVIRONMENT": "production",
+        "BROWSER_ORIGIN_POLICY": "standard",
       },
     },
 
     // Manually deployed shared preview; it shares staging data, not production data.
     "preview": {
       "name": "guilty-spark-preview",
-      "routes": [{ "pattern": "api.preview.guilty-spark.app", "custom_domain": true }],
+      "workers_dev": true,
       "kv_namespaces": [
         {
           "binding": "APP_DATA",
@@ -197,10 +203,13 @@
         "crons": [],
       },
       "vars": {
-        "HOST_URL": "https://api.preview.guilty-spark.app",
-        "PAGES_URL": "https://preview.guilty-spark.app",
-        "COOKIE_DOMAIN": "preview.guilty-spark.app",
+        "HOST_URL": "https://guilty-spark-preview.howling-dev.workers.dev",
+        "PAGES_URL": "https://guilty-spark-web-preview.howling-dev.workers.dev",
+        "COOKIE_DOMAIN": "howling-dev.workers.dev",
         "MODE": "production",
+        "SESSION_COOKIE_HOST_ONLY": "true",
+        "SENTRY_ENVIRONMENT": "preview",
+        "BROWSER_ORIGIN_POLICY": "configured-only",
       },
     },
 
@@ -248,6 +257,9 @@
         "PAGES_URL": "https://guilty-spark.app",
         "COOKIE_DOMAIN": "guilty-spark.app",
         "MODE": "production",
+        "SESSION_COOKIE_HOST_ONLY": "false",
+        "SENTRY_ENVIRONMENT": "production",
+        "BROWSER_ORIGIN_POLICY": "standard",
       },
     },
   },

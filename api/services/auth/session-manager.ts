@@ -1,6 +1,7 @@
 import { Preconditions } from "@guilty-spark/shared/base/preconditions";
 
 const SESSION_COOKIE_NAME = "auth-session";
+const HOST_SESSION_COOKIE_NAME = "__Host-auth-session";
 const SESSION_HINT_COOKIE_NAME = "auth-presence";
 const SESSION_HINT_COOKIE_VALUE = "1";
 const PKCE_COOKIE_NAME = "auth-pkce-state";
@@ -14,8 +15,9 @@ const PKCE_COOKIE_MAX_AGE_SECONDS = 10 * 60;
 export class SessionManager {
   private readonly sessionSecret: Uint8Array;
   private readonly cookieDomain: string | undefined;
+  private readonly sessionCookieHostOnly: boolean;
 
-  public constructor(sessionSecretHex: string, cookieDomain?: string) {
+  public constructor(sessionSecretHex: string, cookieDomain?: string, sessionCookieHostOnly = false) {
     // Convert hex string to Uint8Array
     const secret = Preconditions.checkExists(sessionSecretHex, "sessionSecretHex");
     if (secret.length !== 64 || !/^[0-9a-f]+$/i.test(secret)) {
@@ -30,6 +32,7 @@ export class SessionManager {
 
     this.sessionSecret = new Uint8Array(decodedSecret);
     this.cookieDomain = cookieDomain != null && cookieDomain !== "" ? cookieDomain : undefined;
+    this.sessionCookieHostOnly = sessionCookieHostOnly;
   }
 
   /**
@@ -154,12 +157,12 @@ export class SessionManager {
     const expiresAt = Date.now() + SESSION_COOKIE_MAX_AGE_SECONDS * 1000;
     this.setCookie(
       response,
-      SESSION_COOKIE_NAME,
+      this.sessionCookieName,
       token,
       expiresAt,
       SESSION_COOKIE_MAX_AGE_SECONDS,
       "Strict",
-      this.cookieDomain,
+      this.sessionCookieHostOnly ? undefined : this.cookieDomain,
     );
     this.setReadableCookie(
       response,
@@ -177,7 +180,12 @@ export class SessionManager {
    * Clear the session cookie.
    */
   public clearSessionCookie(response: Response): void {
-    this.clearCookie(response, SESSION_COOKIE_NAME, "Strict", this.cookieDomain);
+    this.clearCookie(
+      response,
+      this.sessionCookieName,
+      "Strict",
+      this.sessionCookieHostOnly ? undefined : this.cookieDomain,
+    );
     this.clearReadableCookie(response, SESSION_HINT_COOKIE_NAME, "Strict", this.cookieDomain);
     this.clearLegacyHostOnlySessionCookies(response);
   }
@@ -185,15 +193,17 @@ export class SessionManager {
   /**
    * Cookies set before cookieDomain was introduced are host-only (no Domain attribute) and
    * share a name with the domain-scoped cookie, so a browser can hold both at once. Expire
-   * the host-only variant whenever a domain is configured so only one copy of each cookie
-   * remains and extractSessionToken never has to pick between them.
+   * the host-only variant when a domain is configured. A host-only session uses a distinct
+   * __Host- name, so it must not be cleared here.
    */
   private clearLegacyHostOnlySessionCookies(response: Response): void {
     if (this.cookieDomain == null) {
       return;
     }
 
-    this.clearCookie(response, SESSION_COOKIE_NAME, "Strict");
+    if (!this.sessionCookieHostOnly) {
+      this.clearCookie(response, SESSION_COOKIE_NAME, "Strict");
+    }
     this.clearReadableCookie(response, SESSION_HINT_COOKIE_NAME, "Strict");
   }
 
@@ -216,13 +226,17 @@ export class SessionManager {
     }
 
     const cookies = cookieHeader.split(";").map((c) => c.trim());
-    const sessionCookie = cookies.find((c) => c.startsWith(`${SESSION_COOKIE_NAME}=`));
+    const sessionCookie = cookies.find((c) => c.startsWith(`${this.sessionCookieName}=`));
 
     if (sessionCookie == null) {
       return null;
     }
 
-    return sessionCookie.substring(`${SESSION_COOKIE_NAME}=`.length);
+    return sessionCookie.substring(`${this.sessionCookieName}=`.length);
+  }
+
+  private get sessionCookieName(): string {
+    return this.sessionCookieHostOnly ? HOST_SESSION_COOKIE_NAME : SESSION_COOKIE_NAME;
   }
 
   public extractPkceStateToken(request: Request): string | null {

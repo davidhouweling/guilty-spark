@@ -40,6 +40,25 @@ describe("installServices", () => {
     expect(url.searchParams.get("scope")).toBe("openid email XboxLive.signin");
   });
 
+  it("configures a host-only session and shared presence cookie for preview", () => {
+    const services = installServices({
+      env: aFakeEnvWith({ COOKIE_DOMAIN: "howling-dev.workers.dev", SESSION_COOKIE_HOST_ONLY: "true" }),
+    });
+    const response = new Response();
+
+    services.authService.setSessionCookie(response, "preview-token");
+
+    const cookies = response.headers.getSetCookie();
+    expect(
+      cookies.some((cookie) => cookie.startsWith("__Host-auth-session=preview-token") && !cookie.includes("Domain=")),
+    ).toBe(true);
+    expect(
+      cookies.some(
+        (cookie) => cookie.startsWith("auth-presence=1") && cookie.includes("Domain=howling-dev.workers.dev"),
+      ),
+    ).toBe(true);
+  });
+
   it("uses the dedicated token encryption secret instead of the csrf secret", () => {
     expect(() =>
       installServices({
