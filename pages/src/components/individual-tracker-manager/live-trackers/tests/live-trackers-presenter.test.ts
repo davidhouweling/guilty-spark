@@ -186,6 +186,27 @@ describe("LiveTrackersPresenter", () => {
     presenter.dispose();
   });
 
+  it("enables saving color-only changes and omits reverted colors", async () => {
+    const { presenter, service } = aHarness({});
+    const edit = vi.spyOn(service, "editSeries");
+    presenter.openNeatQueuePresentationDialog("source", "Queue");
+    await waitFor(() => {
+      expect(presenter.getNeatQueuePresentationDialog()?.isLoading).toBe(false);
+    });
+    presenter.updateNeatQueueTeamColor(1, null);
+    expect(presenter.getNeatQueuePresentationDialog()?.canSave).toBe(true);
+    presenter.updateNeatQueueTeamColor(1, "mint");
+    expect(presenter.getNeatQueuePresentationDialog()?.canSave).toBe(false);
+    presenter.saveNeatQueuePresentation();
+    expect(edit).not.toHaveBeenCalled();
+    presenter.updateNeatQueueTeamColor(2, "jade");
+    presenter.saveNeatQueuePresentation();
+    await waitFor(() => {
+      expect(edit).toHaveBeenCalledExactlyOnceWith("source", { teamColors: [{ id: 2, color: "jade" }] });
+    });
+    presenter.dispose();
+  });
+
   it("ignores an earlier load after closing and reopening the dialog", async () => {
     const { presenter, viewService } = aHarness({});
     const first = createDeferredPromise();

@@ -56,7 +56,7 @@ export interface NeatQueuePresentationDialogProps {
   readonly hasActiveSeries: boolean;
   readonly title: string;
   readonly subtitle: string;
-  readonly teams: readonly { readonly id: number; readonly name: string }[];
+  readonly teams: readonly { readonly id: number; readonly name: string; readonly color: string | null }[];
   readonly errorMessage: string | null;
 }
 

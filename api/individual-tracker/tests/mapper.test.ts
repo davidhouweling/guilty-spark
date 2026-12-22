@@ -59,7 +59,7 @@ describe("toTrackerView", () => {
 
   it("preserves local team colors on series groups and active series context", () => {
     const state = aViewState();
-    const {activeSeriesContext} = state;
+    const { activeSeriesContext } = state;
     if (activeSeriesContext == null) {
       throw new Error("Expected active series context");
     }
