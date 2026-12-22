@@ -51,9 +51,15 @@ interface Harness {
   store: LiveTrackersStore;
   presenter: LiveTrackersPresenter;
   navigateTo: (url: string) => void;
+  confirmDelete: (message: string) => boolean;
 }
 
-function aHarness(opts: { trackers?: Tracker[]; xboxGamertag?: string | null; xboxXuid?: string | null }): Harness {
+function aHarness(opts: {
+  trackers?: Tracker[];
+  xboxGamertag?: string | null;
+  xboxXuid?: string | null;
+  confirmDelete?: (message: string) => boolean;
+}): Harness {
   const service = aFakeIndividualTrackerServiceWith({ trackers: opts.trackers });
   const viewService = aFakeIndividualTrackerViewServiceWith({
     view: aFakeTrackerViewStateWith({
@@ -69,14 +75,15 @@ function aHarness(opts: { trackers?: Tracker[]; xboxGamertag?: string | null; xb
   });
   const store = new LiveTrackersStore();
   const navigateTo = vi.fn<(url: string) => void>();
+  const confirmDelete = opts.confirmDelete ?? ((): boolean => true);
   const presenter = new LiveTrackersPresenter({
     individualTrackerService: service,
     individualTrackerViewService: viewService,
     store,
     navigateTo,
-    confirmDelete: (): boolean => true,
+    confirmDelete,
   });
-  return { service, viewService, store, presenter, navigateTo };
+  return { service, viewService, store, presenter, navigateTo, confirmDelete };
 }
 
 afterEach(() => {
@@ -102,6 +109,69 @@ describe("LiveTrackersPresenter", () => {
     expect(actions).not.toContain("Match selection");
     expect(actions).not.toContain("Edit series");
     expect(actions).not.toContain("End series");
+    presenter.dispose();
+  });
+
+  it("selects and removes followed sources through source-specific actions", async () => {
+    const source = aFakeNeatQueueTrackerWith({ trackerId: "source-1", title: "Finals", isLive: false });
+    const player = aFakeTrackerWith({ trackerId: "player-1", isLive: true });
+    const { presenter, service } = aHarness({ trackers: [player, source] });
+    const selectSpy = vi.spyOn(service, "selectNeatQueueSource");
+    const removeSpy = vi.spyOn(service, "removeNeatQueueSource");
+    const playerSelectSpy = vi.spyOn(service, "selectActive");
+    const deleteSpy = vi.spyOn(service, "deleteTracker");
+
+    presenter.start();
+    presenter.setSessionContext("u1", null, null);
+    await presenter.refresh();
+    const sourceItem = presenter.getTrackerItems().find((item) => item.type === "neatqueue");
+    expect(sourceItem).toBeDefined();
+    if (sourceItem == null) {
+      return;
+    }
+
+    const actions = presenter.getActions(sourceItem);
+    expect(actions.map((action) => action.label)).not.toContain("Stop tracker");
+    actions.find((action) => action.label === "Set as live")?.onClick();
+    await waitFor(() => {
+      expect(selectSpy).toHaveBeenCalledWith("source-1");
+    });
+    expect(playerSelectSpy).not.toHaveBeenCalled();
+
+    const refreshedSource = presenter.getTrackerItems().find((item) => item.type === "neatqueue");
+    expect(refreshedSource?.isLive).toBe(true);
+    const removeAction = presenter.getActions(sourceItem).find((action) => action.label === "Remove source");
+    removeAction?.onClick();
+    await waitFor(() => {
+      expect(removeSpy).toHaveBeenCalledWith("source-1");
+    });
+    expect(deleteSpy).not.toHaveBeenCalled();
+    expect(presenter.getTrackerItems()).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ trackerId: "source-1" })]),
+    );
+    presenter.dispose();
+  });
+
+  it("does not remove a followed source when removal is cancelled", async () => {
+    const source = aFakeNeatQueueTrackerWith({ trackerId: "source-1", title: "Finals" });
+    const confirmDelete = vi.fn<(message: string) => boolean>(() => false);
+    const { presenter, service } = aHarness({ trackers: [source], confirmDelete });
+    const removeSpy = vi.spyOn(service, "removeNeatQueueSource");
+    presenter.start();
+    presenter.setSessionContext("u1", null, null);
+    await presenter.refresh();
+
+    const sourceItem = presenter.getTrackerItems().find((item) => item.type === "neatqueue");
+    expect(sourceItem).toBeDefined();
+    if (sourceItem != null) {
+      presenter
+        .getActions(sourceItem)
+        .find((action) => action.label === "Remove source")
+        ?.onClick();
+    }
+
+    expect(confirmDelete).toHaveBeenCalledWith("Remove Finals from your trackers? This cannot be undone.");
+    expect(removeSpy).not.toHaveBeenCalled();
     presenter.dispose();
   });
 
