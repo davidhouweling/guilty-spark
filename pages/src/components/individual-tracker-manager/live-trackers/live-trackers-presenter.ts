@@ -258,8 +258,9 @@ export class LiveTrackersPresenter {
           : {}),
       ...(teamNames.length > 0 ? { teamNames } : {}),
     };
+    const requestSeq = this.presentationDialogLoadSeq;
     this.updatePresentationDialog((current) => ({ ...current, isSaving: true, errorMessage: null }));
-    void this.saveNeatQueuePresentationAsync(state.trackerId, request);
+    void this.saveNeatQueuePresentationAsync(state.trackerId, request, requestSeq);
   }
 
   private async loadNeatQueuePresentationAsync(trackerId: string, requestSeq: number): Promise<void> {
@@ -304,16 +305,23 @@ export class LiveTrackersPresenter {
     }
   }
 
-  private async saveNeatQueuePresentationAsync(trackerId: string, request: EditSeriesRequest): Promise<void> {
+  private async saveNeatQueuePresentationAsync(
+    trackerId: string,
+    request: EditSeriesRequest,
+    requestSeq: number,
+  ): Promise<void> {
     try {
       await this.config.individualTrackerService.editSeries(trackerId, request);
-      if (this.getSnapshot().neatQueuePresentationDialogState?.trackerId !== trackerId) {
+      if (requestSeq !== this.presentationDialogLoadSeq) {
         return;
       }
       this.presentationDialogLoadSeq++;
       this.updateSnapshot((snapshot) => ({ ...snapshot, neatQueuePresentationDialogState: null }));
       void this.refresh();
     } catch (error) {
+      if (requestSeq !== this.presentationDialogLoadSeq) {
+        return;
+      }
       this.updatePresentationDialog((state) => ({
         ...state,
         isSaving: false,

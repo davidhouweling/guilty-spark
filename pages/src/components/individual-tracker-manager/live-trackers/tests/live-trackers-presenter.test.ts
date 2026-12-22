@@ -229,6 +229,40 @@ describe("LiveTrackersPresenter", () => {
     presenter.dispose();
   });
 
+  it.each(["resolve", "reject"] as const)("ignores an old save that may %s after reset and reopen", async (outcome) => {
+    const { presenter, service } = aHarness({});
+    const pending = createDeferredPromise();
+    vi.spyOn(service, "editSeries").mockImplementationOnce(async () => {
+      await pending.promise;
+      if (outcome === "reject") {
+        throw new Error("Stale save error");
+      }
+    });
+    presenter.openNeatQueuePresentationDialog("source", "Queue");
+    await waitFor(() => {
+      expect(presenter.getNeatQueuePresentationDialog()?.isLoading).toBe(false);
+    });
+    presenter.updateNeatQueueTitle("Old edit");
+    presenter.saveNeatQueuePresentation();
+    presenter.resetForUnauthenticated();
+    presenter.openNeatQueuePresentationDialog("source", "Queue");
+    await waitFor(() => {
+      expect(presenter.getNeatQueuePresentationDialog()?.isLoading).toBe(false);
+    });
+    presenter.updateNeatQueueTitle("New edit");
+    await act(async () => {
+      pending.resolve();
+      await pending.promise;
+    });
+    expect(presenter.getNeatQueuePresentationDialog()).toMatchObject({
+      title: "New edit",
+      canSave: true,
+      isSaving: false,
+      errorMessage: null,
+    });
+    presenter.dispose();
+  });
+
   it("refresh populates trackerItems from the service tracker list", async () => {
     const tracker = aFakeTrackerWith({
       trackerId: "t1",
