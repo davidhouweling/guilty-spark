@@ -4,11 +4,10 @@ import { Button } from "../../button/button";
 import { Dialog } from "../../dialog/dialog";
 import { Input } from "../../input/input";
 import { LoadingState } from "../../loading-state/loading-state";
-import type { NeatQueuePresentationDialogState } from "./types";
+import type { NeatQueuePresentationDialogProps } from "./types";
 import styles from "./neatqueue-presentation-dialog.module.css";
 
-interface NeatQueuePresentationDialogProps {
-  readonly state: NeatQueuePresentationDialogState | null;
+interface Props extends NeatQueuePresentationDialogProps {
   readonly onClose: () => void;
   readonly onTitleChange: (value: string) => void;
   readonly onTitleReset: () => void;
@@ -19,18 +18,17 @@ interface NeatQueuePresentationDialogProps {
   readonly onSave: () => void;
 }
 
-function hasChanges(state: NeatQueuePresentationDialogState): boolean {
-  return (
-    state.titleChanged ||
-    state.resetTitle ||
-    state.subtitleChanged ||
-    state.resetSubtitle ||
-    state.teams.some((team) => team.isReset || team.name !== team.initialName)
-  );
-}
-
 export function NeatQueuePresentationDialog({
-  state,
+  trackerLabel,
+  isLoading,
+  isSaving,
+  isDisabled,
+  canSave,
+  hasActiveSeries,
+  title,
+  subtitle,
+  teams,
+  errorMessage,
   onClose,
   onTitleChange,
   onTitleReset,
@@ -39,29 +37,19 @@ export function NeatQueuePresentationDialog({
   onTeamNameChange,
   onTeamNameReset,
   onSave,
-}: NeatQueuePresentationDialogProps): React.ReactElement | null {
-  if (state == null) {
-    return null;
-  }
-
-  const isDisabled = state.isLoading || state.isSaving;
-
+}: Props): React.ReactElement {
   return (
     <Dialog
       open={true}
       title="Customize NeatQueue presentation"
       onClose={onClose}
-      closeDisabled={state.isSaving}
+      closeDisabled={isSaving}
       footer={
         <div className={styles.footer}>
-          <Button variant="secondary" disabled={state.isSaving} onClick={onClose}>
+          <Button variant="secondary" disabled={isSaving} onClick={onClose}>
             Cancel
           </Button>
-          <Button
-            disabled={isDisabled || state.activeSeriesContext == null || !hasChanges(state)}
-            loading={state.isSaving}
-            onClick={onSave}
-          >
+          <Button disabled={!canSave} loading={isSaving} onClick={onSave}>
             Save presentation
           </Button>
         </div>
@@ -69,17 +57,17 @@ export function NeatQueuePresentationDialog({
     >
       <div className={styles.content}>
         <p>
-          Customize display for {state.trackerLabel}. These are local overrides; NeatQueue continues to control the
-          series roster.
+          Customize display for {trackerLabel}. These are local overrides; NeatQueue continues to control the series
+          roster.
         </p>
-        {state.isLoading && <LoadingState text="Loading NeatQueue series..." />}
-        {state.errorMessage != null && <Alert variant="error">{state.errorMessage}</Alert>}
-        {state.activeSeriesContext != null && (
+        {isLoading && <LoadingState text="Loading NeatQueue series..." />}
+        {errorMessage != null && <Alert variant="error">{errorMessage}</Alert>}
+        {hasActiveSeries && (
           <>
             <div className={styles.field}>
               <Input
                 label="Series title"
-                value={state.title}
+                value={title}
                 disabled={isDisabled}
                 onChange={(event): void => {
                   onTitleChange(event.currentTarget.value);
@@ -92,7 +80,7 @@ export function NeatQueuePresentationDialog({
             <div className={styles.field}>
               <Input
                 label="Series subtitle"
-                value={state.subtitle}
+                value={subtitle}
                 disabled={isDisabled}
                 onChange={(event): void => {
                   onSubtitleChange(event.currentTarget.value);
@@ -104,7 +92,7 @@ export function NeatQueuePresentationDialog({
             </div>
             <section className={styles.teams} aria-label="NeatQueue team display names">
               <h3>Team names</h3>
-              {state.teams.map((team, index) => (
+              {teams.map((team, index) => (
                 <div key={team.id} className={styles.field}>
                   <Input
                     label={`Team ${(index + 1).toString()} name`}

@@ -57,6 +57,7 @@ function LiveTrackersSectionInternal({
     () => controller.getSnapshot(),
     () => controller.getSnapshot(),
   );
+  const presentationDialog = controller.getNeatQueuePresentationDialog();
 
   return (
     <LiveTrackersSectionView
@@ -124,33 +125,35 @@ function LiveTrackersSectionInternal({
               initialData={snapshot.manualSeriesDialogState.initialData}
             />
           )}
-          <NeatQueuePresentationDialog
-            state={snapshot.neatQueuePresentationDialogState}
-            onClose={(): void => {
-              controller.closeNeatQueuePresentationDialog();
-            }}
-            onTitleChange={(value): void => {
-              controller.updateNeatQueueTitle(value);
-            }}
-            onTitleReset={(): void => {
-              controller.resetNeatQueueTitle();
-            }}
-            onSubtitleChange={(value): void => {
-              controller.updateNeatQueueSubtitle(value);
-            }}
-            onSubtitleReset={(): void => {
-              controller.resetNeatQueueSubtitle();
-            }}
-            onTeamNameChange={(teamId, value): void => {
-              controller.updateNeatQueueTeamName(teamId, value);
-            }}
-            onTeamNameReset={(teamId): void => {
-              controller.resetNeatQueueTeamName(teamId);
-            }}
-            onSave={(): void => {
-              controller.saveNeatQueuePresentation();
-            }}
-          />
+          {presentationDialog != null && (
+            <NeatQueuePresentationDialog
+              {...presentationDialog}
+              onClose={(): void => {
+                controller.closeNeatQueuePresentationDialog();
+              }}
+              onTitleChange={(value): void => {
+                controller.updateNeatQueueTitle(value);
+              }}
+              onTitleReset={(): void => {
+                controller.resetNeatQueueTitle();
+              }}
+              onSubtitleChange={(value): void => {
+                controller.updateNeatQueueSubtitle(value);
+              }}
+              onSubtitleReset={(): void => {
+                controller.resetNeatQueueSubtitle();
+              }}
+              onTeamNameChange={(teamId, value): void => {
+                controller.updateNeatQueueTeamName(teamId, value);
+              }}
+              onTeamNameReset={(teamId): void => {
+                controller.resetNeatQueueTeamName(teamId);
+              }}
+              onSave={(): void => {
+                controller.saveNeatQueuePresentation();
+              }}
+            />
+          )}
         </>
       }
     />

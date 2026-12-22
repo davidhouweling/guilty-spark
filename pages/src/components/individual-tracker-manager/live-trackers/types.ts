@@ -45,6 +45,19 @@ export interface NeatQueuePresentationDialogState {
   readonly errorMessage: string | null;
 }
 
+export interface NeatQueuePresentationDialogProps {
+  readonly trackerLabel: string;
+  readonly isLoading: boolean;
+  readonly isSaving: boolean;
+  readonly isDisabled: boolean;
+  readonly canSave: boolean;
+  readonly hasActiveSeries: boolean;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly teams: readonly { readonly id: number; readonly name: string }[];
+  readonly errorMessage: string | null;
+}
+
 export interface LiveTrackersController {
   start: () => void;
   dispose: () => void;
@@ -58,6 +71,7 @@ export interface LiveTrackersSectionController extends LiveTrackersController {
   getSnapshot: () => LiveTrackersSnapshot;
   getTrackerItems: LiveTrackersPresenter["getTrackerItems"];
   getActions: LiveTrackersPresenter["getActions"];
+  getNeatQueuePresentationDialog: LiveTrackersPresenter["getNeatQueuePresentationDialog"];
   openAddDialog: LiveTrackersPresenter["openAddDialog"];
   closeAddDialog: LiveTrackersPresenter["closeAddDialog"];
   handleUnconfirmedStartClosed: LiveTrackersPresenter["handleUnconfirmedStartClosed"];

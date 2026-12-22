@@ -18,7 +18,7 @@ import type { SeriesInitialData } from "../../individual-tracker/manual-series-d
 import { getDefaultSeriesGroupSubtitle } from "../../individual-tracker/series-group-metadata";
 import type { TrackerDisplayStatus, TrackerListItem, TrackerRowAction } from "../tracker-list/tracker-list";
 import type { LiveTrackersStore } from "./live-trackers-store";
-import type { LiveTrackersSnapshot } from "./types";
+import type { LiveTrackersSnapshot, NeatQueuePresentationDialogProps } from "./types";
 
 interface Config {
   readonly individualTrackerService: IndividualTrackerService;
@@ -242,7 +242,7 @@ export class LiveTrackersPresenter {
 
   public saveNeatQueuePresentation(): void {
     const state = this.getSnapshot().neatQueuePresentationDialogState;
-    if (state == null || state.isLoading || state.isSaving || !this.hasPresentationChanges(state)) {
+    if (state == null || !this.canSavePresentation(state)) {
       return;
     }
 
@@ -343,6 +343,31 @@ export class LiveTrackersPresenter {
       state.resetSubtitle ||
       state.teams.some((team) => team.isReset || team.name !== team.initialName)
     );
+  }
+
+  private canSavePresentation(state: NonNullable<LiveTrackersSnapshot["neatQueuePresentationDialogState"]>): boolean {
+    return (
+      !state.isLoading && !state.isSaving && state.activeSeriesContext != null && this.hasPresentationChanges(state)
+    );
+  }
+
+  public getNeatQueuePresentationDialog(): NeatQueuePresentationDialogProps | null {
+    const state = this.getSnapshot().neatQueuePresentationDialogState;
+    if (state == null) {
+      return null;
+    }
+    return {
+      trackerLabel: state.trackerLabel,
+      isLoading: state.isLoading,
+      isSaving: state.isSaving,
+      isDisabled: state.isLoading || state.isSaving,
+      canSave: this.canSavePresentation(state),
+      hasActiveSeries: state.activeSeriesContext != null,
+      title: state.title,
+      subtitle: state.subtitle,
+      teams: state.teams,
+      errorMessage: state.errorMessage,
+    };
   }
 
   public getTrackerItems(): readonly TrackerListItem[] {

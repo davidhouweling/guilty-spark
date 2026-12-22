@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Tracker, TrackerState } from "@guilty-spark/shared/contracts/individual-tracker/tracker";
 import type { TrackerLiveView } from "@guilty-spark/shared/contracts/individual-tracker/view";
-import { waitFor } from "@testing-library/react";
+import { act, waitFor } from "@testing-library/react";
 import type { FakeIndividualTrackerService } from "../../../../services/individual-tracker/fakes/individual-tracker.fake";
 import {
   aFakeTrackerWith,
@@ -151,6 +151,81 @@ describe("LiveTrackersPresenter", () => {
     await waitFor(() => {
       expect(presenter.getSnapshot().neatQueuePresentationDialogState).toBeNull();
     });
+    presenter.dispose();
+  });
+
+  it.each(["title", "subtitle"] as const)("sends only an edited %s and omits reverted edits", async (field) => {
+    const { presenter, service } = aHarness({});
+    const edit = vi.spyOn(service, "editSeries");
+    presenter.openNeatQueuePresentationDialog("source", "Queue");
+    await waitFor(() => {
+      expect(presenter.getNeatQueuePresentationDialog()?.isLoading).toBe(false);
+    });
+    const update =
+      field === "title"
+        ? presenter.updateNeatQueueTitle.bind(presenter)
+        : presenter.updateNeatQueueSubtitle.bind(presenter);
+    const initial = field === "title" ? "Queue final" : "Best of 5";
+    update("Changed");
+    expect(presenter.getNeatQueuePresentationDialog()?.canSave).toBe(true);
+    update(initial);
+    expect(presenter.getNeatQueuePresentationDialog()?.canSave).toBe(false);
+    presenter.saveNeatQueuePresentation();
+    expect(edit).not.toHaveBeenCalled();
+    update("Changed");
+    presenter.saveNeatQueuePresentation();
+    await waitFor(() => {
+      expect(edit).toHaveBeenCalledExactlyOnceWith("source", { [`${field}Override`]: "Changed" });
+    });
+    presenter.dispose();
+  });
+
+  it("ignores an earlier load after closing and reopening the dialog", async () => {
+    const { presenter, viewService } = aHarness({});
+    const first = createDeferredPromise();
+    vi.spyOn(viewService, "getView").mockImplementationOnce(async () => {
+      await first.promise;
+      return {
+        view: aFakeTrackerViewStateWith({ activeSeriesContext: { title: "Stale", subtitle: null, teams: [] } }),
+      };
+    });
+    presenter.openNeatQueuePresentationDialog("old", "Old");
+    presenter.closeNeatQueuePresentationDialog();
+    presenter.openNeatQueuePresentationDialog("new", "New");
+    await waitFor(() => {
+      expect(presenter.getNeatQueuePresentationDialog()?.title).toBe("Queue final");
+    });
+    await act(async () => {
+      first.resolve();
+      await first.promise;
+    });
+    expect(presenter.getNeatQueuePresentationDialog()).toMatchObject({ trackerLabel: "New", title: "Queue final" });
+    presenter.dispose();
+  });
+
+  it.each(["close", "reset", "dispose"] as const)("ignores a failed load after %s", async (action) => {
+    const { presenter, viewService } = aHarness({});
+    const pending = createDeferredPromise();
+    vi.spyOn(viewService, "getView").mockImplementationOnce(async () => {
+      await pending.promise;
+      throw new Error("Stale failure");
+    });
+    presenter.openNeatQueuePresentationDialog("source", "Queue");
+    if (action === "close") {
+      presenter.closeNeatQueuePresentationDialog();
+    }
+    if (action === "reset") {
+      presenter.resetForUnauthenticated();
+    }
+    if (action === "dispose") {
+      presenter.dispose();
+    }
+    const before = presenter.getSnapshot().neatQueuePresentationDialogState;
+    await act(async () => {
+      pending.resolve();
+      await pending.promise;
+    });
+    expect(presenter.getSnapshot().neatQueuePresentationDialogState).toEqual(before);
     presenter.dispose();
   });
 
