@@ -10,6 +10,7 @@ interface LiveTrackersSectionViewProps {
   readonly trackerItems: readonly TrackerListItem[];
   readonly getActions: (item: TrackerListItem) => readonly TrackerRowAction[];
   readonly onAddTracker: () => void;
+  readonly onBrowseNeatQueue: () => void;
   readonly dialogs?: React.ReactNode;
 }
 
@@ -19,13 +20,19 @@ export function LiveTrackersSectionView({
   trackerItems,
   getActions,
   onAddTracker,
+  onBrowseNeatQueue,
   dialogs,
 }: LiveTrackersSectionViewProps): React.ReactElement {
   return (
     <>
       {errorMessage != null && <Alert variant="error">{errorMessage}</Alert>}
       {startWarning != null && <Alert variant="warning">{startWarning}</Alert>}
-      <TrackerList items={trackerItems} getActions={getActions} onAddTracker={onAddTracker} />
+      <TrackerList
+        items={trackerItems}
+        getActions={getActions}
+        onAddTracker={onAddTracker}
+        onBrowseNeatQueue={onBrowseNeatQueue}
+      />
       <LiveTrackersOnboarding />
       {dialogs}
     </>
