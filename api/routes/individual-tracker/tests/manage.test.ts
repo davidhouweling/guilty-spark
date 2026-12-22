@@ -59,7 +59,9 @@ describe("/api/individual-tracker manage routes", () => {
   let router: AutoRouterType;
 
   beforeEach(() => {
-    env = aFakeEnvWith();
+    const userDO = aFakeUserTrackerDOWith();
+    vi.spyOn(userDO, "hasSourceReference").mockResolvedValue(false);
+    env = aFakeEnvWith({ USER_TRACKER_DO: aFakeDurableObjectNamespaceWith(userDO) });
     router = createApiRouter();
   });
 
@@ -1014,6 +1016,19 @@ describe("/api/individual-tracker manage routes", () => {
     expect(res.status).toBe(401);
   });
 
+  it("rejects malformed encoded tracker IDs on edit-series", async () => {
+    const services = installFakeServicesWith({ env });
+    vi.spyOn(services.authService, "validateSession").mockResolvedValue(aFakeAuthSessionWith({ userId: "user-123" }));
+    individualTrackerRoutesRegisterHandler(router, () => services);
+    const req = new Request("http://localhost/api/individual-tracker/manage/%ZZ/series", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ titleOverride: "Local title" }),
+    });
+    const res = (await router.fetch(req, env)) as Response;
+    expect(res.status).toBe(400);
+  });
+
   it("returns 404 on edit-series when the tracker is not owned", async () => {
     const localInstallServices = vi.fn<typeof installFakeServicesWith>(() => {
       const services = installFakeServicesWith({ env });
@@ -1058,6 +1073,64 @@ describe("/api/individual-tracker manage routes", () => {
     const body = await res.json<EditSeriesResponse>();
     expect(body.success).toBe(true);
     expect(fetchSpy).toHaveBeenCalledWith("http://do/edit-series", expect.objectContaining({ method: "PATCH" }));
+  });
+
+  it.each([true, false])("authorizes a source series edit only for an owner reference (%s)", async (owned) => {
+    const userDO = aFakeUserTrackerDOWith();
+    vi.spyOn(userDO, "hasSourceReference").mockResolvedValue(owned);
+    const trackerDO = aFakeIndividualTrackerDOWith();
+    const fetchSpy = vi.spyOn(trackerDO, "fetch");
+    const localEnv = aFakeEnvWith({
+      USER_TRACKER_DO: aFakeDurableObjectNamespaceWith(userDO),
+      INDIVIDUAL_TRACKER_DO: aFakeDurableObjectNamespaceWith(trackerDO),
+    });
+    const services = installFakeServicesWith({ env: localEnv });
+    vi.spyOn(services.authService, "validateSession").mockResolvedValue(aFakeAuthSessionWith({ userId: "user-123" }));
+    vi.spyOn(services.individualTrackerService, "getOwnedTracker").mockRejectedValue(new TrackerNotFoundError());
+    const idFromName = vi.spyOn(localEnv.INDIVIDUAL_TRACKER_DO, "idFromName");
+    individualTrackerRoutesRegisterHandler(router, () => services);
+    const body = { titleOverride: "Local title", teamNames: [{ id: 1, name: null }] };
+    const req = new Request("http://localhost/api/individual-tracker/manage/source/series", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+    const res = (await router.fetch(req, localEnv)) as Response;
+    expect(res.status).toBe(owned ? 200 : 404);
+    expect(userDO.hasSourceReference).toHaveBeenCalledWith("user-123", "source");
+    if (owned) {
+      expect(idFromName).toHaveBeenCalledWith("user-123:source");
+      expect(fetchSpy).toHaveBeenCalledWith(
+        "http://do/edit-series",
+        expect.objectContaining({ body: JSON.stringify(body) }),
+      );
+    } else {
+      expect(fetchSpy).not.toHaveBeenCalled();
+    }
+  });
+
+  it("reports source ownership lookup failures when editing a series", async () => {
+    const userDO = aFakeUserTrackerDOWith();
+    vi.spyOn(userDO, "hasSourceReference").mockRejectedValue(new Error("Directory unavailable"));
+    const trackerDO = aFakeIndividualTrackerDOWith();
+    const fetch = vi.spyOn(trackerDO, "fetch");
+    const localEnv = aFakeEnvWith({
+      USER_TRACKER_DO: aFakeDurableObjectNamespaceWith(userDO),
+      INDIVIDUAL_TRACKER_DO: aFakeDurableObjectNamespaceWith(trackerDO),
+    });
+    const services = installFakeServicesWith({ env: localEnv });
+    vi.spyOn(services.authService, "validateSession").mockResolvedValue(aFakeAuthSessionWith({ userId: "user-123" }));
+    vi.spyOn(services.individualTrackerService, "getOwnedTracker").mockRejectedValue(new TrackerNotFoundError());
+    individualTrackerRoutesRegisterHandler(router, () => services);
+    const req = new Request("http://localhost/api/individual-tracker/manage/source/series", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ titleOverride: "Local title" }),
+    });
+    const response = (await router.fetch(req, localEnv)) as Response;
+    expect(response.status).toBe(500);
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("returns 409 on edit-series when DO has no active series", async () => {

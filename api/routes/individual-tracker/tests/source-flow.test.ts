@@ -177,12 +177,32 @@ describe("NeatQueue source flow", () => {
         matches: [{ matchId: "match-1" }],
       });
 
+      const sourceViewUrl = `http://localhost/api/individual-tracker/${encodeURIComponent(trackerId)}/view`;
+      const editSource = (titleOverride: string | null): Request =>
+        new Request(`http://localhost/api/individual-tracker/manage/${encodeURIComponent(trackerId)}/series`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ titleOverride }),
+        });
       session.mockResolvedValue(aFakeAuthSessionWith({ userId: "other" }));
+      expect((await router.fetch(new Request(sourceViewUrl), env)).status).toBe(404);
+      expect((await router.fetch(editSource("Other user's title"), env)).status).toBe(404);
       expect((await router.fetch(post("select-neatqueue", { trackerId }), env)).status).toBe(404);
       expect((await router.fetch(post("remove-neatqueue", { trackerId }), env)).status).toBe(404);
       session.mockResolvedValue(aFakeAuthSessionWith({ userId: "owner" }));
       expect((await router.fetch(post("select-neatqueue", { trackerId }), env)).status).toBe(200);
       expect((await directory()).liveTrackerId).toBe(trackerId);
+
+      expect((await router.fetch(editSource("Local title"), env)).status).toBe(200);
+      const customized = await router.fetch(new Request(sourceViewUrl), env);
+      expect(customized.status).toBe(200);
+      expect(await customized.json()).toMatchObject({
+        view: { gamertag: null, isLive: true, activeSeriesContext: { title: "Local title" } },
+      });
+      expect(source.seriesContext.title).toBe("Series");
+      expect((await router.fetch(editSource(null), env)).status).toBe(200);
+      const reset = await router.fetch(new Request(sourceViewUrl), env);
+      expect(await reset.json()).toMatchObject({ view: { activeSeriesContext: { title: "Series" } } });
 
       botMatchDetails.mockClear();
       const statsUrl = new URL("http://localhost/api/stats/match-core");

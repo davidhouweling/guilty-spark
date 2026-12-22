@@ -43,8 +43,83 @@ describe("/api/individual-tracker view route", () => {
   let router: AutoRouterType;
 
   beforeEach(() => {
-    env = aFakeEnvWith();
+    const userDO = aFakeUserTrackerDOWith();
+    vi.spyOn(userDO, "hasSourceReference").mockResolvedValue(false);
+    env = aFakeEnvWith({ USER_TRACKER_DO: aFakeDurableObjectNamespaceWith(userDO) });
     router = createApiRouter();
+  });
+
+  it.each([true, false])("loads a followed source with live selection %s", async (isLive) => {
+    const userDO = aFakeUserTrackerDOWith();
+    vi.spyOn(userDO, "hasSourceReference").mockResolvedValue(true);
+    vi.spyOn(userDO, "getExplicitSelection").mockResolvedValue(
+      isLive ? { type: "neatqueue", trackerId: "source", [Symbol.dispose]: vi.fn() } : null,
+    );
+    const trackerDO = aFakeIndividualTrackerDOWith({
+      viewStateResponse: {
+        state: aFakeIndividualTrackerViewStateWith({
+          trackerId: "source",
+          displayName: "Queue final",
+          gamertag: null,
+          hasActiveSeries: true,
+          activeSeriesContext: { title: "Queue final", subtitle: null, guildIconUrl: null, teams: [] },
+        }),
+      },
+    });
+    const localEnv = aFakeEnvWith({
+      USER_TRACKER_DO: aFakeDurableObjectNamespaceWith(userDO),
+      INDIVIDUAL_TRACKER_DO: aFakeDurableObjectNamespaceWith(trackerDO),
+    });
+    const services = withAuth(installFakeServicesWith)({ env: localEnv });
+    vi.spyOn(services.databaseService, "getIndividualTracker").mockResolvedValue(null);
+    const idFromName = vi.spyOn(localEnv.INDIVIDUAL_TRACKER_DO, "idFromName");
+    individualTrackerRoutesRegisterHandler(router, () => services);
+
+    const res = (await router.fetch(getRequest("/api/individual-tracker/source/view"), localEnv)) as Response;
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      view: {
+        trackerId: "source",
+        gamertag: null,
+        displayName: "Queue final",
+        isLive,
+        activeSeriesContext: { title: "Queue final" },
+      },
+    });
+    expect(userDO.hasSourceReference).toHaveBeenCalledWith(SESSION_USER_ID, "source");
+    expect(idFromName).toHaveBeenCalledWith(`${SESSION_USER_ID}:source`);
+  });
+
+  it("returns 404 for a registered source whose state no longer exists", async () => {
+    const userDO = aFakeUserTrackerDOWith();
+    vi.spyOn(userDO, "hasSourceReference").mockResolvedValue(true);
+    const trackerDO = aFakeIndividualTrackerDOWith({ viewStateResponse: { state: null } });
+    const localEnv = aFakeEnvWith({
+      USER_TRACKER_DO: aFakeDurableObjectNamespaceWith(userDO),
+      INDIVIDUAL_TRACKER_DO: aFakeDurableObjectNamespaceWith(trackerDO),
+    });
+    const services = withAuth(installFakeServicesWith)({ env: localEnv });
+    vi.spyOn(services.databaseService, "getIndividualTracker").mockResolvedValue(null);
+    individualTrackerRoutesRegisterHandler(router, () => services);
+    const res = (await router.fetch(getRequest("/api/individual-tracker/source/view"), localEnv)) as Response;
+    expect(res.status).toBe(404);
+  });
+
+  it("reports source ownership lookup failures instead of treating them as missing", async () => {
+    const userDO = aFakeUserTrackerDOWith();
+    vi.spyOn(userDO, "hasSourceReference").mockRejectedValue(new Error("Directory unavailable"));
+    const trackerDO = aFakeIndividualTrackerDOWith();
+    const fetch = vi.spyOn(trackerDO, "fetch");
+    const localEnv = aFakeEnvWith({
+      USER_TRACKER_DO: aFakeDurableObjectNamespaceWith(userDO),
+      INDIVIDUAL_TRACKER_DO: aFakeDurableObjectNamespaceWith(trackerDO),
+    });
+    const services = withAuth(installFakeServicesWith)({ env: localEnv });
+    vi.spyOn(services.databaseService, "getIndividualTracker").mockResolvedValue(null);
+    individualTrackerRoutesRegisterHandler(router, () => services);
+    const res = (await router.fetch(getRequest("/api/individual-tracker/source/view"), localEnv)) as Response;
+    expect(res.status).toBe(500);
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("returns 401 for /view when not authenticated", async () => {
@@ -54,6 +129,13 @@ describe("/api/individual-tracker view route", () => {
     const res = (await router.fetch(getRequest("/api/individual-tracker/t1/view"), env)) as Response;
 
     expect(res.status).toBe(401);
+  });
+
+  it("rejects malformed encoded tracker IDs", async () => {
+    const services = withAuth(installFakeServicesWith)({ env });
+    individualTrackerRoutesRegisterHandler(router, () => services);
+    const res = (await router.fetch(getRequest("/api/individual-tracker/%ZZ/view"), env)) as Response;
+    expect(res.status).toBe(400);
   });
 
   it("returns 404 when the tracker does not exist", async () => {

@@ -1,14 +1,19 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Tracker, TrackerState } from "@guilty-spark/shared/contracts/individual-tracker/tracker";
 import type { TrackerLiveView } from "@guilty-spark/shared/contracts/individual-tracker/view";
-import { waitFor } from "@testing-library/react";
+import { act, waitFor } from "@testing-library/react";
 import type { FakeIndividualTrackerService } from "../../../../services/individual-tracker/fakes/individual-tracker.fake";
 import {
   aFakeTrackerWith,
   aFakeNeatQueueTrackerWith,
   aFakeIndividualTrackerServiceWith,
 } from "../../../../services/individual-tracker/fakes/individual-tracker.fake";
-import { aFakeTrackerLiveViewWith } from "../../../../services/individual-tracker/fakes/view.fake";
+import {
+  aFakeTrackerLiveViewWith,
+  aFakeIndividualTrackerViewServiceWith,
+  aFakeTrackerViewStateWith,
+} from "../../../../services/individual-tracker/fakes/view.fake";
+import type { IndividualTrackerViewService } from "../../../../services/individual-tracker/view-types";
 import { LiveTrackersPresenter } from "../live-trackers-presenter";
 import { LiveTrackersStore } from "../live-trackers-store";
 
@@ -42,6 +47,7 @@ function createDeferredPromise(): { promise: Promise<void>; resolve: () => void 
 
 interface Harness {
   service: FakeIndividualTrackerService;
+  viewService: IndividualTrackerViewService;
   store: LiveTrackersStore;
   presenter: LiveTrackersPresenter;
   navigateTo: (url: string) => void;
@@ -49,15 +55,28 @@ interface Harness {
 
 function aHarness(opts: { trackers?: Tracker[]; xboxGamertag?: string | null; xboxXuid?: string | null }): Harness {
   const service = aFakeIndividualTrackerServiceWith({ trackers: opts.trackers });
+  const viewService = aFakeIndividualTrackerViewServiceWith({
+    view: aFakeTrackerViewStateWith({
+      activeSeriesContext: {
+        title: "Queue final",
+        subtitle: "Best of 5",
+        teams: [
+          { id: 1, name: "Team Alpha", players: [] },
+          { id: 2, name: "Team Beta", players: [] },
+        ],
+      },
+    }),
+  });
   const store = new LiveTrackersStore();
   const navigateTo = vi.fn<(url: string) => void>();
   const presenter = new LiveTrackersPresenter({
     individualTrackerService: service,
+    individualTrackerViewService: viewService,
     store,
     navigateTo,
     confirmDelete: (): boolean => true,
   });
-  return { service, store, presenter, navigateTo };
+  return { service, viewService, store, presenter, navigateTo };
 }
 
 afterEach(() => {
@@ -83,6 +102,164 @@ describe("LiveTrackersPresenter", () => {
     expect(actions).not.toContain("Match selection");
     expect(actions).not.toContain("Edit series");
     expect(actions).not.toContain("End series");
+    presenter.dispose();
+  });
+
+  it("edits and resets only selected NeatQueue presentation overrides", async () => {
+    const source = aFakeNeatQueueTrackerWith({ isLive: true });
+    const { presenter, service, viewService } = aHarness({ trackers: [source] });
+    const getViewSpy = vi.spyOn(viewService, "getView");
+    const editSeriesSpy = vi.spyOn(service, "editSeries");
+
+    presenter.start();
+    presenter.setSessionContext("u1", null, null);
+    await presenter.refresh();
+
+    const [item] = presenter.getTrackerItems();
+    const customizeAction = presenter.getActions(item).find((action) => action.label === "Customize presentation");
+    expect(customizeAction).toBeDefined();
+    customizeAction?.onClick();
+
+    await waitFor(() => {
+      expect(getViewSpy).toHaveBeenCalledWith("neatqueue-tracker");
+      expect(presenter.getSnapshot().neatQueuePresentationDialogState).toMatchObject({
+        title: "Queue final",
+        subtitle: "Best of 5",
+        teams: [
+          { id: 1, name: "Team Alpha" },
+          { id: 2, name: "Team Beta" },
+        ],
+      });
+    });
+
+    presenter.resetNeatQueueTitle();
+    presenter.resetNeatQueueSubtitle();
+    presenter.resetNeatQueueTeamName(1);
+    presenter.updateNeatQueueTeamName(2, "Custom team");
+    presenter.saveNeatQueuePresentation();
+
+    await waitFor(() => {
+      expect(editSeriesSpy).toHaveBeenCalledWith("neatqueue-tracker", {
+        titleOverride: null,
+        subtitleOverride: null,
+        teamNames: [
+          { id: 1, name: null },
+          { id: 2, name: "Custom team" },
+        ],
+      });
+    });
+    await waitFor(() => {
+      expect(presenter.getSnapshot().neatQueuePresentationDialogState).toBeNull();
+    });
+    presenter.dispose();
+  });
+
+  it.each(["title", "subtitle"] as const)("sends only an edited %s and omits reverted edits", async (field) => {
+    const { presenter, service } = aHarness({});
+    const edit = vi.spyOn(service, "editSeries");
+    presenter.openNeatQueuePresentationDialog("source", "Queue");
+    await waitFor(() => {
+      expect(presenter.getNeatQueuePresentationDialog()?.isLoading).toBe(false);
+    });
+    const update =
+      field === "title"
+        ? presenter.updateNeatQueueTitle.bind(presenter)
+        : presenter.updateNeatQueueSubtitle.bind(presenter);
+    const initial = field === "title" ? "Queue final" : "Best of 5";
+    update("Changed");
+    expect(presenter.getNeatQueuePresentationDialog()?.canSave).toBe(true);
+    update(initial);
+    expect(presenter.getNeatQueuePresentationDialog()?.canSave).toBe(false);
+    presenter.saveNeatQueuePresentation();
+    expect(edit).not.toHaveBeenCalled();
+    update("Changed");
+    presenter.saveNeatQueuePresentation();
+    await waitFor(() => {
+      expect(edit).toHaveBeenCalledExactlyOnceWith("source", { [`${field}Override`]: "Changed" });
+    });
+    presenter.dispose();
+  });
+
+  it("ignores an earlier load after closing and reopening the dialog", async () => {
+    const { presenter, viewService } = aHarness({});
+    const first = createDeferredPromise();
+    vi.spyOn(viewService, "getView").mockImplementationOnce(async () => {
+      await first.promise;
+      return {
+        view: aFakeTrackerViewStateWith({ activeSeriesContext: { title: "Stale", subtitle: null, teams: [] } }),
+      };
+    });
+    presenter.openNeatQueuePresentationDialog("old", "Old");
+    presenter.closeNeatQueuePresentationDialog();
+    presenter.openNeatQueuePresentationDialog("new", "New");
+    await waitFor(() => {
+      expect(presenter.getNeatQueuePresentationDialog()?.title).toBe("Queue final");
+    });
+    await act(async () => {
+      first.resolve();
+      await first.promise;
+    });
+    expect(presenter.getNeatQueuePresentationDialog()).toMatchObject({ trackerLabel: "New", title: "Queue final" });
+    presenter.dispose();
+  });
+
+  it.each(["close", "reset", "dispose"] as const)("ignores a failed load after %s", async (action) => {
+    const { presenter, viewService } = aHarness({});
+    const pending = createDeferredPromise();
+    vi.spyOn(viewService, "getView").mockImplementationOnce(async () => {
+      await pending.promise;
+      throw new Error("Stale failure");
+    });
+    presenter.openNeatQueuePresentationDialog("source", "Queue");
+    if (action === "close") {
+      presenter.closeNeatQueuePresentationDialog();
+    }
+    if (action === "reset") {
+      presenter.resetForUnauthenticated();
+    }
+    if (action === "dispose") {
+      presenter.dispose();
+    }
+    const before = presenter.getSnapshot().neatQueuePresentationDialogState;
+    await act(async () => {
+      pending.resolve();
+      await pending.promise;
+    });
+    expect(presenter.getSnapshot().neatQueuePresentationDialogState).toEqual(before);
+    presenter.dispose();
+  });
+
+  it.each(["resolve", "reject"] as const)("ignores an old save that may %s after reset and reopen", async (outcome) => {
+    const { presenter, service } = aHarness({});
+    const pending = createDeferredPromise();
+    vi.spyOn(service, "editSeries").mockImplementationOnce(async () => {
+      await pending.promise;
+      if (outcome === "reject") {
+        throw new Error("Stale save error");
+      }
+    });
+    presenter.openNeatQueuePresentationDialog("source", "Queue");
+    await waitFor(() => {
+      expect(presenter.getNeatQueuePresentationDialog()?.isLoading).toBe(false);
+    });
+    presenter.updateNeatQueueTitle("Old edit");
+    presenter.saveNeatQueuePresentation();
+    presenter.resetForUnauthenticated();
+    presenter.openNeatQueuePresentationDialog("source", "Queue");
+    await waitFor(() => {
+      expect(presenter.getNeatQueuePresentationDialog()?.isLoading).toBe(false);
+    });
+    presenter.updateNeatQueueTitle("New edit");
+    await act(async () => {
+      pending.resolve();
+      await pending.promise;
+    });
+    expect(presenter.getNeatQueuePresentationDialog()).toMatchObject({
+      title: "New edit",
+      canSave: true,
+      isSaving: false,
+      errorMessage: null,
+    });
     presenter.dispose();
   });
 

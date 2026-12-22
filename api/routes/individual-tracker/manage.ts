@@ -54,6 +54,8 @@ import {
 import type { LogService } from "../../services/log/types";
 import type { CreateTrackerOptions } from "../../services/individual-tracker/types";
 import { selectedPlayerTrackerId, toTracker } from "../../individual-tracker/mapper";
+import { hasSourceReference } from "../../individual-tracker/source-reference";
+import { parseTrackerPathParams } from "../../individual-tracker/tracker-path-params";
 import { resolveSeriesSeed } from "../../individual-tracker/series-seed";
 import { assertDoOk, startTrackerDoWithImport, trackerDoStub } from "../../individual-tracker/start-tracker-do";
 import type { RoutesRegisterHandler } from "../base/types";
@@ -676,7 +678,7 @@ export const trackerManageRoutesRegisterHandler: RoutesRegisterHandler = (router
         return auth.response;
       }
 
-      const parsedParams = parsePathParams(request.params, trackerParamsSchema, "Invalid tracker id");
+      const parsedParams = parseTrackerPathParams(request.params);
       if (!parsedParams.success) {
         return parsedParams.response;
       }
@@ -688,7 +690,16 @@ export const trackerManageRoutesRegisterHandler: RoutesRegisterHandler = (router
       }
 
       try {
-        await individualTrackerService.getOwnedTracker(auth.session.userId, trackerId);
+        try {
+          await individualTrackerService.getOwnedTracker(auth.session.userId, trackerId);
+        } catch (error) {
+          if (
+            !(error instanceof TrackerNotFoundError) ||
+            !(await hasSourceReference(env, auth.session.userId, trackerId))
+          ) {
+            throw error;
+          }
+        }
         const editBody: EditSeriesRequest = {};
         if (parsed.data.titleOverride !== undefined) {
           editBody.titleOverride = parsed.data.titleOverride;

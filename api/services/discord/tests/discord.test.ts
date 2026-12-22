@@ -476,18 +476,21 @@ describe("DiscordService", () => {
         data: {
           ...modalSubmitInteraction.data,
           components: [
-            { type: ComponentType.TextDisplay },
+            { id: 1, type: ComponentType.TextDisplay },
             {
+              id: 2,
               type: ComponentType.Label,
-              component: { type: ComponentType.TextInput, custom_id: "first", value: "Hello" },
+              component: { id: 3, type: ComponentType.TextInput, custom_id: "first", value: "Hello" },
             },
             {
+              id: 4,
               type: ComponentType.Label,
-              component: { type: ComponentType.Checkbox, custom_id: "checkbox", value: true },
+              component: { id: 5, type: ComponentType.Checkbox, custom_id: "checkbox", value: true },
             },
             {
+              id: 6,
               type: ComponentType.Label,
-              component: { type: ComponentType.TextInput, custom_id: "second", value: "World" },
+              component: { id: 7, type: ComponentType.TextInput, custom_id: "second", value: "World" },
             },
           ],
         },
