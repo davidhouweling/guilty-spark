@@ -135,6 +135,7 @@ export interface EditSeriesRequest {
   readonly titleOverride?: string | null;
   readonly subtitleOverride?: string | null;
   readonly teamNames?: readonly { readonly id: number; readonly name: string | null }[];
+  readonly teamColors?: readonly { readonly id: number; readonly color: string | null }[];
   readonly teams?: readonly ManualSeriesTeamForm[];
 }
 

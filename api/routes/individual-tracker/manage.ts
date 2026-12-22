@@ -713,6 +713,9 @@ export const trackerManageRoutesRegisterHandler: RoutesRegisterHandler = (router
         if (parsed.data.teamNames !== undefined) {
           editBody.teamNames = parsed.data.teamNames;
         }
+        if (parsed.data.teamColors !== undefined) {
+          editBody.teamColors = parsed.data.teamColors;
+        }
         await editSeriesDo(env, auth.session.userId, trackerId, editBody);
       } catch (error) {
         if (error instanceof TrackerNotFoundError) {

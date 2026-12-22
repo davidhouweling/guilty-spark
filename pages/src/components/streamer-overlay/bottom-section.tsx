@@ -51,7 +51,7 @@ function BottomSectionComponent({
       {showTicker && currentMatchGroup != null && (
         <InformationTicker
           currentMatchGroup={currentMatchGroup}
-          teamColors={teamColors}
+          teamColors={currentMatchGroup.teamColors ?? teamColors}
           onScrollComplete={onScrollComplete}
         />
       )}

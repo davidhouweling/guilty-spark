@@ -7,6 +7,7 @@ import type { SeriesDetailState } from "../../../controllers/series-detail/types
 import { StatsDetailController } from "../../../controllers/stats/stats-detail-controller";
 import { ComponentLoaderStatus } from "../../component-loader/component-loader";
 import { getTeamColorOrDefault } from "../../team-colors/team-colors";
+import type { TeamColor } from "../../team-colors/team-colors";
 import type { MatchAnalyticsService } from "../../../services/stats/match-analytics-types";
 import type { SeriesMatchesService } from "../../../services/series-matches/types";
 import type {
@@ -18,6 +19,7 @@ import type {
   ViewerTimelineItem,
 } from "../viewer/types";
 import { SeriesDetailStatsViewModelPresenter } from "../../series-stats/series-detail-stats-view-model-presenter";
+import { resolveDetailTeamColors, resolveMatchTeamSlots } from "../series-team-colors";
 import type { SeriesMatchAnalyticsState } from "../../series-stats/types";
 import { projectStandaloneMatchStats } from "./standalone-match-stats";
 import type { MatchStatsState } from "./individual-tracker-overlay-presenter";
@@ -242,14 +244,20 @@ export class OverlayPagePresenter {
           context: { ...state.data.context, title: series.title, subtitle: series.subtitle },
         },
         state.analyticsByMatchId,
+        {
+          teamColors: resolveDetailTeamColors(
+            series,
+            state.data.matches.results.flatMap((result) => (result.status === "resolved" ? [result.detail] : [])),
+          ),
+        },
       ),
     };
   }
 
-  public present(snapshot: OverlayPageSnapshot): OverlayPageViewModel {
+  public present(snapshot: OverlayPageSnapshot, timeline: readonly ViewerTimelineItem[] = []): OverlayPageViewModel {
     const matchStatsState =
       snapshot.selectedMatchId == null ? null : (snapshot.matchStatsByMatchId.get(snapshot.selectedMatchId) ?? null);
-    const panel = this.toMatchStatsPanelState(snapshot.selectedMatchId, matchStatsState);
+    const panel = this.presentMatchPanel(snapshot, matchStatsState, timeline);
 
     return {
       selectedMatchId: snapshot.selectedMatchId,
@@ -258,6 +266,53 @@ export class OverlayPagePresenter {
       matchStatsPanelState:
         panel?.status === "loaded" ? { ...panel, rosterNotices: this.presentMatchRosterNotices(snapshot) } : panel,
     };
+  }
+
+  private presentMatchPanel(
+    snapshot: OverlayPageSnapshot,
+    matchState: MatchStatsState | null,
+    timeline: readonly ViewerTimelineItem[],
+  ): MatchDetailsState | null {
+    const panel = this.toMatchStatsPanelState(snapshot.selectedMatchId, matchState);
+    if (panel?.status !== "loaded" || matchState?.status !== "condensed") {
+      return panel;
+    }
+    const item = timeline.find(
+      (entry) => entry.type === "series" && entry.series.matches.some((match) => match.matchId === panel.matchId),
+    );
+    if (item?.type !== "series" || item.series.teamColors == null) {
+      return panel;
+    }
+    const seriesState = snapshot.seriesDetailsById.get(item.series.id);
+    if (seriesState?.status !== "loaded") {
+      return panel;
+    }
+    const details = seriesState.data.matches.results.flatMap((result) =>
+      result.status === "resolved" ? [result.detail] : [],
+    );
+    const slots = resolveMatchTeamSlots(item.series, matchState.detail, details);
+    if (slots.size !== 2) {
+      return panel;
+    }
+    const teamColors: TeamColor[] = [];
+    for (const [teamId, slot] of slots) {
+      const color = item.series.teamColors.at(slot);
+      if (color == null) {
+        return panel;
+      }
+      teamColors[teamId] = color;
+    }
+    const scoreProgression = seriesState.analyticsByMatchId.get(panel.matchId)?.scoreProgression?.data;
+    const scoreProgressionViewData =
+      scoreProgression == null
+        ? panel.scoreProgressionViewData
+        : this.statsDetailController.mapMatchDetailToAnalytics(matchState.detail, {
+            killMatrix: null,
+            scoreProgression,
+            teamColors,
+            teamSize: panel.data[0]?.players.length ?? null,
+          }).scoreProgressionViewData;
+    return { ...panel, teamColors, scoreProgressionViewData };
   }
 
   private presentMatchRosterNotices(snapshot: OverlayPageSnapshot): readonly string[] {

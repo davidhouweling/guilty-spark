@@ -25,6 +25,7 @@ interface TickerMatchGroup {
   readonly matchIndex: number; // -1 for series
   readonly label: string;
   readonly rows: TickerStatRow[];
+  readonly teamColors?: TeamColor[] | undefined;
   readonly hasUnavailableMedals?: boolean;
 }
 

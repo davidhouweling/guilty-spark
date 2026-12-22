@@ -10,7 +10,9 @@ import { createStreamerOverlaySection } from "../create";
 import type { StreamerOverlayProps } from "../create";
 
 vi.mock("../../information-ticker/information-ticker", () => ({
-  InformationTicker: (): React.ReactNode => <div data-testid="information-ticker">Information Ticker</div>,
+  InformationTicker: ({ teamColors }: { teamColors: TeamColor[] }): React.ReactNode => (
+    <div data-testid="information-ticker">{teamColors[0]?.hex}</div>
+  ),
 }));
 
 afterEach(() => {
@@ -83,6 +85,19 @@ describe("StreamerOverlay", () => {
     render(<StreamerOverlaySection {...defaultProps} />);
 
     expect(screen.getByTestId("information-ticker")).toBeInTheDocument();
+  });
+
+  it("uses a ticker group's palette in preference to the overlay palette", () => {
+    const palette = [{ id: "local", name: "Local", hex: "#123456" }];
+    const { rerender } = render(<StreamerOverlaySection {...defaultProps} />);
+    expect(screen.getByTestId("information-ticker")).toHaveTextContent("#0066CC");
+    rerender(
+      <StreamerOverlaySection
+        {...defaultProps}
+        tickerMatchGroups={[{ ...tickerMatchGroups[0], teamColors: palette }]}
+      />,
+    );
+    expect(screen.getByTestId("information-ticker")).toHaveTextContent("#123456");
   });
 
   it("opens panel when tab is clicked", () => {

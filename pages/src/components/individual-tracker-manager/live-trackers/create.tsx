@@ -149,6 +149,9 @@ function LiveTrackersSectionInternal({
               onTeamNameReset={(teamId): void => {
                 controller.resetNeatQueueTeamName(teamId);
               }}
+              onTeamColorChange={(teamId, color): void => {
+                controller.updateNeatQueueTeamColor(teamId, color);
+              }}
               onSave={(): void => {
                 controller.saveNeatQueuePresentation();
               }}

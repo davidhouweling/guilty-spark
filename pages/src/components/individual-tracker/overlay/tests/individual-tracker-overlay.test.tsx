@@ -40,6 +40,10 @@ import { aFakeSeriesMatchesServiceWith } from "../../../../services/series-match
 import containerStyles from "../../../container/container.module.css";
 import { aFakeSeriesDetailWithRosterChanges } from "../../../series-stats/fakes/series-detail-team-swap.fake";
 import { SeriesDetailStatsViewModelPresenter } from "../../../series-stats/series-detail-stats-view-model-presenter";
+import { StatsPanel } from "../../viewer/stats-panel";
+import { getTeamColorOrDefault } from "../../../team-colors/team-colors";
+import { ComponentLoaderStatus } from "../../../component-loader/component-loader";
+import type { TeamColor } from "../../../team-colors/team-colors";
 
 function aRenderModel(
   overrides?: Parameters<typeof aFakeTrackerViewStateWith>[0],
@@ -172,6 +176,30 @@ function installTeamDetailsSwapSpy(): {
 }
 
 describe("IndividualTrackerOverlay", () => {
+  it("renders selected-match local colors in player rows and kill matrix", async () => {
+    const state = aFakeCondensedMatchStatsWith("m1");
+    const colors: TeamColor[] = [];
+    colors[7] = getTeamColorOrDefault("cerise", 0);
+    colors[19] = getTeamColorOrDefault("jade", 1);
+    const analytics = new StatsDetailController().mapMatchDetailToAnalytics(state.detail, {
+      killMatrix: { "1234567890:9876543210": { count: 2, perfects: 0 } },
+      scoreProgression: null,
+      teamColors: colors,
+      teamSize: 1,
+    });
+    const { container } = render(
+      <StatsPanel
+        match={null}
+        state={{ ...state.panel, ...analytics, killMatrixStatus: ComponentLoaderStatus.LOADED, teamColors: colors }}
+      />,
+    );
+    expect(container.querySelector('tr[style*="--row-color: #C43AAC"]')).toBeInTheDocument();
+    expect(container.querySelector('tr[style*="--row-color: #8AFFBE"]')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: "Kill Matrix" }));
+    expect(container.querySelector('[style*="--row-team-color: #C43AAC"]')).toBeInTheDocument();
+    expect(container.querySelector('[style*="--col-team-color: #8AFFBE"]')).toBeInTheDocument();
+  });
+
   it("shows shared inferred changes on a selected series match", async () => {
     const data = aFakeSeriesDetailWithRosterChanges();
     const store = new OverlayPageStore();

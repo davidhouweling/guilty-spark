@@ -25,6 +25,8 @@ export interface NeatQueuePresentationTeam {
   readonly name: string;
   readonly initialName: string;
   readonly isReset: boolean;
+  readonly color: string | null;
+  readonly initialColor: string | null;
 }
 
 export interface NeatQueuePresentationDialogState {
@@ -54,7 +56,7 @@ export interface NeatQueuePresentationDialogProps {
   readonly hasActiveSeries: boolean;
   readonly title: string;
   readonly subtitle: string;
-  readonly teams: readonly { readonly id: number; readonly name: string }[];
+  readonly teams: readonly { readonly id: number; readonly name: string; readonly color: string | null }[];
   readonly errorMessage: string | null;
 }
 
@@ -84,5 +86,6 @@ export interface LiveTrackersSectionController extends LiveTrackersController {
   resetNeatQueueSubtitle: LiveTrackersPresenter["resetNeatQueueSubtitle"];
   updateNeatQueueTeamName: LiveTrackersPresenter["updateNeatQueueTeamName"];
   resetNeatQueueTeamName: LiveTrackersPresenter["resetNeatQueueTeamName"];
+  updateNeatQueueTeamColor: LiveTrackersPresenter["updateNeatQueueTeamColor"];
   saveNeatQueuePresentation: LiveTrackersPresenter["saveNeatQueuePresentation"];
 }

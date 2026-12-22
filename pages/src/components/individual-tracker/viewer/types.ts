@@ -40,6 +40,8 @@ export interface ViewerSeriesTab {
   readonly guildIconUrl?: string | null;
   readonly isActive: boolean;
   readonly teams: readonly ViewerSeriesTeam[];
+  readonly teamColors?: readonly TeamColor[] | undefined;
+  readonly detailTeamColors?: readonly TeamColor[] | undefined;
   readonly seriesOverview: Pick<SeriesOverviewProps, "score" | "matches" | "teams">;
   readonly preSeriesTableData?: ViewerPreSeriesTableData;
   readonly matchBackgroundUrls: readonly string[];
@@ -84,6 +86,7 @@ export interface ViewerSeriesTeamPlayer {
 export interface ViewerSeriesTeam {
   readonly id: number;
   readonly name: string;
+  readonly color?: string | undefined;
   readonly players: readonly ViewerSeriesTeamPlayer[];
 }
 
@@ -144,6 +147,7 @@ export type MatchDetailsState =
       readonly startTime: string;
       readonly endTime: string;
       readonly data: MatchStatsData[];
+      readonly teamColors?: readonly TeamColor[] | undefined;
       readonly hasUnavailableTickerMedals?: boolean | undefined;
       readonly rosterNotices?: readonly string[] | undefined;
       readonly killMatrixPivotData: KillMatrixPivotData;

@@ -5406,6 +5406,12 @@ describe("IndividualTrackerDO", () => {
       vi.spyOn(services.haloService, "getMapThumbnailUrlStrict").mockResolvedValue(null);
       await individualTrackerDO.fetch(followRequest());
       await individualTrackerDO.fetch(
+        new Request("http://do/edit-series", {
+          method: "PATCH",
+          body: JSON.stringify({ teamColors: [{ id: 0, color: "mint" }] }),
+        }),
+      );
+      await individualTrackerDO.fetch(
         new Request("http://do/followed-terminal", {
           method: "POST",
           body: JSON.stringify({ ...source, status, knownResultsIncomplete: false }),
@@ -5422,6 +5428,8 @@ describe("IndividualTrackerDO", () => {
       );
 
       expect(view.state?.hasRecentCompletedSeries).toBe(false);
+      expect(view.state?.series[0]?.teams).toMatchObject([{ id: 0, color: "mint" }]);
+      expect(retained?.[0]?.followedSource?.teamColorOverrides).toEqual([{ id: 0, color: "mint" }]);
       expect(resumeResponse.status).toBe(422);
       expect(storagePutSpy).not.toHaveBeenCalled();
       expect(state.completedSeries).toEqual(retained);
@@ -5636,7 +5644,7 @@ describe("IndividualTrackerDO", () => {
       expect(storageSetAlarmSpy).toHaveBeenCalledTimes(4);
     });
 
-    it("keeps local names across substitutions and resets them to the latest source values", async () => {
+    it("keeps local names and colors across substitutions and resets them independently", async () => {
       const state = aFakeIndividualTrackerInternalStateWith({ status: "active" });
       storageGetSpy.mockResolvedValue(state);
       const snapshot = vi
@@ -5652,10 +5660,14 @@ describe("IndividualTrackerDO", () => {
               titleOverride: "Caster title",
               subtitleOverride: "Caster subtitle",
               teamNames: [{ id: 0, name: "Custom" }],
+              teamColors: [{ id: 0, color: "mint" }],
             }),
           )
         ).status,
       ).toBe(200);
+      expect(lastPersistedState(storagePutSpy).activeSeries?.followedSource?.teamColorOverrides).toEqual([
+        { id: 0, color: "mint" },
+      ]);
       snapshot.mockResolvedValue({
         ...source,
         matchIds: [],
@@ -5666,15 +5678,35 @@ describe("IndividualTrackerDO", () => {
       expect(state.activeSeries).toMatchObject({
         title: "Caster title",
         subtitle: "Caster subtitle",
-        teams: [{ id: 0, name: "Custom", players: [{ xboxId: "456", gamertag: "Substitute" }] }],
+        teams: [{ id: 0, name: "Custom", color: "mint", players: [{ xboxId: "456", gamertag: "Substitute" }] }],
       });
+      const currentView: IndividualTrackerViewStateResponse = await (
+        await individualTrackerDO.fetch(new Request("http://do/view-state"))
+      ).json();
+      expect(currentView.state?.activeSeriesContext?.teams).toMatchObject([{ id: 0, color: "mint" }]);
+      expect(source.teams[0]).not.toHaveProperty("color");
+      snapshot.mockResolvedValue({ ...source, matchIds: [], teams: [] });
+      await individualTrackerDO.alarm();
+      snapshot.mockResolvedValue({
+        ...source,
+        matchIds: [],
+        teams: [{ id: 0, name: "Updated source", players: [{ xboxId: "456", gamertag: "Substitute" }] }],
+      });
+      await individualTrackerDO.alarm();
+      expect(state.activeSeries?.teams).toMatchObject([{ id: 0, color: "mint" }]);
       expect(
         (
           await individualTrackerDO.fetch(
-            edit({ titleOverride: null, subtitleOverride: null, teamNames: [{ id: 0, name: null }] }),
+            edit({
+              titleOverride: null,
+              subtitleOverride: null,
+              teamNames: [{ id: 0, name: null }],
+              teamColors: [{ id: 0, color: null }],
+            }),
           )
         ).status,
       ).toBe(200);
+      expect(lastPersistedState(storagePutSpy).activeSeries?.followedSource?.teamColorOverrides).toEqual([]);
       expect(state.activeSeries).toMatchObject({
         title: "Series",
         subtitle: "Guild",
@@ -5685,8 +5717,31 @@ describe("IndividualTrackerDO", () => {
       expect(state.activeSeries?.teams).toEqual([{ id: 0, name: "New name", players: [] }]);
     });
 
+    it("restores local team colors from persisted state after a new object is created", async () => {
+      const state = aFakeIndividualTrackerInternalStateWith({ status: "active" });
+      storageGetSpy.mockImplementation(async () =>
+        Promise.resolve(
+          storagePutSpy.mock.calls.length === 0 ? state : structuredClone(lastPersistedState(storagePutSpy)),
+        ),
+      );
+      vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue({ ...source, matchIds: [] });
+      await individualTrackerDO.fetch(followRequest());
+      await individualTrackerDO.fetch(
+        new Request("http://do/edit-series", {
+          method: "PATCH",
+          body: JSON.stringify({ teamColors: [{ id: 0, color: "jade" }] }),
+        }),
+      );
+      const restarted = new IndividualTrackerDO(mockState, env, () => services, aFakeWebSocketHibernationAdapter());
+      await restarted.alarm();
+      const view: IndividualTrackerViewStateResponse = await (
+        await restarted.fetch(new Request("http://do/view-state"))
+      ).json();
+      expect(view.state?.activeSeriesContext?.teams).toMatchObject([{ id: 0, color: "jade" }]);
+    });
+
     it("rejects roster edits and unknown or duplicate source team IDs without changing the followed series", async () => {
-      expect.assertions(7);
+      expect.assertions(15);
       const state = aFakeIndividualTrackerInternalStateWith();
       storageGetSpy.mockResolvedValue(state);
       vi.spyOn(services.liveTrackerService, "getObserverSnapshot").mockResolvedValue(source);
@@ -5701,6 +5756,15 @@ describe("IndividualTrackerDO", () => {
             { id: 0, name: null },
           ],
         },
+        { titleOverride: "Changed", teamColors: [{ id: 99, color: "mint" }] },
+        { teamColors: [{ id: 0, color: "invalid" }] },
+        {
+          teamColors: [
+            { id: 0, color: "mint" },
+            { id: 0, color: null },
+          ],
+        },
+        { teamColors: [] },
       ]) {
         const response = await individualTrackerDO.fetch(
           new Request("http://do/edit-series", { method: "PATCH", body: JSON.stringify(body) }),
@@ -7957,6 +8021,15 @@ describe("IndividualTrackerDO", () => {
       storageGetSpy.mockResolvedValue(aFakeIndividualTrackerInternalStateWith({ activeSeries: anActiveSeries() }));
 
       const response = await individualTrackerDO.fetch(editSeriesRequest({ teamNames: [{ id: 0, name: "Custom" }] }));
+
+      expect(response.status).toBe(400);
+      expect(storagePutSpy).not.toHaveBeenCalled();
+    });
+
+    it("rejects followed team color overrides for a manual series", async () => {
+      storageGetSpy.mockResolvedValue(aFakeIndividualTrackerInternalStateWith({ activeSeries: anActiveSeries() }));
+
+      const response = await individualTrackerDO.fetch(editSeriesRequest({ teamColors: [{ id: 0, color: "mint" }] }));
 
       expect(response.status).toBe(400);
       expect(storagePutSpy).not.toHaveBeenCalled();

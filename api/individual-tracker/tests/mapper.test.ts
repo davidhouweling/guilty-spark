@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { IndividualTrackerViewState } from "@guilty-spark/shared/contracts/durable-objects/individual-tracker/management";
+import type { TrackerSeriesTeam } from "@guilty-spark/shared/contracts/individual-tracker/view";
 import { toTracker, toTrackerView } from "../mapper";
 
 const row = {
@@ -54,6 +55,23 @@ describe("toTrackerView", () => {
 
     expect(view.series[0]?.plannedMaps).toEqual([{ mode: "Slayer", map: "Live Fire" }]);
     expect(view.activeSeriesContext?.plannedMaps).toEqual([{ mode: "Slayer", map: "Live Fire" }]);
+  });
+
+  it("preserves local team colors on series groups and active series context", () => {
+    const state = aViewState();
+    const { activeSeriesContext } = state;
+    if (activeSeriesContext == null) {
+      throw new Error("Expected active series context");
+    }
+
+    const teams: TrackerSeriesTeam[] = [{ id: 7, name: "Team", players: [], color: "jade" }];
+    state.series = state.series.map((series) => ({ ...series, teams }));
+    state.activeSeriesContext = { ...activeSeriesContext, teams };
+
+    const view = toTrackerView(row, state);
+
+    expect(view.series[0]?.teams).toMatchObject(teams);
+    expect(view.activeSeriesContext?.teams).toMatchObject(teams);
   });
 
   it.each([

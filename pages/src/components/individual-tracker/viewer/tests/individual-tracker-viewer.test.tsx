@@ -20,6 +20,7 @@ import { aFakeViewerSeriesDetailWith } from "../fakes/series-detail.fake";
 import { aFakeSeriesDetailWithRosterChanges } from "../../../series-stats/fakes/series-detail-team-swap.fake";
 import { SeriesDetailStatsViewModelPresenter } from "../../../series-stats/series-detail-stats-view-model-presenter";
 import { StatsDetailController } from "../../../../controllers/stats/stats-detail-controller";
+import { getTeamColorOrDefault } from "../../../team-colors/team-colors";
 
 vi.mock("react-time-ago", () => ({
   default: ({ date }: { date: Date }): React.ReactNode => <span>{date.toISOString()}</span>,
@@ -46,10 +47,11 @@ function renderViewer(
   canManage = true,
   expandedEntryKeys: ReadonlySet<string> = new Set(),
   entryStates: ReadonlyMap<string, ViewerEntryState> = new Map(),
+  renderModel = aModel(view),
 ): void {
   render(
     <IndividualTrackerViewer
-      renderModel={aModel(view)}
+      renderModel={renderModel}
       connectionStatus={connectionStatus}
       expandedEntryKeys={expandedEntryKeys}
       entryStates={entryStates}
@@ -65,6 +67,72 @@ function renderViewer(
 describe("IndividualTrackerViewer", () => {
   afterEach(() => {
     cleanup();
+  });
+
+  it("uses source-order colors for pre-match roster rows", () => {
+    const view = aFakeTrackerViewStateWith({
+      hasActiveSeries: true,
+      matches: [],
+      series: [],
+      activeSeriesContext: {
+        title: "Series",
+        subtitle: null,
+        teams: [
+          {
+            id: 8,
+            name: "Alpha",
+            color: "jade",
+            players: [{ xboxId: "1", discordId: null, discordName: null, gamertag: "AlphaPlayer" }],
+          },
+          {
+            id: 9,
+            name: "Beta",
+            players: [{ xboxId: "2", discordId: null, discordName: null, gamertag: "BetaPlayer" }],
+          },
+        ],
+      },
+    });
+    const model = aModel(view);
+    const series = model.timeline.find((item) => item.type === "series");
+    if (series?.type !== "series") {
+      throw new Error("Expected series");
+    }
+    renderViewer(view, "connected", true, new Set([`series:${series.series.id}`]));
+    expect(screen.getByRole("row", { name: /AlphaPlayer/ })).toHaveStyle("--row-color: #8AFFBE");
+    expect(screen.getByRole("row", { name: /BetaPlayer/ })).toHaveStyle(`--row-color: ${model.teamColors[1].hex}`);
+  });
+
+  it("uses identity-mapped detail colors for expanded series stats", () => {
+    const view = aFakeTrackerViewStateWith({
+      matches: [aFakeTrackerMatchSummaryWith({ matchId: "m1" }), aFakeTrackerMatchSummaryWith({ matchId: "m2" })],
+      series: [aFakeTrackerSeriesGroupWith({ id: "s1", matchIds: ["m1", "m2"] })],
+    });
+    const data = aFakeViewerSeriesDetailWith(["m1", "m2"]);
+    const state: ViewerEntryState = {
+      kind: "series",
+      state: { status: "loaded", seriesId: "s1", data, analyticsByMatchId: new Map() },
+    };
+    const model = aModel(view);
+    const timeline = model.timeline.map((item) =>
+      item.type === "series"
+        ? {
+            ...item,
+            series: {
+              ...item.series,
+              teamColors: [getTeamColorOrDefault("jade", 0), getTeamColorOrDefault("cerise", 1)],
+              detailTeamColors: [getTeamColorOrDefault("cerise", 1), getTeamColorOrDefault("jade", 0)],
+            },
+          }
+        : item,
+    );
+    renderViewer(view, "connected", true, new Set(["series:s1"]), new Map([["series:s1", state]]), {
+      ...model,
+      timeline,
+    });
+    const rows = screen.getAllByRole("row");
+    expect(rows.some((row) => row.style.getPropertyValue("--row-color") === "#C43AAC")).toBe(true);
+    expect(rows.some((row) => row.style.getPropertyValue("--row-color") === "#8AFFBE")).toBe(true);
+    expect(rows.find((row) => row.textContent.includes("Spartan One"))).toHaveStyle("--row-color: #C43AAC");
   });
 
   it.each([true, false])("keeps shared roster notices in expanded managed/public series: %s", (canManage) => {

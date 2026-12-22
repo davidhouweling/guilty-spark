@@ -7,7 +7,7 @@ import type {
 import type { LiveTrackerMap } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/maps";
 import type { LiveTrackerTerminalObserverSnapshot } from "@guilty-spark/shared/contracts/durable-objects/live-tracker/observer-snapshot";
 import type { SeriesQueueIdentity } from "@guilty-spark/shared/contracts/durable-objects/individual-tracker/nudge";
-import type { TrackerImportResult } from "@guilty-spark/shared/contracts/individual-tracker/tracker";
+import type { SeriesTeamColor, TrackerImportResult } from "@guilty-spark/shared/contracts/individual-tracker/tracker";
 import type { IndividualTrackerDoState } from "@guilty-spark/shared/contracts/durable-objects/individual-tracker/lifecycle";
 import type { IndividualTrackerStatus } from "../../services/database/types/individual_trackers";
 
@@ -87,6 +87,7 @@ export interface SeriesTeam {
   id: number;
   name: string;
   players: SeriesPlayer[];
+  color?: SeriesTeamColor | undefined;
 }
 
 export interface ActiveSeries {
@@ -98,6 +99,7 @@ export interface ActiveSeries {
         sourceSubtitle: string | null;
         sourceTeamNames: { id: number; name: string }[];
         teamNameOverrides: { id: number; name: string }[];
+        teamColorOverrides?: { id: number; color: SeriesTeamColor }[] | undefined;
         // Session-scoped lookup failures exclude match hydration and personal polling.
         consecutiveLookupFailures?: number | undefined;
         terminalSnapshot?: LiveTrackerTerminalObserverSnapshot | undefined;

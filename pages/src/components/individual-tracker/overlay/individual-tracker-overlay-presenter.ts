@@ -8,7 +8,7 @@ import type { MatchDetail } from "@guilty-spark/shared/contracts/stats/detail";
 import type { StreamerViewSettings } from "@guilty-spark/shared/individual-tracker/streamer-view-settings";
 import { summarizeSeriesOutcome } from "@guilty-spark/shared/halo/match-enrichment";
 import { StatsDetailController } from "../../../controllers/stats/stats-detail-controller";
-import { getTeamColorOrDefault } from "../../team-colors/team-colors";
+import { getTeamColor, getTeamColorOrDefault } from "../../team-colors/team-colors";
 import type { TeamColor } from "../../team-colors/team-colors";
 import type { TickerMatchGroup, TickerStatRow } from "../../information-ticker/information-ticker";
 import type { MatchStatsValues } from "../../../controllers/stats/types";
@@ -32,6 +32,7 @@ import {
 import haloTrophyIconPng from "../../../assets/halo-trophy-icon.png";
 import { timeAgo } from "../../../services/time-ago";
 import { projectSeriesTicker } from "../../../controllers/stats/series-ticker-projection";
+import { resolveMatchTeamSlots, resolveSeriesTeamSlots } from "../series-team-colors";
 import type {
   IndividualTrackerOverlayViewModel,
   OverlayDisplaySettings,
@@ -451,11 +452,12 @@ export class IndividualTrackerOverlayPresenter {
       const seriesLabel = activeSeries.title || "Series Info";
       const rows: TickerStatRow[] = [];
 
-      for (const team of activeSeries.teams) {
+      for (const [index, team] of activeSeries.teams.entries()) {
         for (const player of team.players) {
           rows.push({
             type: "player",
             teamId: team.id,
+            ...(activeSeries.teamColors != null ? { teamColorIndex: index } : {}),
             discordName: player.discordName,
             gamertag: player.gamertag,
             name: player.discordName ?? player.gamertag,
@@ -507,6 +509,14 @@ export class IndividualTrackerOverlayPresenter {
       activeSeries,
       streamerSettings?.styleFlags?.colorMode === "observer",
     );
+    const fallbackColors =
+      activeSeries?.teamColors == null
+        ? teamColors
+        : this.getTeamColors(
+            renderModel,
+            { ...activeSeries, teams: activeSeries.teams.map((team) => ({ ...team, color: undefined })) },
+            streamerSettings?.styleFlags?.colorMode === "observer",
+          );
     const showTicker = this.getShowTicker(streamerSettings, activeSeries, displaySettings.showTicker);
     const hasActiveSeriesRosterPlayers = activeSeries?.teams.some((team) => team.players.length > 0) ?? false;
     const matchmakingSummaryScore = this.getMatchmakingSummaryScore(
@@ -533,9 +543,23 @@ export class IndividualTrackerOverlayPresenter {
     };
     const seriesStatsTickerGroup =
       activeSeries != null
-        ? this.buildSeriesStatsTickerGroup(options.seriesDetailsById ?? new Map(), activeSeries, tickerFilterOptions)
+        ? this.buildSeriesStatsTickerGroup(
+            options.seriesDetailsById ?? new Map(),
+            activeSeries,
+            tickerFilterOptions,
+            teamColors,
+            fallbackColors,
+          )
         : null;
-    const matchTickerGroups = this.buildTickerGroups(options.matchStatsByMatchId, trimmedTabs, tickerFilterOptions);
+    const matchTickerGroups = this.buildTickerGroups(
+      options.matchStatsByMatchId,
+      trimmedTabs,
+      tickerFilterOptions,
+      activeSeries,
+      teamColors,
+      fallbackColors,
+      options.seriesDetailsById ?? new Map(),
+    );
     const loadedTickerGroups =
       seriesStatsTickerGroup != null ? [seriesStatsTickerGroup, ...matchTickerGroups] : matchTickerGroups;
     const tickerMatchGroups =
@@ -671,14 +695,14 @@ export class IndividualTrackerOverlayPresenter {
     }
 
     if (isObserverColorMode) {
-      return renderModel.teamColors.slice(0, 2);
+      return this.applySeriesColors(activeSeries, renderModel.teamColors.slice(0, 2));
     }
 
     const [playerTeamColor, enemyTeamColor] = renderModel.teamColors;
 
     // If no active series or no teams, use colors as-is (player perspective for matchmaking)
     if (activeSeries == null || activeSeries.teams.length < 2) {
-      return [playerTeamColor, enemyTeamColor];
+      return this.applySeriesColors(activeSeries, [playerTeamColor, enemyTeamColor]);
     }
 
     // Find which team the tracked player is on
@@ -690,19 +714,30 @@ export class IndividualTrackerOverlayPresenter {
 
     // If player not found in series, use colors as-is
     if (trackedPlayerTeamId == null) {
-      return [playerTeamColor, enemyTeamColor];
+      return this.applySeriesColors(activeSeries, [playerTeamColor, enemyTeamColor]);
     }
 
     // Map player perspective colors to actual team positions
     // If player is on team 0, playerTeamColor goes to team 0
     // If player is on team 1, playerTeamColor goes to team 1, enemyTeamColor to team 0
-    return trackedPlayerTeamId === 0 ? [playerTeamColor, enemyTeamColor] : [enemyTeamColor, playerTeamColor];
+    return this.applySeriesColors(
+      activeSeries,
+      trackedPlayerTeamId === activeSeries.teams[0]?.id
+        ? [playerTeamColor, enemyTeamColor]
+        : [enemyTeamColor, playerTeamColor],
+    );
+  }
+
+  private applySeriesColors(series: ViewerSeriesTab | null, colors: readonly TeamColor[]): TeamColor[] {
+    return colors.map((color, index) => getTeamColor(series?.teams[index]?.color ?? "") ?? color);
   }
 
   private buildSeriesStatsTickerGroup(
     seriesDetailsById: ReadonlyMap<string, ViewerSeriesDetailsState>,
     activeSeries: ViewerSeriesTab,
     filterOptions: TickerFilterOptions,
+    teamColors: TeamColor[],
+    fallbackColors: readonly TeamColor[],
   ): TickerMatchGroup | null {
     const state = seriesDetailsById.get(activeSeries.id);
     if (state?.status !== "loaded") {
@@ -735,7 +770,13 @@ export class IndividualTrackerOverlayPresenter {
       ),
     ];
 
-    const rowsWithColorSlots = this.applyTickerColorSlots(rows, filterOptions);
+    const details = state.data.matches.results.flatMap((result) =>
+      result.status === "resolved" ? [result.detail] : [],
+    );
+    const resolvedSlots =
+      activeSeries.teamColors == null ? new Map<number, number>() : resolveSeriesTeamSlots(activeSeries, details);
+    const slots = rows.every((row) => resolvedSlots.has(row.teamId)) ? resolvedSlots : new Map<number, number>();
+    const rowsWithColorSlots = this.applySourceTickerSlots(this.applyTickerColorSlots(rows, filterOptions), slots);
     const filteredRows = this.filterRowsForTrackedPlayer(rowsWithColorSlots, filterOptions);
     if (filteredRows.length === 0) {
       return null;
@@ -745,6 +786,7 @@ export class IndividualTrackerOverlayPresenter {
       matchIndex: -1,
       label: "Series Stats",
       rows: filteredRows,
+      ...(activeSeries.teamColors != null ? { teamColors: slots.size === 2 ? teamColors : [...fallbackColors] } : {}),
       hasUnavailableMedals: filteredRows.some(
         (row) => "hasUnavailableMedals" in row && row.hasUnavailableMedals === true,
       ),
@@ -755,8 +797,17 @@ export class IndividualTrackerOverlayPresenter {
     matchStatsByMatchId: ReadonlyMap<string, MatchStatsState>,
     tabs: readonly OverlayTab[],
     filterOptions: TickerFilterOptions,
+    activeSeries: ViewerSeriesTab | null,
+    teamColors: TeamColor[],
+    fallbackColors: readonly TeamColor[],
+    seriesDetailsById: ReadonlyMap<string, ViewerSeriesDetailsState>,
   ): TickerMatchGroup[] {
     const groups: TickerMatchGroup[] = [];
+    const state = activeSeries == null ? undefined : seriesDetailsById.get(activeSeries.id);
+    const details =
+      state?.status === "loaded"
+        ? state.data.matches.results.flatMap((result) => (result.status === "resolved" ? [result.detail] : []))
+        : [];
 
     for (const tab of tabs) {
       if (tab.type !== "match") {
@@ -791,7 +842,14 @@ export class IndividualTrackerOverlayPresenter {
         })),
       ]);
 
-      const rowsWithColorSlots = this.applyTickerColorSlots(rows, filterOptions);
+      const isCustomized = activeSeries?.teamColors != null;
+      const isSeriesMatch = activeSeries?.matches.some((match) => match.matchId === tab.matchId) === true;
+      const resolvedSlots =
+        isCustomized && isSeriesMatch
+          ? resolveMatchTeamSlots(activeSeries, matchState.detail, details)
+          : new Map<number, number>();
+      const slots = rows.every((row) => resolvedSlots.has(row.teamId)) ? resolvedSlots : new Map<number, number>();
+      const rowsWithColorSlots = this.applySourceTickerSlots(this.applyTickerColorSlots(rows, filterOptions), slots);
 
       const filteredRows = this.filterRowsForTrackedPlayer(rowsWithColorSlots, filterOptions);
       if (filteredRows.length === 0) {
@@ -802,6 +860,7 @@ export class IndividualTrackerOverlayPresenter {
         matchIndex: tab.index,
         label: tab.label,
         rows: filteredRows,
+        ...(isCustomized ? { teamColors: slots.size === 2 ? teamColors : [...fallbackColors] } : {}),
         hasUnavailableMedals: filteredRows.some(
           (row) => "hasUnavailableMedals" in row && row.hasUnavailableMedals === true,
         ),
@@ -809,6 +868,16 @@ export class IndividualTrackerOverlayPresenter {
     }
 
     return groups;
+  }
+
+  private applySourceTickerSlots(
+    rows: TickerMatchGroup["rows"],
+    slots: ReadonlyMap<number, number>,
+  ): TickerMatchGroup["rows"] {
+    if (slots.size !== 2) {
+      return rows;
+    }
+    return rows.map((row) => ({ ...row, teamColorIndex: slots.get(row.teamId) ?? row.teamId }));
   }
 
   private getIncludeOnlyTrackedPlayer(
