@@ -80,13 +80,47 @@ jobs:
 
       - name: Build API preview
         working-directory: ./api
-        run: npx wrangler deploy --env=preview --dry-run --outdir=./.wrangler/build
+        run: npx wrangler deploy --config wrangler.jsonc --env=preview --name guilty-spark-preview --dry-run --outdir=./.wrangler/build
+        env:
+          WRANGLER_CI_OVERRIDE_NAME: guilty-spark-preview
 
       - name: Build Pages preview
         run: npm run build:pages
         env:
           CLOUDFLARE_ENV: preview
           PUBLIC_API_HOST: https://guilty-spark-preview.howling-dev.workers.dev
+
+      - name: Verify Pages preview configuration
+        working-directory: ./pages
+        run: |
+          node -e '
+            const config = require("./dist/server/wrangler.json");
+            if (config.name !== "guilty-spark-web-preview") {
+              throw new Error("Pages build did not target the preview Worker.");
+            }
+          '
+
+      - name: Upload API preview secrets
+        working-directory: ./api
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
+          XBOX_PASSWORD: ${{ secrets.XBOX_PASSWORD }}
+          MICROSOFT_CLIENT_SECRET: ${{ secrets.MICROSOFT_CLIENT_SECRET }}
+          SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
+          TOKEN_ENCRYPTION_SECRET: ${{ secrets.TOKEN_ENCRYPTION_SECRET }}
+        run: |
+          # Wrangler secret bulk appends the environment to an explicit --name.
+          node -e '
+            const names = ["DISCORD_TOKEN", "XBOX_PASSWORD", "MICROSOFT_CLIENT_SECRET", "SESSION_SECRET", "TOKEN_ENCRYPTION_SECRET"];
+            const secrets = Object.fromEntries(names.map((name) => {
+              const value = process.env[name];
+              if (!value) throw new Error(`Missing secret: ${name}`);
+              return [name, value];
+            }));
+            process.stdout.write(JSON.stringify(secrets));
+          ' | npx wrangler secret bulk --config wrangler.jsonc --env preview --name guilty-spark
 
       - name: Deploy API preview
         uses: cloudflare/wrangler-action@v4
@@ -95,7 +129,7 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           environment: preview
-          command: deploy --upload-source-maps
+          command: deploy --config wrangler.jsonc --name guilty-spark-preview --upload-source-maps
           vars: |
             DISCORD_APP_ID
             DISCORD_PUBLIC_KEY
@@ -104,13 +138,8 @@ jobs:
             MICROSOFT_TENANT
             MICROSOFT_REDIRECT_URI
             MICROSOFT_SCOPES
-          secrets: |
-            DISCORD_TOKEN
-            XBOX_PASSWORD
-            MICROSOFT_CLIENT_SECRET
-            SESSION_SECRET
-            TOKEN_ENCRYPTION_SECRET
         env:
+          WRANGLER_CI_OVERRIDE_NAME: guilty-spark-preview
           DISCORD_APP_ID: ${{ vars.DISCORD_APP_ID }}
           DISCORD_PUBLIC_KEY: ${{ vars.DISCORD_PUBLIC_KEY }}
           XBOX_USERNAME: ${{ vars.XBOX_USERNAME }}
@@ -118,11 +147,6 @@ jobs:
           MICROSOFT_TENANT: ${{ vars.MICROSOFT_TENANT }}
           MICROSOFT_REDIRECT_URI: https://guilty-spark-preview.howling-dev.workers.dev/auth/microsoft/callback
           MICROSOFT_SCOPES: ${{ vars.MICROSOFT_SCOPES }}
-          DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
-          XBOX_PASSWORD: ${{ secrets.XBOX_PASSWORD }}
-          MICROSOFT_CLIENT_SECRET: ${{ secrets.MICROSOFT_CLIENT_SECRET }}
-          SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
-          TOKEN_ENCRYPTION_SECRET: ${{ secrets.TOKEN_ENCRYPTION_SECRET }}
 
       - name: Deploy Pages preview
         uses: cloudflare/wrangler-action@v4
@@ -130,7 +154,9 @@ jobs:
           workingDirectory: pages
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: deploy
+          command: deploy --config dist/server/wrangler.json --name guilty-spark-web-preview
+        env:
+          WRANGLER_CI_OVERRIDE_NAME: guilty-spark-web-preview
 
       - name: Summarize preview deployment
         env:

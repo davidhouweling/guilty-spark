@@ -5,6 +5,7 @@ const HOST_SESSION_COOKIE_NAME = "__Host-auth-session";
 const SESSION_HINT_COOKIE_NAME = "auth-presence";
 const SESSION_HINT_COOKIE_VALUE = "1";
 const PKCE_COOKIE_NAME = "auth-pkce-state";
+const HOST_PKCE_COOKIE_NAME = "__Host-auth-pkce-state";
 export const SESSION_COOKIE_MAX_AGE_SECONDS = 30 * 24 * 60 * 60; // 30 days
 const PKCE_COOKIE_MAX_AGE_SECONDS = 10 * 60;
 
@@ -209,11 +210,11 @@ export class SessionManager {
 
   public setPkceStateCookie(response: Response, token: string): void {
     const expiresAt = Date.now() + PKCE_COOKIE_MAX_AGE_SECONDS * 1000;
-    this.setCookie(response, PKCE_COOKIE_NAME, token, expiresAt, PKCE_COOKIE_MAX_AGE_SECONDS, "Lax");
+    this.setCookie(response, this.pkceCookieName, token, expiresAt, PKCE_COOKIE_MAX_AGE_SECONDS, "Lax");
   }
 
   public clearPkceStateCookie(response: Response): void {
-    this.clearCookie(response, PKCE_COOKIE_NAME, "Lax");
+    this.clearCookie(response, this.pkceCookieName, "Lax");
   }
 
   /**
@@ -239,6 +240,10 @@ export class SessionManager {
     return this.sessionCookieHostOnly ? HOST_SESSION_COOKIE_NAME : SESSION_COOKIE_NAME;
   }
 
+  private get pkceCookieName(): string {
+    return this.sessionCookieHostOnly ? HOST_PKCE_COOKIE_NAME : PKCE_COOKIE_NAME;
+  }
+
   public extractPkceStateToken(request: Request): string | null {
     const cookieHeader = request.headers.get("Cookie");
     if (cookieHeader == null) {
@@ -246,12 +251,12 @@ export class SessionManager {
     }
 
     const cookies = cookieHeader.split(";").map((c) => c.trim());
-    const stateCookie = cookies.find((c) => c.startsWith(`${PKCE_COOKIE_NAME}=`));
+    const stateCookie = cookies.find((c) => c.startsWith(`${this.pkceCookieName}=`));
 
     if (stateCookie == null) {
       return null;
     }
 
-    return stateCookie.substring(`${PKCE_COOKIE_NAME}=`.length);
+    return stateCookie.substring(`${this.pkceCookieName}=`.length);
   }
 }

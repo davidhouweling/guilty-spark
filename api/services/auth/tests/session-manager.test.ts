@@ -342,4 +342,49 @@ describe("SessionManager", () => {
 
     expect(manager.extractPkceStateToken(request)).toBe(signedToken);
   });
+
+  it("isolates preview PKCE state from sibling Worker cookies", () => {
+    const manager = new SessionManager("4".repeat(64), "howling-dev.workers.dev", true);
+    const response = new Response();
+
+    manager.setPkceStateCookie(response, "preview-token");
+
+    const cookie = response.headers.get("Set-Cookie");
+    expect(cookie).toContain("__Host-auth-pkce-state=preview-token");
+    expect(cookie).toContain("Path=/");
+    expect(cookie).toContain("HttpOnly");
+    expect(cookie).toContain("Secure");
+    expect(cookie).toContain("SameSite=Lax");
+    expect(cookie).not.toContain("Domain=");
+
+    const request = new Request("https://guilty-spark-preview.howling-dev.workers.dev", {
+      headers: { Cookie: "auth-pkce-state=sibling-token; __Host-auth-pkce-state=preview-token" },
+    });
+    expect(manager.extractPkceStateToken(request)).toBe("preview-token");
+
+    const clearResponse = new Response();
+    manager.clearPkceStateCookie(clearResponse);
+    const clearedCookie = clearResponse.headers.get("Set-Cookie");
+    expect(clearedCookie).toContain("__Host-auth-pkce-state=;");
+    expect(clearedCookie).toContain("Path=/");
+    expect(clearedCookie).toContain("Secure");
+    expect(clearedCookie).toContain("SameSite=Lax");
+    expect(clearedCookie).toContain("Max-Age=0");
+    expect(clearedCookie).not.toContain("Domain=");
+  });
+
+  it.each(["guilty-spark.app", "staging.guilty-spark.app"])("keeps the existing PKCE cookie name for %s", (domain) => {
+    const manager = new SessionManager("4".repeat(64), domain);
+    const response = new Response();
+
+    manager.setPkceStateCookie(response, "token");
+    expect(response.headers.get("Set-Cookie")).toContain("auth-pkce-state=token");
+
+    const request = new Request("https://example.com", { headers: { Cookie: "auth-pkce-state=token" } });
+    expect(manager.extractPkceStateToken(request)).toBe("token");
+
+    const clearResponse = new Response();
+    manager.clearPkceStateCookie(clearResponse);
+    expect(clearResponse.headers.get("Set-Cookie")).toContain("auth-pkce-state=;");
+  });
 });
