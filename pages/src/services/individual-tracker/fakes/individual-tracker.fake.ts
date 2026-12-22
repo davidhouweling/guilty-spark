@@ -18,6 +18,8 @@ import type {
   TrackerResponse,
   TrackersResponse,
 } from "@guilty-spark/shared/contracts/individual-tracker/tracker";
+import type { FollowNeatQueueRequest } from "@guilty-spark/shared/contracts/individual-tracker/follow";
+import type { ActiveSeriesSummary } from "@guilty-spark/shared/contracts/neatqueue/active-series";
 import { MAP_GENERATOR_SLAYER_ONLY_PLAYLISTS } from "@guilty-spark/shared/contracts/individual-tracker/map-generation";
 import type {
   EditSeriesRequest,
@@ -106,6 +108,20 @@ export function aFakeNeatQueueTrackerWith(overrides: Partial<NeatQueueTracker> =
       idleTimeoutHours: 1,
       hasActiveSeries: true,
     },
+    ...overrides,
+  };
+}
+
+export function aFakeActiveSeriesSummaryWith(overrides: Partial<ActiveSeriesSummary> = {}): ActiveSeriesSummary {
+  return {
+    guildId: "guild-1",
+    queueNumber: 1,
+    title: "Test server",
+    subtitle: "Queue #1",
+    guildIconUrl: null,
+    startedAt: "2100-01-01T00:00:00.000Z",
+    trackerStartedAt: "2100-01-01T00:00:00.000Z",
+    teams: [],
     ...overrides,
   };
 }
@@ -202,6 +218,7 @@ export function aFakePreparedMatchHistoryEntryWith(
 interface FakeIndividualTrackerServiceOptions {
   readonly profile: TrackerProfile;
   readonly trackers: readonly Tracker[];
+  readonly activeSeries: readonly ActiveSeriesSummary[];
   readonly searchResult: TrackerSearchResult | null;
   readonly searchResults: readonly TrackerSearchResult[];
   readonly condensedMatchHistory: CondensedMatchHistoryPage;
@@ -211,6 +228,7 @@ interface FakeIndividualTrackerServiceOptions {
 export interface FakeIndividualTrackerServiceFactoryOpts {
   readonly profile?: TrackerProfile;
   readonly trackers?: readonly Tracker[];
+  readonly activeSeries?: readonly ActiveSeriesSummary[];
   readonly searchResult?: TrackerSearchResult | null;
   readonly searchResults?: readonly TrackerSearchResult[];
   readonly condensedMatchHistory?: CondensedMatchHistoryPage;
@@ -220,6 +238,7 @@ export interface FakeIndividualTrackerServiceFactoryOpts {
 export class FakeIndividualTrackerService implements IndividualTrackerService {
   private profile: TrackerProfile;
   private trackers: Tracker[];
+  private readonly activeSeries: readonly ActiveSeriesSummary[];
   private readonly searchResult: TrackerSearchResult | null;
   private readonly searchResults: readonly TrackerSearchResult[] | null;
   private readonly condensedMatchHistory: CondensedMatchHistoryPage;
@@ -228,6 +247,7 @@ export class FakeIndividualTrackerService implements IndividualTrackerService {
   public constructor(options?: Partial<FakeIndividualTrackerServiceOptions>) {
     this.profile = options?.profile ?? aFakeTrackerProfileWith();
     this.trackers = [...(options?.trackers ?? [aFakeTrackerWith()])];
+    this.activeSeries = options?.activeSeries ?? [aFakeActiveSeriesSummaryWith()];
     this.searchResult = options?.searchResult !== undefined ? options.searchResult : aFakeTrackerSearchResultWith();
     this.searchResults = options?.searchResults ?? null;
     this.condensedMatchHistory = options?.condensedMatchHistory ?? {
@@ -255,6 +275,69 @@ export class FakeIndividualTrackerService implements IndividualTrackerService {
   public async listTrackers(): Promise<TrackersResponse> {
     await Promise.resolve();
     return { trackers: [...this.trackers] };
+  }
+
+  public async listActiveNeatQueueSeries(): Promise<readonly ActiveSeriesSummary[]> {
+    await Promise.resolve();
+    return this.activeSeries;
+  }
+
+  public async followNeatQueueSeries(request: FollowNeatQueueRequest): Promise<string> {
+    await Promise.resolve();
+    const series = this.activeSeries.find(
+      (candidate) =>
+        candidate.guildId === request.guildId &&
+        candidate.queueNumber === request.queueNumber &&
+        candidate.trackerStartedAt === request.trackerStartedAt,
+    );
+    if (series == null) {
+      throw new Error("NeatQueue series is no longer available");
+    }
+    const existing = this.trackers.find(
+      (tracker): tracker is NeatQueueTracker =>
+        tracker.type === "neatqueue" &&
+        tracker.source.guildId === series.guildId &&
+        tracker.source.queueNumber === series.queueNumber &&
+        tracker.source.startedAt === series.trackerStartedAt,
+    );
+    if (existing != null) {
+      return existing.trackerId;
+    }
+
+    const trackerId = `neatqueue-${series.guildId}-${series.queueNumber.toString()}-${encodeURIComponent(series.trackerStartedAt)}`;
+    this.trackers = [
+      ...this.trackers,
+      aFakeNeatQueueTrackerWith({
+        trackerId,
+        title: series.title,
+        subtitle: series.subtitle,
+        guildIconUrl: series.guildIconUrl,
+        source: {
+          guildId: series.guildId,
+          queueNumber: series.queueNumber,
+          startedAt: series.trackerStartedAt,
+        },
+        isLive: false,
+      }),
+    ];
+    return trackerId;
+  }
+
+  public async selectNeatQueueSource(trackerId: string): Promise<void> {
+    await Promise.resolve();
+    if (!this.trackers.some((tracker) => tracker.type === "neatqueue" && tracker.trackerId === trackerId)) {
+      throw new Error("NeatQueue source tracker not found");
+    }
+    this.trackers = this.trackers.map((tracker) => ({ ...tracker, isLive: tracker.trackerId === trackerId }));
+  }
+
+  public async removeNeatQueueSource(trackerId: string): Promise<void> {
+    await Promise.resolve();
+    const source = this.trackers.find((tracker) => tracker.type === "neatqueue" && tracker.trackerId === trackerId);
+    if (source == null) {
+      throw new Error("NeatQueue source tracker not found");
+    }
+    this.trackers = this.trackers.filter((tracker) => tracker.trackerId !== trackerId);
   }
 
   public async startTracker(req: StartTrackerRequest): Promise<StartTrackerResponse> {
@@ -440,6 +523,7 @@ export function aFakeIndividualTrackerServiceWith(
   return new FakeIndividualTrackerService({
     ...(opts.profile !== undefined ? { profile: opts.profile } : {}),
     ...(opts.trackers !== undefined ? { trackers: opts.trackers } : {}),
+    ...(opts.activeSeries !== undefined ? { activeSeries: opts.activeSeries } : {}),
     ...(opts.searchResult !== undefined ? { searchResult: opts.searchResult } : {}),
     ...(opts.searchResults !== undefined ? { searchResults: opts.searchResults } : {}),
     ...(opts.condensedMatchHistory !== undefined ? { condensedMatchHistory: opts.condensedMatchHistory } : {}),

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockInstance } from "vitest";
 import { mock } from "vitest-mock-extended";
 import { startTrackerContract } from "@guilty-spark/shared/contracts/individual-tracker/tracker";
+import { aDirectoryWith, aTrackerWith } from "@guilty-spark/shared/contracts/individual-tracker/fakes/follow.fake";
 import { Preconditions } from "@guilty-spark/shared/base/preconditions";
 import type {
   DeleteTrackerResponse,
@@ -201,6 +202,8 @@ describe("/api/individual-tracker manage routes", () => {
   });
 
   it("returns 401 on list trackers when not authenticated", async () => {
+    const ownerLookup = vi.spyOn(env.USER_TRACKER_DO, "idFromName");
+    const sourceLookup = vi.spyOn(env.INDIVIDUAL_TRACKER_DO, "idFromName");
     const localInstallServices = vi.fn<typeof installFakeServicesWith>(() => {
       const services = installFakeServicesWith({ env });
       vi.spyOn(services.authService, "validateSession").mockResolvedValue(null);
@@ -212,6 +215,8 @@ describe("/api/individual-tracker manage routes", () => {
     const res = (await router.fetch(req, env)) as Response;
 
     expect(res.status).toBe(401);
+    expect(ownerLookup).not.toHaveBeenCalled();
+    expect(sourceLookup).not.toHaveBeenCalled();
   });
 
   it("starts a tracker: creates the registry row, calls the DO start, returns the tracker", async () => {
@@ -715,6 +720,145 @@ describe("/api/individual-tracker manage routes", () => {
     expect(body.trackers[0]?.trackerId).toBe("t1");
     expect(body.trackers[0]?.state).not.toBeNull();
     expect(body.trackers[0]?.isLive).toBe(true);
+  });
+
+  it("lists owned NeatQueue sources with their selected state and decoded session identity", async () => {
+    const startedAt = "2026-08-01T10:00:00.000Z";
+    const trackerId = `neatqueue-123-5-${encodeURIComponent(startedAt)}`;
+    const sourceState = {
+      userId: "user-123",
+      trackerId,
+      status: "stopped" as const,
+      startTime: startedAt,
+      lastUpdateTime: startedAt,
+      idleTimeoutHours: 1,
+      hasActiveSeries: false,
+    };
+    const source = aFakeIndividualTrackerDOWith();
+    vi.spyOn(source, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ state: { type: "neatqueue", ...sourceState } })),
+    );
+    const user = aFakeUserTrackerDOWith({
+      viewStateResponse: {
+        state: {
+          userId: "user-123",
+          lastUpdateTime: startedAt,
+          directory: aDirectoryWith({
+            trackers: [
+              aTrackerWith({
+                type: "neatqueue",
+                trackerId,
+                displayName: "Tournament",
+                gamertag: null,
+                isLive: true,
+                status: "stopped",
+                series: [
+                  {
+                    id: "series",
+                    title: "Tournament",
+                    subtitle: "Queue #5",
+                    guildIconUrl: "https://example.com/icon.png",
+                    sourceStartedAt: startedAt,
+                    matchIds: [],
+                    score: null,
+                  },
+                ],
+              }),
+            ],
+            liveTrackerId: trackerId,
+          }),
+        },
+      },
+    });
+    const localEnv = aFakeEnvWith({
+      USER_TRACKER_DO: aFakeDurableObjectNamespaceWith(user),
+      INDIVIDUAL_TRACKER_DO: aFakeDurableObjectNamespaceWith(source),
+    });
+    const ownerLookup = vi.spyOn(localEnv.USER_TRACKER_DO, "idFromName");
+    const sourceLookup = vi.spyOn(localEnv.INDIVIDUAL_TRACKER_DO, "idFromName");
+    const fetch = vi.spyOn(user, "fetch");
+    const services = installFakeServicesWith({ env: localEnv });
+    vi.spyOn(services.authService, "validateSession").mockResolvedValue(aFakeAuthSessionWith({ userId: "user-123" }));
+    const list = vi.spyOn(services.individualTrackerService, "listTrackers").mockResolvedValue([]);
+    individualTrackerRoutesRegisterHandler(router, () => services);
+
+    const response = (await router.fetch(
+      new Request("http://localhost/api/individual-tracker/manage/trackers?userId=other"),
+      localEnv,
+    )) as Response;
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(await response.json<TrackersResponse>()).toEqual({
+      trackers: [
+        {
+          type: "neatqueue",
+          trackerId,
+          status: "stopped",
+          isLive: true,
+          title: "Tournament",
+          subtitle: "Queue #5",
+          guildIconUrl: "https://example.com/icon.png",
+          source: { guildId: "123", queueNumber: 5, startedAt },
+          state: sourceState,
+        },
+      ],
+    });
+    expect(list).toHaveBeenCalledExactlyOnceWith("user-123");
+    expect(ownerLookup).toHaveBeenCalledWith("user-123");
+    expect(sourceLookup).toHaveBeenCalledExactlyOnceWith(`user-123:${trackerId}`);
+    expect(fetch).toHaveBeenCalledWith("http://do/view-state?userId=user-123", { method: "GET" });
+  });
+
+  it.each([
+    "directory",
+    "source",
+    "invalid-id",
+    "invalid-encoding",
+    "invalid-state",
+    "missing-state",
+    "owner",
+  ] as const)("fails and logs when the %s lookup is invalid or unavailable", async (failure) => {
+    const trackerId =
+      failure === "invalid-id"
+        ? "bad-id"
+        : failure === "invalid-encoding"
+          ? "neatqueue-123-5-%ZZ"
+          : "neatqueue-123-5-2026-08-01T10%3A00%3A00.000Z";
+    const user = aFakeUserTrackerDOWith({
+      viewStateResponse: {
+        state: {
+          userId: failure === "owner" ? "other" : "user-123",
+          lastUpdateTime: "2026-08-01T10:00:00.000Z",
+          directory: aDirectoryWith({ trackers: [aTrackerWith({ type: "neatqueue", trackerId, gamertag: null })] }),
+        },
+      },
+    });
+    if (failure === "directory") {
+      vi.spyOn(user, "fetch").mockResolvedValue(new Response(null, { status: 503 }));
+    }
+    const source = aFakeIndividualTrackerDOWith();
+    if (failure === "source") {
+      vi.spyOn(source, "fetch").mockRejectedValue(new Error("source unavailable"));
+    } else if (failure === "missing-state") {
+      vi.spyOn(source, "fetch").mockResolvedValue(new Response(JSON.stringify({ state: null })));
+    }
+    const localEnv = aFakeEnvWith({
+      USER_TRACKER_DO: aFakeDurableObjectNamespaceWith(user),
+      INDIVIDUAL_TRACKER_DO: aFakeDurableObjectNamespaceWith(source),
+    });
+    const services = installFakeServicesWith({ env: localEnv });
+    vi.spyOn(services.authService, "validateSession").mockResolvedValue(aFakeAuthSessionWith({ userId: "user-123" }));
+    vi.spyOn(services.individualTrackerService, "listTrackers").mockResolvedValue([]);
+    const log = vi.spyOn(services.logService, "error");
+    individualTrackerRoutesRegisterHandler(router, () => services);
+    const response = (await router.fetch(
+      new Request("http://localhost/api/individual-tracker/manage/trackers"),
+      localEnv,
+    )) as Response;
+    expect(response.status).toBe(500);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(await response.json()).toEqual({ error: "Failed to list trackers" });
+    expect(log).toHaveBeenCalledOnce();
   });
 
   it("reports a stopped DO state when the registry row still says active", async () => {
