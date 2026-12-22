@@ -17,6 +17,7 @@ import { IndividualTrackerOverlayPresenter } from "../individual-tracker-overlay
 import { MATCHMAKING_SUMMARY_TAB_SERIES_ID } from "../types";
 import { aFakeCondensedMatchStatsWith } from "../fakes/overlay-match-stats.fake";
 import haloTrophyIconPng from "../../../../assets/halo-trophy-icon.png";
+import { getTeamColorOrDefault } from "../../../team-colors/team-colors";
 
 function aRenderModelWith(
   overrides: Partial<IndividualTrackerViewerRenderModel> = {},
@@ -74,6 +75,7 @@ function aSeriesWith(overrides: Partial<ViewerSeriesTab> = {}): ViewerSeriesTab 
     guildIconUrl: overrides.guildIconUrl ?? null,
     isActive: overrides.isActive ?? false,
     teams: overrides.teams ?? [],
+    teamColors: overrides.teamColors,
     seriesOverview: overrides.seriesOverview ?? { score: overrides.score ?? "2:1", matches: [], teams: [] },
     matchBackgroundUrls: overrides.matchBackgroundUrls ?? matches.map(() => "data:,"),
     score: overrides.score ?? "2:1",
@@ -1315,6 +1317,155 @@ describe("individual-tracker-overlay-presenter", () => {
       streamerSettings: { styleFlags: { inSeriesMyStatsOnly: true } },
     });
     expect(identityFree.tickerMatchGroups[0].rows).toEqual(seriesGroup.rows);
+  });
+
+  it("maps series and swapped match ticker colors by roster identity and falls back when unresolved", () => {
+    const original = aFakeCondensedMatchStatsWith("m1");
+    const first = {
+      ...original,
+      detail: {
+        ...original.detail,
+        players: original.detail.players.map((player) =>
+          player.lastMatchTeamId === 19 ? { ...player, playerId: "xuid(5555555555)" } : player,
+        ),
+      },
+    };
+    const second = aFakeCondensedMatchStatsWith("m2");
+    const swapped = {
+      ...second,
+      detail: {
+        ...second.detail,
+        teams: second.detail.teams.map((team) => ({ ...team, seriesTeamId: team.seriesTeamId === 0 ? 1 : 0 })),
+        players: second.detail.players.map((player) => ({
+          ...player,
+          lastMatchTeamId: player.lastMatchTeamId === 7 ? 19 : 7,
+        })),
+      },
+    };
+    const teams = [
+      { id: 8, name: "Alpha", color: "jade", players: [{ xboxId: "9876543210", discordName: null, gamertag: null }] },
+      {
+        id: 9,
+        name: "Beta",
+        color: "cerise",
+        players: [{ xboxId: "1234567890", discordName: null, gamertag: null }],
+      },
+    ];
+    const series = aSeriesWith({
+      id: "s1",
+      isActive: true,
+      teams,
+      teamColors: [getTeamColorOrDefault("jade", 0), getTeamColorOrDefault("cerise", 1)],
+      matches: [aMatchWith({ matchId: "m1" }), aMatchWith({ matchId: "m2" })],
+    });
+    const response = aFakeSeriesDetailResponseWith({
+      matches: {
+        matchIds: ["m1", "m2"],
+        results: [first.detail, swapped.detail].map((detail) => ({
+          status: "resolved",
+          matchId: detail.matchId,
+          detail,
+        })),
+      },
+    });
+    const renderModel = aRenderModelWith({ gamertag: null, timeline: [{ type: "series", series }] });
+    const options = {
+      renderModel,
+      streamerSettings: undefined,
+      selectedMatchId: null,
+      matchStatsByMatchId: new Map([
+        ["m1", first],
+        ["m2", swapped],
+      ]),
+      seriesDetailsById: new Map([["s1", aLoadedSeriesDetailsWith("s1", response)]]),
+    };
+    const groups = presenter.present(options).tickerMatchGroups;
+    expect(
+      groups.map((group) =>
+        group.rows.filter((row) => row.type === "team").map((row) => [row.teamId, row.teamColorIndex]),
+      ),
+    ).toEqual([
+      [
+        [0, 1],
+        [1, 0],
+      ],
+      [
+        [7, 1],
+        [19, 0],
+      ],
+      [
+        [7, 0],
+        [19, 1],
+      ],
+    ]);
+    expect(groups.map((group) => group.teamColors?.map((color) => color.hex))).toEqual([
+      ["#8AFFBE", "#C43AAC"],
+      ["#8AFFBE", "#C43AAC"],
+      ["#8AFFBE", "#C43AAC"],
+    ]);
+    const conflicting = {
+      ...response,
+      matches: {
+        ...response.matches,
+        results: [
+          { status: "resolved" as const, matchId: "m1", detail: original.detail },
+          {
+            status: "resolved" as const,
+            matchId: "m2",
+            detail: {
+              ...swapped.detail,
+              teams: swapped.detail.teams.map((team) => ({
+                ...team,
+                seriesTeamId: team.seriesTeamId === 0 ? 1 : 0,
+              })),
+            },
+          },
+        ],
+      },
+    };
+    const conflictGroups = presenter.present({
+      ...options,
+      seriesDetailsById: new Map([["s1", aLoadedSeriesDetailsWith("s1", conflicting)]]),
+    }).tickerMatchGroups;
+    expect(conflictGroups.every((group) => group.teamColors?.[0]?.hex === "#0066CC")).toBe(true);
+    const preSeries = presenter.buildPreSeriesTickerGroup({
+      showTicker: true,
+      showPreSeriesInfo: true,
+      activeSeries: { ...series, matches: [] },
+      playerName: null,
+      discordName: null,
+      gamertag: null,
+      preSeriesPlayerInfo: undefined,
+    });
+    expect(preSeries[0]?.rows.map((row) => [row.teamId, row.teamColorIndex])).toEqual([
+      [8, 0],
+      [9, 1],
+    ]);
+    const unresolved = { ...series, teams: teams.map((team) => ({ ...team, players: [] })) };
+    const fallback = presenter.present({
+      ...options,
+      renderModel: { ...renderModel, timeline: [{ type: "series", series: unresolved }] },
+    });
+    expect(fallback.tickerMatchGroups.every((group) => group.teamColors?.[0]?.hex === "#0066CC")).toBe(true);
+    expect(fallback.tickerMatchGroups.every((group) => group.rows.every((row) => row.teamColorIndex == null))).toBe(
+      true,
+    );
+    const trackedOnSecond = {
+      ...unresolved,
+      teams: [
+        unresolved.teams[0],
+        { ...unresolved.teams[1], players: [{ discordName: null, gamertag: "TrackedPlayer" }] },
+      ],
+    };
+    const playerFallback = presenter.present({
+      ...options,
+      renderModel: {
+        ...renderModel,
+        gamertag: "TrackedPlayer",
+        timeline: [{ type: "series", series: trackedOnSecond }],
+      },
+    });
+    expect(playerFallback.tickerMatchGroups[0]?.teamColors?.map((color) => color.hex)).toEqual(["#CC0000", "#0066CC"]);
   });
 
   it("filters a partial-series participant by gamertag while retaining the games-played suffix", () => {

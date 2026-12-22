@@ -10,7 +10,7 @@ import type { AnalyticsModule } from "@guilty-spark/shared/contracts/stats/match
 import { unwrapXuid } from "@guilty-spark/shared/halo/match-stats";
 import { getTeamName } from "@guilty-spark/shared/halo/team";
 import { resolveSeriesTeamMapping } from "@guilty-spark/shared/halo/series-team-identity";
-import type { MatchTeamRoster, SeriesTeamRoster } from "@guilty-spark/shared/halo/series-team-identity";
+import type { SeriesTeamRoster } from "@guilty-spark/shared/halo/series-team-identity";
 import type { IndividualTrackerService } from "../../../services/individual-tracker/types";
 import type {
   IndividualTrackerViewService,
@@ -22,6 +22,7 @@ import { getTeamColorOrDefault } from "../../team-colors/team-colors";
 import type { TeamColor } from "../../team-colors/team-colors";
 import type { SeriesOverviewProps } from "../../series-overview/types";
 import type { EntryDetailController } from "../../../controllers/entry-detail/entry-detail-controller";
+import { presentMatchRosters, resolveDetailTeamColors, resolveSeriesTeamSlots } from "../series-team-colors";
 import { buildViewerRenderModel } from "./viewer-render-model";
 import type { IndividualTrackerViewerSnapshot, IndividualTrackerViewerStore } from "./viewer-store";
 import type {
@@ -102,16 +103,11 @@ export class IndividualTrackerViewerPresenter {
       const details = entryState.state.data.matches.results.flatMap((result) =>
         result.status === "resolved" ? [result.detail] : [],
       );
-      const mapped = this.presentSeriesTeamColors(item.series, details, colors);
-      const detailTeamColors = [...mapped]
-        .sort(([left], [right]) => left - right)
-        .flatMap(([, hex]) => colors.filter((color) => color.hex === hex).slice(0, 1));
       return {
         ...item,
         series: {
           ...item.series,
-          detailTeamColors:
-            item.series.teamColors != null && detailTeamColors.length === 2 ? detailTeamColors : undefined,
+          detailTeamColors: resolveDetailTeamColors(item.series, details),
           seriesOverview: this.presentViewerSeriesOverview(item.series, entryState.state.data, colors),
         },
       };
@@ -185,56 +181,12 @@ export class IndividualTrackerViewerPresenter {
       );
     }
 
-    const configured = series.teams.map((team) => ({
-      seriesTeamId: team.id,
-      xuids: new Set(team.players.flatMap((player) => (player.xboxId == null ? [] : [unwrapXuid(player.xboxId)]))),
-      unidentifiedPlayerCount: team.players.filter((player) => player.xboxId == null).length,
-    }));
-    if (
-      configured.length !== 2 ||
-      configured.some((team) => team.xuids.size === 0) ||
-      [...configured[0].xuids].some((xuid) => configured[1].xuids.has(xuid))
-    ) {
-      return new Map();
-    }
-
-    let result: Map<number, string> | null = null;
-    for (const detail of details) {
-      const resolution = resolveSeriesTeamMapping(configured, this.presentRosters(detail));
-      if (resolution == null) {
-        continue;
-      }
-      const mapped = new Map<number, string>();
-      for (const [index, team] of series.teams.entries()) {
-        const matchTeamId = resolution.find((entry) => entry.seriesTeamId === team.id)?.matchTeamId;
-        const stableId = detail.teams.find((entry) => entry.matchTeamId === matchTeamId)?.seriesTeamId;
-        if (stableId != null) {
-          mapped.set(stableId, getTeamColorOrDefault(colors[index]?.id, index).hex);
-        }
-      }
-      if (mapped.size !== 2) {
-        continue;
-      }
-      const previous = result;
-      if (previous != null && [...mapped].some(([id, color]) => previous.get(id) !== color)) {
-        return new Map();
-      }
-      result = mapped;
-    }
-    return result ?? new Map();
-  }
-
-  private static presentRosters(detail: MatchDetail | undefined): MatchTeamRoster[] {
-    const rosters = new Map<number, Set<string>>();
-    for (const player of detail?.players ?? []) {
-      if (!player.participation.presentAtBeginning || player.lastMatchTeamId == null) {
-        continue;
-      }
-      const roster = rosters.get(player.lastMatchTeamId) ?? new Set<string>();
-      roster.add(unwrapXuid(player.playerId));
-      rosters.set(player.lastMatchTeamId, roster);
-    }
-    return [...rosters].sort(([left], [right]) => left - right).map(([matchTeamId, xuids]) => ({ matchTeamId, xuids }));
+    return new Map(
+      [...resolveSeriesTeamSlots(series, details)].map(([id, index]) => [
+        id,
+        getTeamColorOrDefault(colors[index]?.id, index).hex,
+      ]),
+    );
   }
 
   private static presentBackendTeamOrder(detail: MatchDetail): number[] | null {
@@ -260,8 +212,8 @@ export class IndividualTrackerViewerPresenter {
     detail: MatchDetail,
     anchor: MatchDetail | undefined,
   ): number[] {
-    const anchorRosters = this.presentRosters(anchor);
-    const matchRosters = this.presentRosters(detail);
+    const anchorRosters = presentMatchRosters(anchor);
+    const matchRosters = presentMatchRosters(detail);
     const canonical = resolveSeriesTeamMapping(
       anchorRosters.map((roster) => ({ seriesTeamId: roster.matchTeamId, xuids: roster.xuids })),
       matchRosters,

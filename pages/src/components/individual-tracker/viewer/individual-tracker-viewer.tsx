@@ -699,7 +699,7 @@ export function IndividualTrackerViewer({
                                 className={styles.preSeriesInfo}
                                 teams={series.preSeriesTableData.teams}
                                 playersAssociationData={series.preSeriesTableData.playersAssociationData}
-                                teamColors={series.detailTeamColors ?? renderModel.teamColors}
+                                teamColors={series.teamColors ?? renderModel.teamColors}
                               />
                             )}
                           </>
@@ -715,7 +715,7 @@ export function IndividualTrackerViewer({
                                 <SeriesStatsContent
                                   data={state.state.data}
                                   analyticsByMatchId={state.state.analyticsByMatchId}
-                                  teamColors={series.teamColors ?? renderModel.teamColors}
+                                  teamColors={series.detailTeamColors ?? renderModel.teamColors}
                                   showSeriesTitle={true}
                                   showSeriesOverview={false}
                                   noGutter={true}

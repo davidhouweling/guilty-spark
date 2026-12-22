@@ -73,6 +73,7 @@ export function StatsPanel({ match, state }: StatsPanelProps): React.ReactElemen
             score=""
             startTime={state.startTime}
             endTime={state.endTime}
+            {...(state.teamColors != null ? { teamColors: state.teamColors } : {})}
             killMatrixPivotData={state.killMatrixPivotData}
             transposedKillMatrixPivotData={state.transposedKillMatrixPivotData}
             crossTeamData={state.crossTeamKillMatrixData}

@@ -120,6 +120,30 @@ describe("IndividualTrackerViewerPresenter", () => {
     expect(customized.seriesOverview.teams.map((team) => team.teamColorHex)).toEqual(["#8AFFBE", "#C43AAC"]);
     expect(customized.seriesOverview.matches.map((match) => match.teamColorHex)).toEqual(["#C43AAC", "#8AFFBE"]);
     expect(customized.detailTeamColors?.map((color) => color.hex)).toEqual(["#C43AAC", "#8AFFBE"]);
+    expect(presentSeries(view, data).detailTeamColors).toBeUndefined();
+    const sameColors: TrackerViewState = {
+      ...view,
+      series: [{ ...view.series[0], teams: teams.map((team) => ({ ...team, color: "jade" })) }],
+    };
+    expect(presentSeries(sameColors, data).detailTeamColors?.map((color) => color.hex)).toEqual(["#8AFFBE", "#8AFFBE"]);
+    const conflicting = {
+      ...data,
+      matches: {
+        ...data.matches,
+        results: data.matches.results.map((result, index) =>
+          index !== 1 || result.status !== "resolved"
+            ? result
+            : {
+                ...result,
+                detail: {
+                  ...result.detail,
+                  players: anchor.players,
+                },
+              },
+        ),
+      },
+    };
+    expect(presentSeries(sameColors, conflicting).detailTeamColors).toBeUndefined();
   });
 
   it("keeps ties, unmapped sides, unavailable matches, and unmatched configured rosters neutral", () => {

@@ -84,7 +84,10 @@ function IndividualTrackerOverlayPageInternal({
     () => store.getSnapshot(),
   );
 
-  const overlayModel = useMemo(() => presenter.present(overlaySnapshot), [overlaySnapshot, presenter]);
+  const overlayModel = useMemo(
+    () => presenter.present(overlaySnapshot, model.renderModel?.timeline),
+    [overlaySnapshot, presenter, model.renderModel?.timeline],
+  );
   const overlayPresenter = useMemo(() => new IndividualTrackerOverlayPresenter(), []);
   const selectedMatch = useMemo(
     () =>

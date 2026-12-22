@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { aFakeSeriesDetailResponseWith } from "@guilty-spark/shared/contracts/stats/fakes/detail.fake";
 import { waitFor } from "@testing-library/react";
 import { ComponentLoaderStatus } from "../../../component-loader/component-loader";
 import { aFakeMatchAnalyticsServiceWith } from "../../../../services/stats/fakes/match-analytics.fake";
@@ -7,6 +8,9 @@ import type { ViewerMatchTab, ViewerSeriesTab, ViewerTimelineItem } from "../../
 import { aFakeViewerSeriesDetailWith } from "../../viewer/fakes/series-detail.fake";
 import { OverlayPagePresenter } from "../overlay-page-presenter";
 import { OverlayPageStore } from "../overlay-page-store";
+import { getTeamColorOrDefault } from "../../../team-colors/team-colors";
+import { aFakeCondensedMatchStatsWith } from "../fakes/overlay-match-stats.fake";
+import { aFakeScoreProgressionWith } from "../../../stats/score-progression/fakes/score-progression.fake";
 
 function aMatchTabWith(overrides: Partial<ViewerMatchTab> = {}): ViewerMatchTab {
   return {
@@ -61,6 +65,125 @@ function aPresenter(): OverlayPagePresenter {
 }
 
 describe("OverlayPagePresenter", () => {
+  it("maps a substituted selected match and refreshes panel colors and score progression", () => {
+    const store = new OverlayPageStore();
+    const presenter = new OverlayPagePresenter({
+      store,
+      matchAnalyticsService: aFakeMatchAnalyticsServiceWith(),
+      seriesMatchesService: aFakeSeriesMatchesServiceWith(),
+    });
+    const first = aFakeCondensedMatchStatsWith("m1");
+    const earlier = {
+      ...first,
+      detail: {
+        ...first.detail,
+        players: first.detail.players.map((player) =>
+          player.lastMatchTeamId === 19 ? { ...player, playerId: "xuid(5555555555)" } : player,
+        ),
+      },
+    };
+    const later = aFakeCondensedMatchStatsWith("m2").detail;
+    const swapped = {
+      ...later,
+      teams: later.teams.map((team) => ({ ...team, seriesTeamId: team.seriesTeamId === 0 ? 1 : 0 })),
+      players: later.players.map((player) => ({ ...player, lastMatchTeamId: player.lastMatchTeamId === 7 ? 19 : 7 })),
+    };
+    const series = aSeriesTabWith({
+      id: "s1",
+      matches: [aMatchTabWith({ matchId: "m1" }), aMatchTabWith({ matchId: "m2" })],
+      teams: [
+        { id: 8, name: "Alpha", players: [{ xboxId: "9876543210", discordName: null, gamertag: null }] },
+        { id: 9, name: "Beta", players: [{ xboxId: "1234567890", discordName: null, gamertag: null }] },
+      ],
+      teamColors: [getTeamColorOrDefault("jade", 0), getTeamColorOrDefault("cerise", 1)],
+    });
+    const response = aFakeSeriesDetailResponseWith({
+      matches: {
+        matchIds: ["m1", "m2"],
+        results: [earlier.detail, swapped].map((detail) => ({ status: "resolved", matchId: detail.matchId, detail })),
+      },
+    });
+    const scoreProgression = aFakeScoreProgressionWith({
+      timeline: {
+        type: "kill-race",
+        events: [{ timestampMs: 5000, teamId: 7, runningScores: { "7": 1, "19": 0 } }],
+        deathTimeline: [],
+        respawnDurationMs: 8000,
+      },
+    });
+    store.setSelectedMatchId("m1");
+    store.setMatchStatsState("m1", earlier);
+    store.setSeriesDetailsState("s1", {
+      status: "loaded",
+      seriesId: "s1",
+      data: response,
+      analyticsByMatchId: new Map(),
+    });
+    const present = (
+      value: ViewerSeriesTab,
+    ): Extract<ReturnType<typeof presenter.present>["matchStatsPanelState"], { status: "loaded" }> => {
+      const state = presenter.present(store.getSnapshot(), [{ type: "series", series: value }]).matchStatsPanelState;
+      if (state?.status !== "loaded") {
+        throw new Error("Expected loaded match");
+      }
+      return state;
+    };
+    expect(present(series).scoreProgressionViewData).toBeNull();
+    store.setSeriesDetailsState("s1", {
+      status: "loaded",
+      seriesId: "s1",
+      data: response,
+      analyticsByMatchId: new Map([
+        ["m1", { scoreProgression: { status: ComponentLoaderStatus.LOADED, data: scoreProgression } }],
+      ]),
+    });
+    const panel = present(series);
+    expect([panel.teamColors?.[7]?.hex, panel.teamColors?.[19]?.hex]).toEqual(["#C43AAC", "#8AFFBE"]);
+    expect(panel.scoreProgressionViewData).toMatchObject({
+      kind: "score-lines",
+      teamLines: [
+        { teamId: 7, color: "#C43AAC" },
+        { teamId: 19, color: "#8AFFBE" },
+      ],
+    });
+    const updated = present({
+      ...series,
+      teamColors: [getTeamColorOrDefault("mint", 0), getTeamColorOrDefault("jade", 1)],
+    });
+    expect([updated.teamColors?.[7]?.id, updated.teamColors?.[19]?.id]).toEqual(["jade", "mint"]);
+    expect(updated.scoreProgressionViewData).toMatchObject({ teamLines: [{ color: "#8AFFBE" }, { color: "#23ED7D" }] });
+    expect(present({ ...series, teamColors: undefined }).teamColors).toBeUndefined();
+    store.setSeriesDetailsState("s1", {
+      status: "loaded",
+      seriesId: "s1",
+      data: {
+        ...response,
+        matches: {
+          matchIds: ["m1", "m2"],
+          results: [
+            { status: "resolved", matchId: "m1", detail: first.detail },
+            { status: "resolved", matchId: "m2", detail: { ...swapped, teams: later.teams } },
+          ],
+        },
+      },
+      analyticsByMatchId: new Map(),
+    });
+    expect(present(series).teamColors).toBeUndefined();
+    store.setSeriesDetailsState("s1", { status: "loading" });
+    expect(present(series).teamColors).toBeUndefined();
+    store.setSeriesDetailsState("s1", {
+      status: "loaded",
+      seriesId: "s1",
+      data: {
+        ...response,
+        matches: { matchIds: ["m1"], results: [{ status: "resolved", matchId: "m1", detail: earlier.detail }] },
+      },
+      analyticsByMatchId: new Map(),
+    });
+    expect(present(series).teamColors).toBeUndefined();
+    presenter.dispose();
+  });
+
   it("loads condensed details when a selected match is not in the timeline", async () => {
     const store = new OverlayPageStore();
     const seriesMatchesService = aFakeSeriesMatchesServiceWith();
@@ -615,6 +738,40 @@ describe("OverlayPagePresenter", () => {
   });
 
   describe("buildSeriesStatsPanelState", () => {
+    it("uses mapped local colors for the selected series and defaults when identity is unresolved", () => {
+      const teams = [
+        {
+          id: 8,
+          name: "Alpha",
+          players: ["3333333333", "4444444444"].map((xboxId) => ({ xboxId, discordName: null, gamertag: null })),
+        },
+        {
+          id: 9,
+          name: "Beta",
+          players: ["1111111111", "2222222222"].map((xboxId) => ({ xboxId, discordName: null, gamertag: null })),
+        },
+      ];
+      const series = aSeriesTabWith({
+        teams,
+        teamColors: [getTeamColorOrDefault("jade", 0), getTeamColorOrDefault("cerise", 1)],
+        matches: [aMatchTabWith({ matchId: "match-1" })],
+      });
+      const data = aFakeViewerSeriesDetailWith(["match-1"]);
+      const states = new Map([
+        ["series-1", { status: "loaded" as const, seriesId: "series-1", data, analyticsByMatchId: new Map() }],
+      ]);
+      const present = (value: ViewerSeriesTab): string[] => {
+        const state = aPresenter().buildSeriesStatsPanelState(value, states);
+        if (state?.status !== "loaded") {
+          throw new Error("Expected loaded stats");
+        }
+        return state.viewModel.teams.map((team) => team.teamColorHex);
+      };
+      expect(present(series)).toEqual(["#C43AAC", "#8AFFBE"]);
+      const defaults = present({ ...series, teamColors: undefined });
+      expect(present({ ...series, teams: teams.map((team) => ({ ...team, players: [] })) })).toEqual(defaults);
+    });
+
     it("returns null when there is no selected series", () => {
       expect(aPresenter().buildSeriesStatsPanelState(null, new Map())).toBeNull();
     });

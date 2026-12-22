@@ -147,6 +147,7 @@ export type MatchDetailsState =
       readonly startTime: string;
       readonly endTime: string;
       readonly data: MatchStatsData[];
+      readonly teamColors?: readonly TeamColor[] | undefined;
       readonly hasUnavailableTickerMedals?: boolean | undefined;
       readonly rosterNotices?: readonly string[] | undefined;
       readonly killMatrixPivotData: KillMatrixPivotData;
