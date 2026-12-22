@@ -895,8 +895,11 @@ describe("SetupCommand", () => {
         });
         interaction.data.components = [
           {
+            id: 1,
             type: ComponentType.ActionRow,
-            components: [{ type: ComponentType.TextInput, custom_id: "webhook_secret", value: "test-webhook-secret" }],
+            components: [
+              { id: 2, type: ComponentType.TextInput, custom_id: "webhook_secret", value: "test-webhook-secret" },
+            ],
           },
         ];
 

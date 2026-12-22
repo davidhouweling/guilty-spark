@@ -661,8 +661,9 @@ describe("ConnectCommand", () => {
       data: {
         components: [
           {
+            id: 1,
             type: ComponentType.Label,
-            component: { custom_id: "gamertag", type: ComponentType.TextInput, value: "gamertag0000000000001" },
+            component: { id: 2, custom_id: "gamertag", type: ComponentType.TextInput, value: "gamertag0000000000001" },
           },
         ],
         custom_id: InteractionButton.GamertagSearchModal,

@@ -3274,8 +3274,9 @@ describe("StatsCommand", () => {
             custom_id: "btn_stats_manual_queue_number_modal",
             components: [
               {
+                id: 1,
                 type: ComponentType.Label,
-                component: { type: ComponentType.TextInput, custom_id: "queue_number", value },
+                component: { id: 2, type: ComponentType.TextInput, custom_id: "queue_number", value },
               },
             ],
           },
@@ -3450,12 +3451,14 @@ describe("StatsCommand", () => {
             custom_id: "btn_stats_manual_score_modal",
             components: [
               {
+                id: 1,
                 type: ComponentType.Label,
-                component: { type: ComponentType.TextInput, custom_id: "team0_wins", value: team0Wins },
+                component: { id: 2, type: ComponentType.TextInput, custom_id: "team0_wins", value: team0Wins },
               },
               {
+                id: 3,
                 type: ComponentType.Label,
-                component: { type: ComponentType.TextInput, custom_id: "team1_wins", value: team1Wins },
+                component: { id: 4, type: ComponentType.TextInput, custom_id: "team1_wins", value: team1Wins },
               },
             ],
           },

@@ -227,7 +227,8 @@ export const modalSubmitInteraction: APIModalSubmitInteraction = {
   data: {
     components: [
       {
-        components: [{ custom_id: "text_input", type: ComponentType.TextInput, value: "Hello!" }],
+        id: 1,
+        components: [{ id: 2, custom_id: "text_input", type: ComponentType.TextInput, value: "Hello!" }],
         type: ComponentType.ActionRow,
       },
     ],
@@ -808,8 +809,10 @@ export function aWizardModalSubmitWith(opts: {
     data: {
       components: [
         {
+          id: 1,
           type: ComponentType.Label,
           component: {
+            id: 2,
             custom_id: opts.inputCustomId,
             type: ComponentType.TextInput,
             value: opts.inputValue,
